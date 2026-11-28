@@ -184,6 +184,9 @@ jobs:
           Set-TimeZone -Id $id
       - name: Gates
         shell: bash
+        # Hosted Windows runners were lost after about 2 h 20 min of Gate C (2026-11-28, three times). Stopping the
+        # step before that keeps the job alive, so the sealed log (one line per visit) still leaves the runner.
+        timeout-minutes: 130
         # GATES_ names only: the lab's run.mjs reads ONLY as its probe filter.
         env:
           GATES_ENGINE_BUILD: ${{ needs.spec.outputs.engine_build }}
