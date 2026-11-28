@@ -5631,9 +5631,9 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
     .rejects.toEqual(new BrowserLaunchError("preflight", "firefox_fonts_download"));
 });
 
-test("AliasMode Chromium gets a location near the proxy exit and closed loopback ports; CloakBrowser gets neither", async () => {
+test("AliasMode Chromium gets a location near the proxy exit, closed loopback ports and its media table on Windows and Linux; CloakBrowser and the Mac build get none", async () => {
   const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
-  const launch = async (engine: "aliasmode" | "cloakbrowser", profileProxy: typeof proxy | null) => {
+  const launch = async (engine: "aliasmode" | "cloakbrowser", profileProxy: typeof proxy | null, hostPlatform: NodeJS.Platform = "win32") => {
     const store = new ProfileStore(":memory:");
     const own = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), proxy: profileProxy };
     const { chromiumRuntime: _runtime, identity: _identity, ...cloakbrowser } = own;
@@ -5641,8 +5641,8 @@ test("AliasMode Chromium gets a location near the proxy exit and closed loopback
     const spawnedArgs: string[][] = [];
     const exit = { timezone: own.timezone, ip: "203.0.113.7", latitude: 40.7128, longitude: -74.006, cityLevel: true };
     const launcher = newLauncher(store, fleet(), spawnedArgs, undefined, undefined, {
-      hostPlatform: "win32",
-      hostArch: "x64",
+      hostPlatform,
+      hostArch: hostPlatform === "darwin" ? "arm64" : "x64",
       chromiumRuntimeRoot: "/fake/runtimes",
       ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
       chromiumSandboxBlocked: () => false,
@@ -5652,15 +5652,21 @@ test("AliasMode Chromium gets a location near the proxy exit and closed loopback
     await launcher.start(own.id);
     await launcher.stop(own.id);
     store.close();
-    return { own, exit, args: spawnedArgs[0]!.filter((arg) => /^--(fingerprint-geolocation|aliasmode-closed-loopback-ports)=/.test(arg)) };
+    return { own, exit, args: spawnedArgs[0]!.filter((arg) => /^--(fingerprint-geolocation|aliasmode-closed-loopback-ports|fingerprint-media-catalogue)=/.test(arg)) };
   };
   const proxied = await launch("aliasmode", proxy);
   const geo = profileGeolocation(proxied.exit, proxied.own.timezone, proxied.own.fingerprintSeed)!;
+  expect(proxied.args.shift()).toBe("--fingerprint-media-catalogue=2");
   expect(proxied.args[0]).toBe(`--fingerprint-geolocation=${geo.latitude},${geo.longitude},${geo.accuracy}`);
   expect(proxied.args[1]).toMatch(/^--aliasmode-closed-loopback-ports=50400,9333-9999,(\d+,)*3389,5900-5903,5938-5939,7070$/);
   // Without a proxy the engine keeps its own answer; the ports stay closed.
-  expect((await launch("aliasmode", null)).args).toEqual(["--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070"]);
+  expect((await launch("aliasmode", null)).args).toEqual(["--fingerprint-media-catalogue=2", "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070"]);
   expect((await launch("cloakbrowser", proxy)).args).toEqual([]);
+  expect((await launch("aliasmode", proxy, "linux")).args).toHaveLength(3);
+  // The macOS 159 build has none of these switches yet; even a profile with the second table gets none.
+  const mac = await launch("aliasmode", proxy, "darwin");
+  expect(mac.own.identity?.mediaCatalogue).toBe(2);
+  expect(mac.args).toEqual([]);
 });
 
 test("Chromium 155 shows the proxy exit IP to WebRTC; CloakBrowser does not", async () => {

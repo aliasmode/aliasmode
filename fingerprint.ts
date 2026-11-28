@@ -139,17 +139,40 @@ export function chromiumGpuArgs(
   return anchor.startsWith(`${platform}-`) ? [`${CHROMIUM_ANCHOR_SWITCH}=${anchor}`] : [];
 }
 
+/**
+ * Whether this computer's AliasMode Chromium build knows --fingerprint-geolocation,
+ * --aliasmode-closed-loopback-ports and --fingerprint-media-catalogue (engine patches 0175-0177).
+ * The macOS 159 build does not have them yet: a Mac launch gets none of these flags, and a profile
+ * made on a Mac stores no media table.
+ */
+export function chromiumHasExitSwitches(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32" || platform === "linux";
+}
+
 /** Selects the engine's media device table. */
 export const CHROMIUM_MEDIA_CATALOGUE_SWITCH = "--fingerprint-media-catalogue";
 /** The media device table new AliasMode Chromium profiles store (ProfileIdentity.mediaCatalogue). */
 export const NEW_PROFILE_MEDIA_CATALOGUE = 2;
 
 /**
- * The media device flag of one AliasMode Chromium launch: only for a profile made with the second
- * table. Every other profile keeps the devices the engine's first table gave it.
+ * The stored identity of a new AliasMode Chromium profile: its GPU decision and, where this
+ * computer's engine has it, the second media device table. Nothing when neither applies.
  */
-export function chromiumMediaArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
-  return profile.chromiumRuntime && profile.identity?.mediaCatalogue === 2 ? [`${CHROMIUM_MEDIA_CATALOGUE_SWITCH}=2`] : [];
+export function newChromiumIdentity(gpu: ProfileIdentity["gpu"], platform: NodeJS.Platform = process.platform): ProfileIdentity | undefined {
+  const mediaCatalogue = chromiumHasExitSwitches(platform) ? NEW_PROFILE_MEDIA_CATALOGUE : undefined;
+  return gpu || mediaCatalogue ? { ...(gpu ? { gpu } : {}), ...(mediaCatalogue ? { mediaCatalogue } : {}) } : undefined;
+}
+
+/**
+ * The media device flag of one AliasMode Chromium launch: only for a profile made with the second
+ * table, on a computer whose engine has it. Every other profile keeps the devices the engine's first
+ * table gave it.
+ */
+export function chromiumMediaArgs(
+  profile: Pick<Profile, "chromiumRuntime" | "identity">, platform: NodeJS.Platform = process.platform,
+): string[] {
+  return profile.chromiumRuntime && profile.identity?.mediaCatalogue === 2 && chromiumHasExitSwitches(platform)
+    ? [`${CHROMIUM_MEDIA_CATALOGUE_SWITCH}=2`] : [];
 }
 
 /** The hardware after the user types a processor count, or clears it: CloakBrowser then draws its count from the seed again. */

@@ -41,7 +41,7 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  chromiumMediaArgs, DEFAULT_WINDOW_HEIGHT_SCALE, DEFAULT_WINDOW_WIDTH_SCALE, deriveFingerprintFlags, isMobileUserAgent, launchWindowSize,
+  chromiumHasExitSwitches, chromiumMediaArgs, DEFAULT_WINDOW_HEIGHT_SCALE, DEFAULT_WINDOW_WIDTH_SCALE, deriveFingerprintFlags, isMobileUserAgent, launchWindowSize,
   platformFromUA, proxyServerFlag,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
@@ -1514,7 +1514,7 @@ export class Launcher {
       `--disk-cache-size=${20 * 1024 * 1024}`,
       ...deriveFingerprintFlags(screen),
       // Only profiles made with the engine's second media device table; the rest keep their devices.
-      ...chromiumMediaArgs(profile),
+      ...chromiumMediaArgs(profile, this.hostPlatform),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,
     // and macOS stops the second build with a password prompt. The runtimes that the app
@@ -1546,11 +1546,13 @@ export class Launcher {
     // its public address, as a browser at that exit would, in place of no candidate at all.
     if (webRtcIp && this.chromiumWebRtcIp(profile)) args.push(`--fingerprint-webrtc-ip=${webRtcIp}`);
     // navigator.geolocation answers with a place near the proxy exit (profileGeolocation), never this computer's.
-    if (geolocation && profile.chromiumRuntime) {
+    // The macOS 159 build knows neither flag yet (chromiumHasExitSwitches).
+    const exitSwitches = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform);
+    if (geolocation && exitSwitches) {
       args.push(`--fingerprint-geolocation=${geolocation.latitude},${geolocation.longitude},${geolocation.accuracy}`);
     }
     // Pages find the app's own local services and remote-desktop servers on this computer closed.
-    if (profile.chromiumRuntime) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
+    if (exitSwitches) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
     // We launch the raw stealth chromium binary, which behaves like stock
     // Chromium: the PRESENCE of --headless (any value, even "false") turns
     // headless ON. So headful = omit the flag entirely; headless = pass it.
@@ -2162,7 +2164,7 @@ export class Launcher {
       return this.startFreshFirefox(profile, startupUrls, opts, pendingSession, exit);
     }
     const webRtcIp = this.chromiumWebRtcIp(profile) ? this.webRtcExitIp(profile, exit) : undefined;
-    const geolocation = profile.chromiumRuntime ? this.exitGeolocation(profile, exit) : undefined;
+    const geolocation = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform) ? this.exitGeolocation(profile, exit) : undefined;
     // Without the fonts of its OS, the browser shows this computer's fonts in place of them.
     const fontPack = this.fontPack(profile);
     const fontconfigFile = fontPack
