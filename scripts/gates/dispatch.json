@@ -4,9 +4,9 @@
   "only": "c",
   "switches": "gpu-family",
   "sites": "fingerprintpro",
-  "os": "windows",
+  "os": "macos-intel",
   "chrome_channel": "beta",
   "chrome_major": "159",
   "firefox_version": "159.0.1",
-  "proxy_set": "1"
+  "proxy_set": "3"
 }
