@@ -14,6 +14,9 @@ const browserContextPath = fileURLToPath(
 const chromiumBrowserPath = fileURLToPath(
   new URL("./node_modules/playwright-core/lib/server/chromium/crBrowser.js", import.meta.url),
 );
+const firefoxNetworkPath = fileURLToPath(
+  new URL("./node_modules/playwright-core/lib/server/firefox/ffNetworkManager.js", import.meta.url),
+);
 
 function transportStats() {
   return (globalThis as any)[transportStatsKey] as {
@@ -281,5 +284,18 @@ describe("Playwright CDP compatibility patch", () => {
     expect(socket.closeCalls).toBe(1);
     expect(socket.terminateCalls).toBe(1);
     expect(transportStats()).toEqual({ opened: 1, closed: 1, forced: 1, active: 0 });
+  });
+
+  test("a Firefox request that finishes without a response fails instead of throwing", () => {
+    const { FFNetworkManager } = require(firefoxNetworkPath);
+    const failed: unknown[] = [];
+    const request = { _existingResponse: () => null, _setFailureText: (text: string) => failed.push(text) };
+    const manager = Object.create(FFNetworkManager.prototype);
+    manager._requests = new Map([["r1", { _id: "r1", request }]]);
+    manager._page = { frameManager: { requestFailed: (failedRequest: unknown, canceled: boolean) => failed.push(failedRequest, canceled) } };
+
+    expect(() => manager._onRequestFinished({ requestId: "r1", transferSize: 0, encodedBodySize: 0 })).not.toThrow();
+    expect(failed).toEqual(["NS_ERROR_FAILURE", request, false]);
+    expect(manager._requests.size).toBe(0);
   });
 });

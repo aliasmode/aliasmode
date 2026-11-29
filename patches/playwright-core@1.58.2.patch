@@ -220,3 +220,21 @@ diff --git a/lib/server/chromium/chromium.js b/lib/server/chromium/chromium.js
        const browserOptions = {
          slowMo: options.slowMo,
          name: "chromium",
+diff --git a/lib/server/firefox/ffNetworkManager.js b/lib/server/firefox/ffNetworkManager.js
+--- a/lib/server/firefox/ffNetworkManager.js
++++ b/lib/server/firefox/ffNetworkManager.js
+@@ -123,6 +123,14 @@
+     if (!request)
+       return;
+     const response = request.request._existingResponse();
++    // AliasMode: a Juggler error can drop a request's response event. A throw here would end the
++    // connection and the browser with it, so the request fails instead.
++    if (!response) {
++      this._requests.delete(request._id);
++      request.request._setFailureText("NS_ERROR_FAILURE");
++      this._page.frameManager.requestFailed(request.request, false);
++      return;
++    }
+     response.setTransferSize(event.transferSize);
+     response.setEncodedBodySize(event.encodedBodySize);
+     const isRedirected = response.status() >= 300 && response.status() <= 399;
