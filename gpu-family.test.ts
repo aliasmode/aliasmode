@@ -116,7 +116,7 @@ test("a new profile stores its GPU decision: the engine's family where it has on
   expect(newProfileGpuIdentity("windows", "windows", "intel")).toEqual({ vendor: "intel", anchor: "windows-d3d11-intel-79dfeb5b4f99" });
   expect(newProfileGpuIdentity("windows", "windows", "nvidia")).toEqual({ vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" });
   expect(newProfileGpuIdentity("windows", "windows", "qualcomm")).toEqual({ vendor: "qualcomm", anchor: "windows-d3d11-qualcomm-6388f9914f3f" });
-  expect(newProfileGpuIdentity("macos", "macos", "apple")).toEqual({ vendor: "apple", anchor: "macos-metal-apple-850a91233555" });
+  expect(newProfileGpuIdentity("macos", "macos", "apple", "arm64")).toEqual({ vendor: "apple", anchor: "macos-metal-apple-850a91233555" });
   expect(newProfileGpuIdentity("linux", "linux", "nvidia")).toEqual({ vendor: "nvidia", anchor: "linux-vulkan-nvidia-adf287b8f0ee" });
   // No measured family: the engine's host-GPU switch.
   for (const [os, vendor] of [["windows", "amd"], ["linux", "intel"], ["linux", "amd"], ["macos", "intel"], ["macos", "amd"]]) {
@@ -127,6 +127,18 @@ test("a new profile stores its GPU decision: the engine's family where it has on
   expect(newProfileGpuIdentity("linux", "windows", "nvidia")).toBeUndefined();
   expect(newProfileGpuIdentity("windows", "windows", undefined)).toBeUndefined();
   expect(newProfileGpuIdentity("linux", "linux", "qualcomm")).toBeUndefined();
+  expect(newProfileGpuIdentity("macos", "macos", undefined, "arm64")).toBeUndefined();
+});
+
+test("a macOS profile made on an Intel Mac always stores the host GPU switch, so the engine never shows Apple Silicon", () => {
+  for (const vendor of ["intel", "amd", "nvidia", undefined]) {
+    expect(newProfileGpuIdentity("macos", "macos", vendor, "x64", {})).toEqual({ vendor: vendor ?? "unknown", anchor: "host" });
+  }
+  expect(chromiumGpuArgs({ chromiumRuntime: "aliasmode", platformOs: "macos", identity: { gpu: newProfileGpuIdentity("macos", "macos", undefined, "x64", {}) } }, {}, "macos"))
+    .toEqual(["--fingerprint-gpu-host"]);
+  // Other systems on an Intel Mac, and the gpu-family switch off, stay as before.
+  expect(newProfileGpuIdentity("windows", "macos", undefined, "x64", {})).toBeUndefined();
+  expect(newProfileGpuIdentity("macos", "macos", undefined, "x64", { ALIASMODE_SWITCHES_OFF: "gpu-family" })).toBeUndefined();
 });
 
 test("launch flags come only from the stored decision, never from the vendor", () => {
@@ -270,11 +282,18 @@ test("the second media table is stored and sent only where the engine has it: Wi
   expect(chromiumMediaArgs({ chromiumRuntime: "aliasmode", identity: { mediaCatalogue: 2 } }, "linux")).toEqual(["--fingerprint-media-catalogue=2"]);
   // A new profile made on a Mac stores no media table, so it keeps its devices when the Mac engine gets the table.
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const arch = Object.getOwnPropertyDescriptor(process, "arch")!;
   Object.defineProperty(process, "platform", { value: "darwin" });
+  Object.defineProperty(process, "arch", { value: "arm64" });
   try {
     expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "apple").identity?.mediaCatalogue).toBeUndefined();
     expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity).toBeUndefined();
+    // An Intel Mac whose GPU read failed still stores the host GPU switch.
+    Object.defineProperty(process, "arch", { value: "x64" });
+    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity)
+      .toEqual({ gpu: { vendor: "unknown", anchor: "host" } });
   } finally {
     Object.defineProperty(process, "platform", platform);
+    Object.defineProperty(process, "arch", arch);
   }
 });

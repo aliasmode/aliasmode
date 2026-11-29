@@ -112,8 +112,15 @@ export const CHROMIUM_HOST_GPU_ARG = "--fingerprint-gpu-host";
  * computer's system only: the engine family of this computer's GPU vendor, or the host-GPU switch
  * where the engine has no family. None for another system, a computer without a known GPU, or a
  * vendor with neither: the engine then draws a GPU from the seed, as for every profile made before.
+ * A macOS profile made on an Intel Mac always gets the host-GPU switch, also when the GPU read
+ * fails: without it the engine shows an Apple Silicon Mac.
  */
-export function newProfileGpuIdentity(platformOs: string, hostOs: string, vendor: string | undefined): ProfileIdentity["gpu"] {
+export function newProfileGpuIdentity(
+  platformOs: string, hostOs: string, vendor: string | undefined, hostArch: string = process.arch, env: NodeJS.ProcessEnv = process.env,
+): ProfileIdentity["gpu"] {
+  if (platformOs === "macos" && hostOs === "macos" && hostArch === "x64" && !switchOff("gpu-family", env)) {
+    return { vendor: vendor || "unknown", anchor: CHROMIUM_HOST_GPU_ANCHOR };
+  }
   if (!vendor || platformOs !== hostOs) return undefined;
   const key = `${platformOs}-${vendor}`;
   const anchor = CHROMIUM_GPU_ANCHORS[key] ?? (CHROMIUM_HOST_GPU_FAMILIES.has(key) ? CHROMIUM_HOST_GPU_ANCHOR : undefined);
