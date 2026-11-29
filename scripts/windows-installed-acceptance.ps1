@@ -567,6 +567,17 @@ function Read-ValidRuntimeDescriptor([string]$Path, [string]$BundleVersion) {
   return $descriptor
 }
 
+function Wait-ValidRuntimeDescriptor([string]$Path, [string]$BundleVersion, [int]$TimeoutSeconds = 60) {
+  # The MCP host answers at once and starts AliasMode in the background, so the descriptor can appear later.
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  while ($true) {
+    try { return Read-ValidRuntimeDescriptor $Path $BundleVersion } catch {
+      if ((Get-Date) -ge $deadline) { throw }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
 if (-not $IsWindows) { throw "Windows installed acceptance requires Windows" }
 
 $DiagnosticsPath = [IO.Path]::GetFullPath($DiagnosticsPath)
@@ -854,7 +865,7 @@ public static class AliasModeWindow {
         }
         $initialToolSchemas = ConvertTo-Json -InputObject @($toolResponse.result.tools) -Compress -Depth 100
 
-        $descriptor = Read-ValidRuntimeDescriptor $descriptorPath $bundleVersion
+        $descriptor = Wait-ValidRuntimeDescriptor $descriptorPath $bundleVersion
         $backgroundProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($descriptor.desktopPid)"
         if (-not $backgroundProcess -or $backgroundProcess.CommandLine -notmatch '(?:^|\s)--background(?:\s|$)') {
           throw "MCP host did not launch AliasMode in background mode"
