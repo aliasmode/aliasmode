@@ -12,8 +12,6 @@ export interface FirefoxRuntimeBuild {
   executableSha256: string;
 }
 
-// TODO-PIN-FINAL: build run 46028990365 (engine/159-port bdefc97); release aliasmode-runtime-159.0-beta.43-r1
-// is not published yet. Swap in the published release's values.
 export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
 const FIREFOX_RUNTIME_RELEASE = `aliasmode-runtime-${FIREFOX_RUNTIME_VERSION}-r1`;
 const FIREFOX_RELEASE_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FIREFOX_RUNTIME_RELEASE}`;
@@ -21,23 +19,23 @@ const FIREFOX_RELEASE_BASE = `https://github.com/aliasmode/aliasmode-firefox/rel
 export const FIREFOX_RUNTIME_BUILDS: readonly FirefoxRuntimeBuild[] = [
   {
     platform: "linux", arch: "x64", executablePath: "aliasmode",
-    archiveSha256: "a0ad9b627792603ce18b8650a987972327a0a33d17b1a83f7a77c0c0c8435408",
-    executableSha256: "a58aae01b134a77ac26d86e340a92c8c076736a47c1b5fc6edc11ddb3e42c992",
+    archiveSha256: "c2ef1c69892f5bafef32078ade905a13973ebd72e4f92d28894d6a912feae748",
+    executableSha256: "76017e5c29bea3c4d9fa5cc67678c96fc60f457b6816d467907dc9aa59d3cfba",
   },
   {
     platform: "darwin", arch: "arm64", executablePath: "AliasMode.app/Contents/MacOS/aliasmode",
-    archiveSha256: "22db36c694406644692c610ebfe49130a95cf3f94a5e44ac734dab932e179f6a",
-    executableSha256: "fa804b6489a11432bdc61e3aaa38db0fe23debe99b2def6887125c6586df8d03",
+    archiveSha256: "82b4d18b68eab2f21e59fe2db3f7626d4c6a7915f41a690ff8c591e293172287",
+    executableSha256: "ff6444b020e43af77fd82f92522d4f57bc9487bc5a94a9f19d6e32a1c9224e54",
   },
   {
     platform: "darwin", arch: "x64", executablePath: "AliasMode.app/Contents/MacOS/aliasmode",
-    archiveSha256: "aa239225f176b486060cec0fbfffaab67af87dcf72b777b72ecad147af4b8a84",
-    executableSha256: "3935dabce322eaf597068e4bc513d6ab9a5d0d1953c744e2787371e354885a91",
+    archiveSha256: "ca4440c0f381539e92094ed9f37a3928a5c52dc02626ba9a8614d67fa3b4b660",
+    executableSha256: "a6fda1b19adefbc287d3e6f010ad12d77173d918118c9c3e614a33fa6a107e22",
   },
   {
     platform: "win32", arch: "x64", executablePath: "aliasmode.exe",
-    archiveSha256: "0342b417d14c39dda3488dcdcbdadfc677568a100ba4c7d2c7a00acb0348b9e4",
-    executableSha256: "fcfdea8975e727965fc1f0fe010a084e16a73ee2b546cf75c1cac6ec7a174c84",
+    archiveSha256: "ef1558f2ed83c635a0813c648b0910a83936b7e082001402cb65e0631c3d3543",
+    executableSha256: "4fcd6bb7af22c8a4a236f6858737c68b4b5a35aaba2735b7fdcf3a4b920bc27d",
   },
 ];
 

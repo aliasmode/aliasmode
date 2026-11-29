@@ -182,7 +182,6 @@ export function intelMacGraphicsVendor(report: string): MacGraphicsVendor | unde
   return undefined;
 }
 
-// TODO-PIN-FINAL: Firefox 159 pin (see firefox-install.ts).
 export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
 const FIREFOX_UA_MAJOR_VERSION = "159";
 

@@ -34,7 +34,6 @@ fn main() {
             "Firefox metadata is missing {key}"
         );
     }
-    // TODO-PIN-FINAL: Firefox 159 pin (see firefox-install.ts).
     assert_eq!(
         firefox.get("version").and_then(|value| value.as_str()),
         Some("159.0-beta.43"),

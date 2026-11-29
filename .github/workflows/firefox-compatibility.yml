@@ -72,14 +72,12 @@ permissions:
 # The aliasmode/aliasmode-firefox build.yml run under test (release aliasmode-runtime-159.0-beta.43-r1).
 # The macOS and Linux jobs install the archive of the release that the app pins; its archives are
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
-# TODO-PIN-FINAL: build run 46028990365 (engine/159-port bdefc97); release aliasmode-runtime-159.0-beta.43-r1
-# is not published yet. Swap in the published release's values.
 env:
   ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r1
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "46028990365"
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "46225281047"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
-  ALIASMODE_FIREFOX_BUILD_BRANCH: engine/159-port
-  ALIASMODE_FIREFOX_BUILD_SHA: bdefc97d3792f9bc28e53d2187247311fc1f9712
+  ALIASMODE_FIREFOX_BUILD_BRANCH: wip/159-3
+  ALIASMODE_FIREFOX_BUILD_SHA: 910254420db91d8f1ffdf619a8196e58bf6d7179
 
 jobs:
   windows:
