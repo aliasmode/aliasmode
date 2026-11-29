@@ -69,6 +69,7 @@ jobs:
       chrome_channel: ${{ steps.spec.outputs.chrome_channel }}
       chrome_major: ${{ steps.spec.outputs.chrome_major }}
       firefox_version: ${{ steps.spec.outputs.firefox_version }}
+      proxy_set: ${{ steps.spec.outputs.proxy_set }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,8 +92,10 @@ jobs:
             f=scripts/gates/dispatch.json
             engine=$(jq -r '.engine_build // "released"' $f); only=$(jq -r '.only // "p,a,b"' $f); switches=$(jq -r '.switches // ""' $f)
             os=$(jq -r '.os // ""' $f); sites=$(jq -r '.sites // ""' $f)
+            proxy_set=$(jq -r '.proxy_set // ""' $f)
             chrome_channel=$(jq -r '.chrome_channel // ""' $f); chrome_major=$(jq -r '.chrome_major // ""' $f); firefox_version=$(jq -r '.firefox_version // ""' $f)
           else
+            proxy_set=""
             engine=$IN_ENGINE; only=$IN_ONLY; switches=$IN_SWITCHES; os=$IN_OS; sites=$IN_SITES
             chrome_channel=$IN_CHROME_CHANNEL; chrome_major=$IN_CHROME_MAJOR; firefox_version=$IN_FIREFOX_VERSION
           fi
@@ -104,7 +107,7 @@ jobs:
           case ",$only," in *,c,*) parallel=1;; *) parallel=3;; esac
           echo "engine_build=$engine only=$only switches=$switches sites=$sites parallel=$parallel matrix=$matrix chrome=$chrome_channel/${chrome_major:-any} firefox=$firefox_version"
           { echo "engine_build=$engine"; echo "only=$only"; echo "switches=$switches"; echo "sites=$sites"; echo "parallel=$parallel"; echo "matrix=$matrix"
-            echo "chrome_channel=$chrome_channel"; echo "chrome_major=$chrome_major"; echo "firefox_version=$firefox_version"; } >> "$GITHUB_OUTPUT"
+            echo "proxy_set=$proxy_set"; echo "chrome_channel=$chrome_channel"; echo "chrome_major=$chrome_major"; echo "firefox_version=$firefox_version"; } >> "$GITHUB_OUTPUT"
 
   gates:
     needs: spec
@@ -117,8 +120,8 @@ jobs:
     timeout-minutes: 340
     env:
       GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
-      GATES_PROXY: ${{ secrets.GATES_PROXY }}
-      GATES_PROXY_SPARE: ${{ secrets.GATES_PROXY_SPARE }}
+      GATES_PROXY: ${{ needs.spec.outputs.proxy_set == '1' && secrets.GATES_PROXY_1 || needs.spec.outputs.proxy_set == '2' && secrets.GATES_PROXY_2 || needs.spec.outputs.proxy_set == '3' && secrets.GATES_PROXY_3 || needs.spec.outputs.proxy_set == '4' && secrets.GATES_PROXY_4 || secrets.GATES_PROXY }}
+      GATES_PROXY_SPARE: ${{ needs.spec.outputs.proxy_set == '1' && secrets.GATES_PROXY_SPARE_1 || needs.spec.outputs.proxy_set == '2' && secrets.GATES_PROXY_SPARE_2 || needs.spec.outputs.proxy_set == '3' && secrets.GATES_PROXY_SPARE_3 || needs.spec.outputs.proxy_set == '4' && secrets.GATES_PROXY_SPARE_4 || secrets.GATES_PROXY_SPARE }}
       CHROME_CHANNEL: ${{ needs.spec.outputs.chrome_channel }}
       CHROME_MAJOR: ${{ needs.spec.outputs.chrome_major }}
       FIREFOX_VERSION: ${{ needs.spec.outputs.firefox_version }}
