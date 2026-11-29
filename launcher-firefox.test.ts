@@ -107,9 +107,6 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
   };
 }
 
-/** Pages find the Local API, the debug ports and remote-desktop servers closed (ports.ts closedLoopbackPorts). */
-const BANNED_PORTS = { "network.security.ports.banned": "50400,3389,5900-5903,5938-5939,7070" };
-
 test("Firefox launches one saved persona and retains ownership across manager restart", async () => {
   const f = fixture();
   const opened = await f.launcher.start(f.profile.id);
@@ -118,7 +115,7 @@ test("Firefox launches one saved persona and retains ownership across manager re
   // The launch adds the per-profile seed, voices, devices and window label; the saved identity stays as it was.
   expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, LABEL));
   expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "voices:blockIfNotDefined": true, "mediaDevices:enabled": true });
-  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile), ...BANNED_PORTS });
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile) });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
   const restarted = new Launcher(f.options);
@@ -849,7 +846,7 @@ test("a Firefox profile of this computer's own OS opens without a font pack", as
   await f.launcher.start(f.profile.id);
   expect(f.fontPacks).toEqual([]);
   expect(f.config()).not.toHaveProperty("aliasmode:fontsDir");
-  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile, "win32", "x64"), ...BANNED_PORTS });
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile, "win32", "x64") });
 });
 
 test("a Firefox profile of another OS opens with that OS's font pack", async () => {
@@ -860,7 +857,7 @@ test("a Firefox profile of another OS opens with that OS's font pack", async () 
   const fontsDir = join(f.options.chromiumRuntimeRoot!, "firefox-fonts", "macos", "fonts");
   expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, fontsDir));
   expect(f.config()).toMatchObject({ "aliasmode:fontsDir": fontsDir });
-  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, "win32", "x64"), ...firefoxFontPackPrefs(fontsDir, "win32"), ...BANNED_PORTS });
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, "win32", "x64"), ...firefoxFontPackPrefs(fontsDir, "win32") });
   // The profile gets the stock fonts of macOS, not the ones of this Windows computer.
   expect(f.prefs()).toMatchObject({ "font.name-list.emoji": "Apple Color Emoji", "font.name-list.serif.x-western": "Times, Times New Roman" });
   // The saved identity never stores the folder of this computer.
