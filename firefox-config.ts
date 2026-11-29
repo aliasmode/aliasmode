@@ -14,6 +14,7 @@ import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { firefoxMediaDevices, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
+import type { ProfileGeolocation } from "./geoip.ts";
 
 const generatorAssetInputs = [
   ["fingerprint-network-definition.zip", fingerprintNetworkDefinitionPath],
@@ -98,9 +99,21 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
   };
 })();
 
-/** Choose the graphics identity of a profile. The same seed always gives the same one. */
-export function graphicsIdentity(platformOs: PersonaOs, seed: number): Record<string, JsonValue> {
-  return pickGraphics(graphicsIdentities[platformOs], seed);
+const GPU_VENDOR_CARDS: Record<string, RegExp> = {
+  nvidia: /NVIDIA|GeForce/, intel: /Intel/, amd: /\bAMD\b|\bATI\b|Radeon/, apple: /^Apple/, qualcomm: /Qualcomm|Adreno/,
+};
+
+/**
+ * Choose the graphics identity of a profile. The same seed always gives the same one. With
+ * `gpuVendor`, this computer's GPU vendor, only cards of that vendor (GPU-family rule), when the
+ * system has any: pages draw on this computer's GPU.
+ */
+export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?: string): Record<string, JsonValue> {
+  const pattern = gpuVendor ? GPU_VENDOR_CARDS[gpuVendor] : undefined;
+  const family = pattern
+    ? graphicsIdentities[platformOs].filter((option) => pattern.test(`${option.keys["webGl:vendor"]} ${option.keys["webGl:renderer"]}`))
+    : [];
+  return pickGraphics(family.length ? family : graphicsIdentities[platformOs], seed);
 }
 
 /** The card of a macOS profile on an Intel Mac: one of that Mac's GPU vendor when it is known. */
@@ -169,19 +182,21 @@ export function intelMacGraphicsVendor(report: string): MacGraphicsVendor | unde
   return undefined;
 }
 
-export const FIREFOX_RUNTIME_VERSION = "156.0.1-beta.36";
-const FIREFOX_UA_MAJOR_VERSION = "156";
+export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
+const FIREFOX_UA_MAJOR_VERSION = "159";
 
 /**
  * Generate an OS-matched identity once, for durable profile storage. With a seed the
  * identity also has its own graphics card, so the profile shows the same hardware on
- * every computer instead of the graphics card of the computer that opens it.
+ * every computer instead of the graphics card of the computer that opens it. The card is
+ * of `gpuVendor`, this computer's GPU vendor, where the system has one (graphicsIdentity).
  */
 export function createFirefoxProfileConfig(
   screenWidth: number,
   screenHeight: number,
   platformOs: PersonaOs = "windows",
   seed?: number,
+  gpuVendor?: string,
 ): FirefoxProfileConfig {
   // The chosen size is the screen. The window opens at the app's usual fraction of it.
   const windowSize = launchWindowSize(screenWidth, screenHeight);
@@ -206,7 +221,7 @@ export function createFirefoxProfileConfig(
     config.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
   if (seed !== undefined) {
-    Object.assign(config, graphicsIdentity(platformOs, seed));
+    Object.assign(config, graphicsIdentity(platformOs, seed, gpuVendor));
     // The same count a launch would pick for this card (firefoxLaunchConfig).
     fitThreads(config, platformOs, false, (key) => seedFraction(deterministicSeed(`${seed}:${key}`)));
   }
@@ -297,7 +312,7 @@ const DROPPED_LAUNCH_KEYS = [
  */
 export function firefoxLaunchConfig(
   profile: Profile, windowLabel?: string, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
-  hostAvail?: { width: number; height: number }, hostCores = availableParallelism(),
+  hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
@@ -338,6 +353,12 @@ export function firefoxLaunchConfig(
   // Behind a proxy the engine shows the proxy's exit IP as WebRTC's public address, as a browser
   // at that exit would, in place of no address. The current exit replaces any stored one.
   if (profile.proxy && webRtcIp) config[isIP(webRtcIp) === 6 ? "webrtc:ipv6" : "webrtc:ipv4"] = webRtcIp;
+  // navigator.geolocation answers with a place near the proxy exit (profileGeolocation), never this computer's.
+  if (geolocation) {
+    config["geolocation:latitude"] = geolocation.latitude;
+    config["geolocation:longitude"] = geolocation.longitude;
+    config["geolocation:accuracy"] = geolocation.accuracy;
+  }
   // Without a proxy, the computer's IPv6 address is the same for every profile on it.
   if (!profile.proxy) config["network:ipv4Only"] ??= true;
   fitDesktopPersona(config, os);
@@ -492,6 +513,12 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
     ...(host && host !== os ? personaOsPrefs(os) : {}),
+    // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
+    // geolocation:* position near the exit; one without fails like a computer that cannot locate itself.
+    "geo.provider.use_corelocation": false,
+    "geo.provider.ms-windows-location": false,
+    "geo.provider.use_geoclue": false,
+    "geo.provider.network.url": "",
     // "Save proxy traffic": no images (2 = block), and no video that plays before a click (5 = block all).
     ...(profile.blockMedia ? { "permissions.default.image": 2, "media.autoplay.default": 5 } : {}),
   };

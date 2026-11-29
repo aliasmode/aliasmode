@@ -524,6 +524,28 @@ test("cookies added to a closed Cloud profile join its Cloud session with the ve
   await expect(open.addSessionCookies("cloud1", [{ name: "a", value: "b", domain: "x.com", path: "/" }])).rejects.toMatchObject({ status: 409 });
 });
 
+test("a new identity keeps a Cloud profile's schema version: identity only on V5, as on this computer", async () => {
+  const legacy = payload();
+  const v3 = { ...legacy, schemaVersion: 3, profile: { ...legacy.profile, chromiumRuntime: "aliasmode" } } as any;
+  const v5 = { ...v3, schemaVersion: 5, profile: { ...v3.profile, identity: { gpu: { vendor: "intel", anchor: "host" } } } };
+  const identity = { gpu: { vendor: "nvidia", anchor: "host" }, mediaCatalogue: 2 };
+  for (const [stored, savedVersion, savedIdentity] of [[v3, 3, undefined], [v5, 5, identity]] as const) {
+    const updates: any[] = [];
+    const prepared: any[] = [];
+    const editor = new CloudProfileEditor({
+      getProfile: async () => ({ ...response(7), payload: stored }),
+      updateProfile: async (_id: string, request: any) => { updates.push(request); },
+    } as any, readOnlyStore());
+    const saved = await editor.newIdentity("cloud1", (profile) => ({ ...profile, fingerprintSeed: 98765, identity }), async (next) => { prepared.push(next); });
+    expect(updates[0].payload.schemaVersion).toBe(savedVersion);
+    expect(updates[0].payload.profile.identity).toEqual(savedIdentity);
+    // This computer stores the same profile as Cloud.
+    expect(prepared[0].identity).toEqual(savedIdentity);
+    expect(saved.identity).toEqual(savedIdentity);
+    expect(saved.fingerprintSeed).toBe(98765);
+  }
+});
+
 test("a new identity saves an empty Cloud session and the fresh fingerprint with the version check", async () => {
   const authoritative = { ...response(7), payload: payload() };
   const updates: any[] = [];

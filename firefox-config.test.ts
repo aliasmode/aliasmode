@@ -95,6 +95,14 @@ test("a proxied Firefox launch shows the proxy exit IP as WebRTC's public addres
   expect(proxied.firefox!.config["webrtc:ipv4"]).toBe("198.51.100.1");
 });
 
+test("a launch with a location gives the engine Camoufox's geolocation keys", () => {
+  const geolocation = { latitude: 52.53012345678901, longitude: 13.41234567890123, accuracy: 87 };
+  expect(firefoxLaunchConfig(profile(9), undefined, undefined, undefined, undefined, undefined, undefined, geolocation)).toMatchObject({
+    "geolocation:latitude": 52.53012345678901, "geolocation:longitude": 13.41234567890123, "geolocation:accuracy": 87,
+  });
+  expect(firefoxLaunchConfig(profile(9))).not.toHaveProperty("geolocation:latitude");
+});
+
 test("a Firefox launch without a proxy keeps the computer's IPv6 address from pages", () => {
   const proxy = { type: "http" as const, host: "gate.example.net", port: "8080", user: "", pass: "" };
   expect(firefoxLaunchConfig(profile(9))["network:ipv4Only"]).toBe(true);
@@ -111,6 +119,9 @@ test("a Firefox launch shows the window label in the native title and starts in 
     // Site caches stay across closes, up to 35 MB.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": 35 * 1024,
+    // No OS or network location provider.
+    "geo.provider.use_corelocation": false, "geo.provider.ms-windows-location": false, "geo.provider.use_geoclue": false,
+    "geo.provider.network.url": "",
   });
   expect(firefoxStartupPrefs(profile(5))["intl.locale.requested"]).toBe("en-US");
 });
@@ -245,18 +256,18 @@ test("a Firefox launch names the font pack folder of this computer only, never a
     .toBe("/data/runtimes/firefox-fonts/macos-1/fonts");
 });
 
-test("a Firefox profile saved for engine 152 moves to 156 like a browser update, everywhere it is completed", () => {
+test("a Firefox profile saved for engine 152 moves to the current engine like a browser update, everywhere it is completed", () => {
   const ua = (version: string) => `Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:${version}) Gecko/20100101 Firefox/${version}`;
   const legacy: Profile = {
     ...profile(9, { "navigator.userAgent": ua("152.0"), "headers.User-Agent": ua("152.0"), "navigator.appVersion": "5.0 (Windows)", fonts: ["Arial"] }, "152.0.4-beta.30"),
     ua: ua("152.0"), locale: "en-US", timezone: "UTC",
   };
   const current = completeProfileFingerprint(legacy);
-  expect(current.firefox!.runtimeVersion).toBe("156.0.1-beta.36");
-  expect(current.ua).toBe(ua("156.0"));
-  expect(current.firefox!.config).toMatchObject({ "navigator.userAgent": ua("156.0"), "headers.User-Agent": ua("156.0") });
+  expect(current.firefox!.runtimeVersion).toBe("159.0-beta.43");
+  expect(current.ua).toBe(ua("159.0"));
+  expect(current.firefox!.config).toMatchObject({ "navigator.userAgent": ua("159.0"), "headers.User-Agent": ua("159.0") });
   // Nothing else of the identity changes.
-  const unchanged = completeProfileFingerprint({ ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "156.0.1-beta.36" } });
+  const unchanged = completeProfileFingerprint({ ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "159.0-beta.43" } });
   expect({ ...current.firefox!.config, "navigator.userAgent": "", "headers.User-Agent": "" })
     .toEqual({ ...unchanged.firefox!.config, "navigator.userAgent": "", "headers.User-Agent": "" });
   expect({ ...current, ua: "", firefox: undefined }).toEqual({ ...unchanged, ua: "", firefox: undefined });
@@ -265,11 +276,11 @@ test("a Firefox profile saved for engine 152 moves to 156 like a browser update,
   const payload = encodePortableProfile(completeProfileFingerprint(legacy) as Profile & { engine: "firefox"; firefox: FirefoxProfileConfig });
   expect(payload.schemaVersion).toBe(2);
   expect(Object.keys(payload.profile.firefox).sort()).toEqual(["config", "runtimeVersion", "version"]);
-  expect(payload.profile.firefox.runtimeVersion).toBe("156.0.1-beta.36");
+  expect(payload.profile.firefox.runtimeVersion).toBe("159.0-beta.43");
   expect(decodePortableProfile(payload).profile.firefox).toEqual(current.firefox);
   // A profile from a newer engine is left for the launcher to refuse.
-  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "157.0-beta.1" } };
-  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("157.0-beta.1");
+  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "160.0-beta.1" } };
+  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("160.0-beta.1");
   expect(completeProfileFingerprint(newer).ua).toBe(ua("152.0"));
 });
 

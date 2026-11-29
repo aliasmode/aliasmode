@@ -7,6 +7,7 @@ import { firefoxLaunchConfig, firefoxStartupPrefs, graphicsIdentity, syncFirefox
 import { FIREFOX_FONT_PACKS, firefoxFontPackPrefs, type FirefoxFontPack } from "./firefox-fonts.ts";
 import { Launcher, BrowserLaunchError, decodeMozLz4, type HostProcessSnapshot, type LauncherOptions } from "./launcher.ts";
 import { FirefoxOwnerError } from "./firefox-runtime.ts";
+import { profileGeolocation } from "./geoip.ts";
 import { ProfileStore } from "./store.ts";
 import type { Profile } from "./types.ts";
 
@@ -114,7 +115,7 @@ test("Firefox launches one saved persona and retains ownership across manager re
   // The launch adds the per-profile seed, voices, devices and window label; the saved identity stays as it was.
   expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, LABEL));
   expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "voices:blockIfNotDefined": true, "mediaDevices:enabled": true });
-  expect(f.prefs()).toEqual(firefoxStartupPrefs(f.profile));
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile) });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
   const restarted = new Launcher(f.options);
@@ -163,7 +164,11 @@ test("a proxied Firefox launch gives the engine the proxy exit IP for WebRTC, an
     });
     await launcher.start(profile.id);
     expect(asked).toEqual(exitIp ? [proxy] : [proxy, proxy]);
-    expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, undefined, exitIp ?? undefined));
+    // The exit is known only to its timezone here, so the location is near London, the zone's city.
+    const geolocation = exitIp ? profileGeolocation({ timezone: "Europe/London" }, "Europe/London", profile.fingerprintSeed)! : undefined;
+    expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, undefined, exitIp ?? undefined, undefined, undefined, undefined, geolocation));
+    if (geolocation) expect(Math.abs(geolocation.latitude - 51.5083)).toBeLessThan(0.05);
+    else expect(f.config()).not.toHaveProperty("geolocation:latitude");
     expect((f.config() as Record<string, unknown>)["webrtc:ipv4"]).toBe(exitIp ?? undefined);
     expect(f.store.getProfile(profile.id)!.firefox!.config).not.toHaveProperty("webrtc:ipv4");
     expect(await launcher.stop(profile.id)).toBe(true);
@@ -235,7 +240,7 @@ test("a proxied Firefox profile whose timezone is this computer's opens with a w
 
 test.each([false, true])("legacy Firefox keeps its old digest until confirmed close (stale=%s)", async (stale) => {
   const f = fixture();
-  const legacyConfig = { version: 1 as const, runtimeVersion: "156.0.1-beta.36", config: { "navigator.userAgent": "Mozilla/5.0 Firefox/156.0" } };
+  const legacyConfig = { version: 1 as const, runtimeVersion: "159.0-beta.43", config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0" } };
   (f.store as any).db.query("UPDATE profiles SET locale = '', firefox_config_json = ? WHERE id = ?")
     .run(JSON.stringify(legacyConfig), f.profile.id);
   const legacy = f.store.getProfile(f.profile.id)!;
@@ -841,7 +846,7 @@ test("a Firefox profile of this computer's own OS opens without a font pack", as
   await f.launcher.start(f.profile.id);
   expect(f.fontPacks).toEqual([]);
   expect(f.config()).not.toHaveProperty("aliasmode:fontsDir");
-  expect(f.prefs()).toEqual(firefoxStartupPrefs(f.profile, "win32", "x64"));
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile, "win32", "x64") });
 });
 
 test("a Firefox profile of another OS opens with that OS's font pack", async () => {

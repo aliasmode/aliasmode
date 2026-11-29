@@ -14,7 +14,6 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   closeSync,
   copyFileSync,
-  createReadStream,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -35,14 +34,14 @@ import { dlopen, ptr } from "bun:ffi";
 import type { CookieRecord, LaunchInfo, LaunchPersona, Profile, ProxySpec } from "./types.ts";
 import { cookiesForEngine } from "./parse.ts";
 import type { ProfileStore } from "./store.ts";
-import { lookupProxyExitLocation, type ExitLocation } from "./geoip.ts";
+import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type ProfileGeolocation } from "./geoip.ts";
 import { localeAfterProxyExit } from "./profile-locale.ts";
 import type { AutofillBridge } from "./autofill-bridge.ts";
 import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-extension.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
-import { allocatePort } from "./ports.ts";
+import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  DEFAULT_WINDOW_HEIGHT_SCALE, DEFAULT_WINDOW_WIDTH_SCALE, deriveFingerprintFlags, isMobileUserAgent, launchWindowSize,
+  chromiumHasExitSwitches, chromiumMediaArgs, DEFAULT_WINDOW_HEIGHT_SCALE, DEFAULT_WINDOW_WIDTH_SCALE, deriveFingerprintFlags, isMobileUserAgent, launchWindowSize,
   platformFromUA, proxyServerFlag,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
@@ -51,6 +50,7 @@ import type { SearchProviderBootstrapOptions, SearchProviderSetupResult } from "
 import { assertSafeProfileId } from "./profile-id.ts";
 import { dpapiKeysReadable, localStateDpapiKey } from "./dpapi.ts";
 import { captureFingerprint, recordCapture } from "./fingerprint-capture.ts";
+import { openChromiumPages } from "./cdp.ts";
 import type { FingerprintSample } from "./diagnose.ts";
 import { claimedScreenArea, watchWindowFit } from "./window-fit.ts";
 import { applySessionToEndpoint, bundleTabUrls, canonicalUserPageUrl, parseCapturedSessionBundle, readSessionInSubprocess, sessionCaptureSeed, SessionRestoreError, telegramHomeClient } from "./session.ts";
@@ -66,7 +66,7 @@ import {
   chromiumFontconfigFile, ensureFirefoxFontPack, FIREFOX_FONT_PACKS, firefoxFontPackFor, firefoxFontPackPrefs, pruneFirefoxFontPacks,
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
-import { renameWhenUnlocked, windowsSystemTool } from "./browser-install.ts";
+import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
   ALIASMODE_CHROMIUM_HOST_SCALE,
@@ -273,7 +273,7 @@ const PREFLIGHT_GUIDANCE = {
   firefox_arguments: "Firefox profiles cannot use Chromium launch arguments.",
   firefox_fonts_download: "The fonts for this profile's operating system could not be downloaded. Check your internet connection, then open the profile again.",
   cloakbrowser_download: "CloakBrowser could not be downloaded. Check your internet connection, then open the profile again.",
-  chromium155_host: "AliasMode Chromium requires Windows x64, Apple Silicon macOS, or Linux x64.",
+  chromium155_host: "AliasMode Chromium requires Windows x64, macOS, or Linux x64.",
   chromium155_macos_on_windows: "AliasMode Chromium cannot open a macOS profile on Windows. Open it on a Mac, or set its operating system to Windows.",
   chromium_sandbox: "This Linux computer blocks the Chrome sandbox. Run the AliasMode install command again. It asks for your password once to allow Chrome.",
   chromium155_download: "AliasMode Chromium could not be downloaded. Check your internet connection, then open the profile again.",
@@ -470,16 +470,6 @@ function isHttpUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-function sha256File(path: string): Promise<string> {
-  return new Promise((resolveHash, reject) => {
-    const hash = createHash("sha256");
-    const stream = createReadStream(path);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => resolveHash(hash.digest("hex")));
-  });
 }
 
 const TELEGRAM_PLATFORM_ALIASES = new Set(["telegram.org", "telegram", "web.telegram.org"]);
@@ -1281,16 +1271,17 @@ export class Launcher {
     }
     if (!stat.isFile()) throw new Error(`${engine} binary is not a regular file`);
 
-    const key = [expected, path, stat.dev, stat.ino, stat.size, stat.mtimeMs].join(":");
+    const key = [expected, path, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
     if (!forceHash && this.verifiedBinaryCache?.key === key) return this.verifiedBinaryCache;
     if (!forceHash && this.binaryVerificationInFlight?.key === key) return this.binaryVerificationInFlight.promise;
 
     let promise!: Promise<{ key: string; path: string; sha256: string }>;
-    promise = sha256File(path)
+    promise = sha256FileCached(path)
       .then((actual) => {
         // Detect an updater replacing the executable while it is being read.
         // The forced pre-spawn pass below also closes the longer preflight
         // window between the initial approval check and process creation.
+        // It reads the file again only when its identity (inode, size, mtime, ctime) changed.
         let finalPath: string;
         let finalStat: ReturnType<typeof statSync>;
         try {
@@ -1302,7 +1293,7 @@ export class Launcher {
             (error instanceof Error ? error.message : String(error)),
           );
         }
-        const finalKey = [expected, finalPath, finalStat.dev, finalStat.ino, finalStat.size, finalStat.mtimeMs].join(":");
+        const finalKey = [expected, finalPath, finalStat.dev, finalStat.ino, finalStat.size, finalStat.mtimeMs, finalStat.ctimeMs].join(":");
         if (finalPath !== path || finalKey !== key || !finalStat.isFile()) {
           throw new Error("approved CloakBrowser binary changed while it was being verified; refusing to launch");
         }
@@ -1459,6 +1450,16 @@ export class Launcher {
     return ip;
   }
 
+  /** The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). */
+  private closedLoopbackPorts(relayPort?: number): string {
+    return closedLoopbackPorts({ apiPort: ALIASMODE_PORT, debugPorts: this.portRange, relayPort, autofillPort: this.autofill?.port });
+  }
+
+  /** Where the profile's pages are, from the same proxy exit lookup as its timezone. Nothing without a proxy. */
+  private exitGeolocation(profile: Profile, exit: ExitLocation | null): ProfileGeolocation | undefined {
+    return profile.proxy ? profileGeolocation(exit, profile.timezone, profile.fingerprintSeed) ?? undefined : undefined;
+  }
+
   /**
    * Build the full CloakBrowser argv for a launch. Identity flags come from
    * the stored profile; `port`/`userDataDir` are per-launch session detail;
@@ -1474,6 +1475,7 @@ export class Launcher {
     restoreLastSession = false,
     webRtcIp?: string,
     keepAlive = false,
+    geolocation?: ProfileGeolocation,
   ): string[] {
     const { chromeArgs } = splitLaunchUrls(launchArgs);
     const forwardedArgs = validateForwardedLaunchArgs(chromeArgs);
@@ -1509,6 +1511,8 @@ export class Launcher {
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
       ...deriveFingerprintFlags(screen),
+      // Only profiles made with the engine's second media device table; the rest keep their devices.
+      ...chromiumMediaArgs(profile, this.hostPlatform),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,
     // and macOS stops the second build with a password prompt. The runtimes that the app
@@ -1539,6 +1543,14 @@ export class Launcher {
     // The engine sends no WebRTC packet behind the proxy, and shows a page the proxy's exit IP as
     // its public address, as a browser at that exit would, in place of no candidate at all.
     if (webRtcIp && this.chromiumWebRtcIp(profile)) args.push(`--fingerprint-webrtc-ip=${webRtcIp}`);
+    // navigator.geolocation answers with a place near the proxy exit (profileGeolocation), never this computer's.
+    // The macOS 159 build knows neither flag yet (chromiumHasExitSwitches).
+    const exitSwitches = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform);
+    if (geolocation && exitSwitches) {
+      args.push(`--fingerprint-geolocation=${geolocation.latitude},${geolocation.longitude},${geolocation.accuracy}`);
+    }
+    // Pages find the app's own local services and remote-desktop servers on this computer closed.
+    if (exitSwitches) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
     // We launch the raw stealth chromium binary, which behaves like stock
     // Chromium: the PRESENCE of --headless (any value, even "false") turns
     // headless ON. So headful = omit the flag entirely; headless = pass it.
@@ -2123,6 +2135,9 @@ export class Launcher {
     // the profile, so pages see the timezone of the IP they come from. Without an answer the saved
     // timezone stays, and so does one the user typed. The language follows only while it is still the
     // default of the saved timezone. The exit IP is WebRTC's public address below.
+    // Chromium's binary check (a download, or a full hash on the first open) runs during the lookup.
+    const earlyBinary = profile.engine === "firefox" ? undefined : this.verifyConfiguredBinary(false, binaryKind(profile));
+    earlyBinary?.catch(() => {});
     const proxy = profile.proxy;
     const lookupExit = () => proxy && this.lookupExitLocationFn ? this.lookupExitLocationFn(proxy).catch(() => null) : Promise.resolve(null);
     let exit = await lookupExit();
@@ -2130,7 +2145,7 @@ export class Launcher {
     const needsExitTimezone = !!proxy && !!this.lookupExitLocationFn && !profile.timezoneManual && (!profile.timezone || profile.timezone === this.hostTimezone);
     // Without the exit IP, WebRTC behind the proxy finds no address at all, which a real browser
     // never shows, and a timezone that is still this computer's would show next to the proxy's IP.
-    // A slow lookup gets more time and a failed one a second try, both through the proxy.
+    // A slow lookup gets more time through the proxy; a failed one is asked again after a minute.
     if ((needsExitIp && !exit?.ip) || (needsExitTimezone && !exit?.timezone)) exit = await lookupExit();
     if (exit?.timezone && exit.timezone !== profile.timezone && !profile.timezoneManual) {
       const unchanged = this.requireUnchangedProfile(profileId, profileSnapshot, "proxy exit lookup");
@@ -2147,6 +2162,7 @@ export class Launcher {
       return this.startFreshFirefox(profile, startupUrls, opts, pendingSession, exit);
     }
     const webRtcIp = this.chromiumWebRtcIp(profile) ? this.webRtcExitIp(profile, exit) : undefined;
+    const geolocation = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform) ? this.exitGeolocation(profile, exit) : undefined;
     // Without the fonts of its OS, the browser shows this computer's fonts in place of them.
     const fontPack = this.fontPack(profile);
     const fontconfigFile = fontPack
@@ -2157,7 +2173,7 @@ export class Launcher {
     // been canonicalized and matched byte-for-byte against the deployment pin.
     let verifiedBinary: { path: string; sha256: string };
     try {
-      verifiedBinary = await this.verifyConfiguredBinary(false, binaryKind(profile));
+      verifiedBinary = await (earlyBinary ?? this.verifyConfiguredBinary(false, binaryKind(profile)));
     } catch (error) {
       if (error instanceof BrowserLaunchError) throw error;
       throw new BrowserLaunchError("binary_verification");
@@ -2269,7 +2285,7 @@ export class Launcher {
         profile = this.requireUnchangedProfile(profileId, profileSnapshot, "proxy relay startup");
       }
       const args = this.buildArgs(
-        profile, port, userDataDir, chromeArgs, relayPort, headless, restoreLastSession, webRtcIp, opts.keepAliveWithoutWindows,
+        profile, port, userDataDir, chromeArgs, relayPort, headless, restoreLastSession, webRtcIp, opts.keepAliveWithoutWindows, geolocation,
       );
       this.log(`launching ${profileId} on port ${port} (seed ${profile.fingerprintSeed})`);
       launchStartedAt = Date.now();
@@ -2727,7 +2743,8 @@ export class Launcher {
       const windowLabel = buildWindowLabel(profile.name, profileDisplayNo(profile.customNo, this.store.getSerial(profileId))).replace(/ \u2014 $/, "");
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
-        userDataDir, config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail), proxy, headless,
+        userDataDir, proxy, headless,
+        config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit)),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),
@@ -5719,6 +5736,9 @@ async function writeFileAtomic(path: string, data: string): Promise<void> {
 }
 
 const defaultNavigate: LaunchNavigator = async (ws, urls, replacePages = false) => {
+  // Chromium opens pages over raw CDP from this process: a Playwright worker costs 0.6-1.4 s per open
+  // and attaches to every tab.
+  if (!replacePages && !ws.startsWith("firefox://")) return openChromiumPages(ws, urls);
   await runPlaywrightWorker("navigate", {
     endpoint: ws,
     urls,
