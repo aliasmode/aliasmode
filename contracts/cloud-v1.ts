@@ -348,7 +348,8 @@ export interface PortableProfileV4 {
 
 /**
  * Identity inputs fixed when a profile is made, never empty. Each string is a short lowercase id
- * (`^[a-z0-9][a-z0-9._-]{0,63}$`); a client keeps a value it does not know unchanged.
+ * (`^[a-z0-9][a-z0-9._-]{0,63}$`); a client keeps an id it does not know unchanged. A client rejects
+ * an unknown key, so a new key needs a new schema version.
  */
 export interface PortableProfileIdentity {
   /**

@@ -75,7 +75,8 @@ export interface ProfileHardware {
 
 /**
  * Identity inputs fixed when an AliasMode Chromium profile is made. Values are short lowercase
- * ids; a value this version does not know is kept unchanged. Profiles made before it have none.
+ * ids; an id this version does not know is kept unchanged, and an unknown key is rejected.
+ * Profiles made before it have none.
  */
 export interface ProfileIdentity {
   /**

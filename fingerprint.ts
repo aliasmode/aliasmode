@@ -59,7 +59,10 @@ export function normalizeProfileHardware(value: unknown): ProfileHardware | unde
 
 const IDENTITY_VALUE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-/** Validate a stored identity (types.ts ProfileIdentity). A value this version does not know is kept as it is. */
+/**
+ * Validate a stored identity (types.ts ProfileIdentity). An id this version does not know (a GPU
+ * anchor, say) is kept as it is. An unknown key is rejected, so a new key needs a new schema version.
+ */
 export function normalizeProfileIdentity(value: unknown): ProfileIdentity | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const fail = () => { throw new Error("unsupported profile identity"); };
