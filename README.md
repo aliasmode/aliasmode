@@ -2,6 +2,8 @@
 
 AliasMode is a free, open-source [antidetect browser](https://aliasmode.com/) and local-first profile manager, with its own open-source engine, [AliasMode Firefox](https://github.com/aliasmode/aliasmode-firefox), and optional cloud synchronization for teams.
 
+Chinese version: [简体中文](README.zh-CN.md)
+
 > **Status:** public beta for Windows, macOS, and Linux. Download the current version from [aliasmode.com/download](https://aliasmode.com/download/).
 
 ## Quick facts
