@@ -68,8 +68,8 @@ test("installs AliasMode's own 159 build once, beside any earlier runtime", asyn
     "https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-windows-x64.zip",
   );
   expect([WINDOWS_155.archiveSha256, WINDOWS_155.executableSha256]).toEqual([
-    "0bfc9c6baafc15a6665b03599382f96b1f65b77923edd5b4354c31f4d3d98bbe",
-    "155bbba8b639e252c1988786b8899ef7ae355bec7b891ed80ee7419fc1673de5",
+    "eb6eb8dc1f11d728f7e4546fefd3433e23e367878c203ab4f2099a41d113b9c3",
+    "e0a1b141108654a41fc4d03d1f6f95c92f16af954e5d8f16bec73a9aba24afcb",
   ]);
   expect(executable).toBe(join(root, "chromium-159.0.8154.34-aliasmode.1", "chrome.exe"));
   expect(readdirSync(root).sort()).toEqual([...earlier, "chromium-159.0.8154.34-aliasmode.1"]);
@@ -177,7 +177,7 @@ test("a download in progress reports the bytes of its part against the pinned ar
     },
   }, "win32");
   await running;
-  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 214879214 }]);
+  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 214909917 }]);
   finish();
   await installed;
   expect(runtimeDownloads()).toEqual([]);
@@ -209,8 +209,8 @@ test("Linux x64 installs AliasMode's own 159 build from its zstd tar archive", a
     "https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-linux-x64.tar.zst",
   ]);
   expect([linux.archiveSha256, linux.executableSha256]).toEqual([
-    "86e6c4304161ece6628ceb79eb6c9e5f57a148f5bec211753b8b4399319220d0",
-    "a49eb6c62fe794d9cf32d14ddfd59731a96074af02e5563da7b7fc800ffce2f1",
+    "bbc9a86fe2a0632fa79ba898e8834ec75769222c6bb31cee49191e2c3b864982",
+    "fa06640b9efc2b537a2de3775fb70e59f284c15ecf2dcda539ea1026f7c883d5",
   ]);
   expect(readdirSync(root)).toEqual(["chromium-159.0.8154.34-aliasmode.1"]);
 });
@@ -224,8 +224,8 @@ test("Windows, Linux and macOS pin AliasMode's own 159.0.8154.34 build", () => {
   expect(mac.url)
     .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-arm64.zip");
   expect([mac.archiveSha256, mac.executableSha256]).toEqual([
-    "5723d95c1d13e5efa6eba581ff799472cb9f4042a6a46961f43ba7eac7f78084",
-    "cb03f4622ea0dbbcb4fc0a5b8a2a3d63ed2e59f427230d4dcb6d494fdabf1744",
+    "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
+    "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
   ]);
   expect(supportsChromium155Host("darwin", "arm64")).toBe(true);
   // Intel Macs get their own build, in the same folder name.
@@ -233,7 +233,10 @@ test("Windows, Linux and macOS pin AliasMode's own 159.0.8154.34 build", () => {
   expect(aliasmodeChromiumExecutable("/runtimes", "darwin", "x64")).toBe(aliasmodeChromiumExecutable("/runtimes", "darwin", "arm64"));
   expect(aliasmodeChromiumArchive("darwin", "x64").url)
     .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-x64.zip");
-  expect(aliasmodeChromiumArchive("darwin", "x64").archiveSha256).not.toBe(mac.archiveSha256);
+  expect([aliasmodeChromiumArchive("darwin", "x64").archiveSha256, aliasmodeChromiumArchive("darwin", "x64").executableSha256]).toEqual([
+    "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
+    "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
+  ]);
 });
 
 test("rejects an archive or executable that does not match its pin", async () => {

@@ -19,35 +19,28 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // own directory, so a browser still running from an earlier build keeps its files.
 // A new build changes the version, the release tag, and each target's two SHA-256 values and archive size.
 // Every pin is in this block; names, runtime folders and download URLs derive from OWN_VERSION and OWN_RELEASE.
-// TODO-PIN-FINAL: the Windows pin is the first 159 build, which a fix rebuild replaces; Linux, Mac arm64
-// and Mac x64 are not pinned yet (their values below are placeholders or the 155 build's).
 const OWN_VERSION = "159.0.8154.34";
 const OWN_RELEASE = "aliasmode.1";
 const PINS = {
-  // TODO-PIN-FINAL: replace with the fix rebuild.
   windows: {
-    archiveSha256: "0bfc9c6baafc15a6665b03599382f96b1f65b77923edd5b4354c31f4d3d98bbe",
-    size: 214879214,
-    executableSha256: "155bbba8b639e252c1988786b8899ef7ae355bec7b891ed80ee7419fc1673de5",
+    archiveSha256: "eb6eb8dc1f11d728f7e4546fefd3433e23e367878c203ab4f2099a41d113b9c3",
+    size: 214909917,
+    executableSha256: "e0a1b141108654a41fc4d03d1f6f95c92f16af954e5d8f16bec73a9aba24afcb",
   },
-  // TODO-PIN-FINAL: the 159 Mac arm64 build (these are 155's).
   macosArm64: {
-    archiveSha256: "5723d95c1d13e5efa6eba581ff799472cb9f4042a6a46961f43ba7eac7f78084",
-    size: 159506881,
-    executableSha256: "cb03f4622ea0dbbcb4fc0a5b8a2a3d63ed2e59f427230d4dcb6d494fdabf1744",
+    archiveSha256: "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
+    size: 167691557,
+    executableSha256: "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
   },
-  // TODO-PIN-FINAL: the Intel Mac build exists from the 159 release on. Until it is pinned, an Intel Mac
-  // fails the download check (chromium155_download).
   macosX64: {
-    archiveSha256: "0000000000000000000000000000000000000000000000000000000000000000",
-    size: 0,
-    executableSha256: "0000000000000000000000000000000000000000000000000000000000000000",
+    archiveSha256: "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
+    size: 177481569,
+    executableSha256: "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
   },
-  // TODO-PIN-FINAL: the 159 Linux build (these are 155's).
   linux: {
-    archiveSha256: "86e6c4304161ece6628ceb79eb6c9e5f57a148f5bec211753b8b4399319220d0",
-    size: 197916653,
-    executableSha256: "a49eb6c62fe794d9cf32d14ddfd59731a96074af02e5563da7b7fc800ffce2f1",
+    archiveSha256: "bbc9a86fe2a0632fa79ba898e8834ec75769222c6bb31cee49191e2c3b864982",
+    size: 175301010,
+    executableSha256: "fa06640b9efc2b537a2de3775fb70e59f284c15ecf2dcda539ea1026f7c883d5",
   },
 };
 const OWN_RELEASE_URL = `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${OWN_VERSION}-${OWN_RELEASE}`;
