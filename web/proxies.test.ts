@@ -7,6 +7,7 @@ import { I18nProvider } from "./i18n.tsx";
 import {
   ProxiesPage,
   failedProxyProfileIds,
+  getCheckDetailLabel,
   mergeProxyCheckResult,
   proxyResultPage,
   proxyScope,
@@ -130,6 +131,38 @@ test("proxy progress rejects missing completion, broken JSON, wrong types, and s
     const error = await readProxyProgress(response, () => {}, t).catch((value) => value);
     expect(error).toBeInstanceOf(Error);
     expect(error.message).not.toContain("private-password");
+  }
+});
+
+test("check detail labels name the route on success and the tried routes on failure", () => {
+  const row = (overrides: Partial<ProxyCheckView>): ProxyCheckView => ({ ...check("working", ["p1"]), ...overrides });
+  expect(getCheckDetailLabel(t, row({ route: "system" }))).toBe("Via proxy software");
+  expect(getCheckDetailLabel(t, row({ route: "direct" }))).toBe("Direct");
+  expect(getCheckDetailLabel(t, row({ status: "unstable", reason: "intermittent", route: "system" }))).toBe("Intermittent connection · Via proxy software");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "connection_failed", systemProxyMode: "automatic" }))).toBe("Could not connect directly or through the proxy software");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "timeout", systemProxyMode: "force" }))).toBe("Could not connect through the proxy software");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "dns_failed", systemProxyMode: "off" }))).toBe("Could not connect directly");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "unreachable", systemProxyMode: "automatic" }))).toBe("Could not connect directly or through the proxy software");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "authentication_failed", systemProxyMode: "automatic" }))).toBe("Authentication failed");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "connection_failed" }))).toBe("Connection failed");
+  expect(getCheckDetailLabel(t, row({ status: "failed", reason: "proxy_bypassed", systemProxyMode: "automatic" }))).toBe("Connection bypassed the proxy");
+  expect(getCheckDetailLabel(t, row({ status: "unavailable", reason: "check_unavailable", systemProxyMode: "force" }))).toBe("Check service unavailable");
+});
+
+test("proxy progress accepts route and mode on check rows and rejects invalid values", async () => {
+  const good: ProxyProgressEvent[] = [
+    { type: "check", row: { ...check("working", ["p1"]), route: "system", systemProxyMode: "force" } },
+    { type: "done" },
+  ];
+  const seen: ProxyProgressEvent[] = [];
+  await readProxyProgress(stream(good), (record) => seen.push(record), t);
+  expect(seen).toEqual(good);
+  for (const bad of [
+    { type: "check", row: { ...check("working", ["p1"]), route: "satellite" } },
+    { type: "check", row: { ...check("failed", ["p1"]), systemProxyMode: "sometimes" } },
+  ]) {
+    const error = await readProxyProgress(stream([bad, { type: "done" }]), () => {}, t).catch((value) => value);
+    expect(error).toBeInstanceOf(Error);
   }
 });
 

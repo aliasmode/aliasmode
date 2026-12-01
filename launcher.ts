@@ -46,6 +46,7 @@ import {
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
 import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
+import type { RelaySystemProxyMode } from "./system-proxy.ts";
 import type { SearchProviderBootstrapOptions, SearchProviderSetupResult } from "./search-provider.ts";
 import { assertSafeProfileId } from "./profile-id.ts";
 import { dpapiKeysReadable, localStateDpapiKey } from "./dpapi.ts";
@@ -638,6 +639,11 @@ export interface LauncherOptions {
    * timezone and WebRTC as they were. Defaults to a short lookup through the proxy; tests inject it.
    */
   lookupExitLocation?: (proxy: ProxySpec) => Promise<ExitLocation | null>;
+  /** How the proxy relays started here reach their upstream proxies
+   *  (direct first, always through the system proxy, or never). A getter
+   *  is read each time a relay starts, so a settings change applies to
+   *  the next launch without a restart. Defaults to "automatic". */
+  relaySystemProxyMode?: RelaySystemProxyMode | (() => RelaySystemProxyMode);
   readSession?: typeof readSessionInSubprocess;
   applySession?: typeof applySessionToEndpoint;
   /** Budget for the graceful close above before falling through to the force-kill. */
@@ -915,6 +921,11 @@ export class Launcher {
   private fontPacksPruned = false;
   private firefoxRuntime: NonNullable<LauncherOptions["firefoxRuntime"]>;
   private unsafeDisableIdentityGates: boolean;
+  private relaySystemProxyMode: RelaySystemProxyMode | (() => RelaySystemProxyMode);
+
+  private currentRelaySystemProxyMode(): RelaySystemProxyMode {
+    return typeof this.relaySystemProxyMode === "function" ? this.relaySystemProxyMode() : this.relaySystemProxyMode;
+  }
   private verifiedBinaryCache?: { key: string; path: string; sha256: string };
   private binaryVerificationInFlight?: {
     key: string;
@@ -1012,6 +1023,7 @@ export class Launcher {
     this.autofill = opts.autofill;
     this.binaryPath = opts.binaryPath ?? defaultBinaryPath();
     this.unsafeDisableIdentityGates = opts.unsafeDisableIdentityGates ?? false;
+    this.relaySystemProxyMode = opts.relaySystemProxyMode ?? "automatic";
     this.expectedBinarySha256 = (
       opts.expectedBinarySha256
       ?? process.env.CLOAKBROWSER_BINARY_SHA256
@@ -1056,7 +1068,7 @@ export class Launcher {
     this.setCookiesFn = opts.setCookies ?? defaultSetCookies;
     this.ensureSearchProviderFn = opts.ensureSearchProvider;
     this.captureFingerprintFn = opts.captureFingerprint ?? ((ws) => captureFingerprint(ws));
-    this.lookupExitLocationFn = opts.lookupExitLocation ?? (this.unsafeDisableIdentityGates ? undefined : (proxy) => lookupProxyExitLocation(proxy));
+    this.lookupExitLocationFn = opts.lookupExitLocation ?? (this.unsafeDisableIdentityGates ? undefined : (proxy) => lookupProxyExitLocation(proxy, { systemProxyMode: this.currentRelaySystemProxyMode() }));
     this.readSessionFn = opts.readSession ?? readSessionInSubprocess;
     this.applySessionFn = opts.applySession ?? applySessionToEndpoint;
     this.navigateFn = opts.navigate ?? defaultNavigate;
@@ -2270,7 +2282,7 @@ export class Launcher {
               user: p.user,
               pass: p.pass,
             },
-            {},
+            { systemProxyMode: this.currentRelaySystemProxyMode() },
           );
         } catch {
           throw new BrowserLaunchError("relay_setup");
@@ -2726,7 +2738,7 @@ export class Launcher {
         const relay = await startProxyRelay({
           type: proxy.type === "socks5" ? "socks5" : "http",
           host: proxy.host, port: Number(proxy.port), user: proxy.user, pass: proxy.pass,
-        }, {});
+        }, { systemProxyMode: this.currentRelaySystemProxyMode() });
         this.closeRelay(profileId);
         this.relays.set(profileId, relay);
         launch.relayPort = relay.port;
@@ -3514,7 +3526,7 @@ export class Launcher {
           user: profile.proxy!.user,
           pass: profile.proxy!.pass,
         },
-        { port: launch.relayPort },
+        { port: launch.relayPort, systemProxyMode: this.currentRelaySystemProxyMode() },
       );
     } catch {
       throw new BrowserLaunchError("relay_setup");

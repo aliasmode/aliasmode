@@ -3,6 +3,7 @@
 import { fetchDirectEgress, type EgressInfo, type EgressLookupOptions } from "./egress.ts";
 import { normalizeProxySpec, type ProxyInput } from "./proxy.ts";
 import { startProxyRelay, type ProxyRelay, type RelayOptions, type UpstreamProxy } from "./proxy-relay.ts";
+import type { RelaySystemProxyMode, UpstreamConnectionRoute } from "./system-proxy.ts";
 import type { ProxySpec } from "./types.ts";
 
 const ATTEMPT_COUNT = 3;
@@ -26,6 +27,8 @@ type ProxyConnectionFailureReason = Exclude<
 export interface ProxyCheckAttempt {
   info: EgressInfo | null;
   reason?: ProxyConnectionFailureReason | "check_unavailable";
+  /** The route the successful attempt's relay connection took. */
+  route?: UpstreamConnectionRoute;
 }
 
 export interface ProxyCheckResult {
@@ -38,6 +41,10 @@ export interface ProxyCheckResult {
   region?: string;
   city?: string;
   rotating?: boolean;
+  /** How the winning attempt reached the proxy: directly, or chained
+   *  through this computer's system proxy. Absent when no attempt got
+   *  through (or the relay reported no route). */
+  route?: UpstreamConnectionRoute;
 }
 
 type RelayFactory = (upstream: UpstreamProxy, options?: RelayOptions) => Promise<ProxyRelay>;
@@ -47,10 +54,18 @@ export interface ProxyCheckOptions extends EgressLookupOptions {
   relayFactory?: RelayFactory;
   /** Bulk runs share the direct-IP lookup, including a failed lookup (null). */
   direct?: EgressInfo | null;
+  /** How the check's relays reach the proxy, mirroring launched browsers. */
+  systemProxyMode?: RelaySystemProxyMode;
 }
 
 function safeFailureReason(logs: readonly string[]): ProxyConnectionFailureReason {
-  const text = logs.join("\n");
+  // Lines about the system-proxy hop describe this computer's own proxy,
+  // not the checked upstream: a 407 from that hop must not read as the
+  // upstream's authentication failure. When every line is about the hop,
+  // the check simply could not connect.
+  const upstreamLogs = logs.filter((line) => !/system proxy/i.test(line));
+  if (upstreamLogs.length === 0) return "connection_failed";
+  const text = upstreamLogs.join("\n");
   if (/\b407\b|auth(?:entication)?|credential/i.test(text)) return "authentication_failed";
   if (/timed?\s*out|timeout/i.test(text)) return "timeout";
   if (/ENOTFOUND|EAI_AGAIN|name.+resolv/i.test(text)) return "dns_failed";
@@ -82,6 +97,8 @@ export function classifyProxyAttempts(
   const successful = attempts.flatMap((attempt) => attempt.info ? [attempt.info] : []);
   const failed = attempts.filter((attempt) => !attempt.info);
   const base = { attempts: attempts.length, successes: successful.length };
+  const winningRoute = attempts.find((attempt) => attempt.info)?.route;
+  const routeField = winningRoute ? { route: winningRoute } : {};
 
   if (direct && successful.some((info) => info.ip === direct.ip)) {
     return { ...base, status: "failed", reason: "proxy_bypassed" };
@@ -92,6 +109,7 @@ export function classifyProxyAttempts(
       status: "working",
       ...egressFields(successful[0]!),
       rotating: new Set(successful.map((info) => info.ip)).size > 1,
+      ...routeField,
     };
   }
   if (successful.length > 0) {
@@ -101,6 +119,7 @@ export function classifyProxyAttempts(
       reason: "intermittent",
       ...egressFields(successful[0]!),
       rotating: new Set(successful.map((info) => info.ip)).size > 1,
+      ...routeField,
     };
   }
   const objectiveFailure = failed.some((attempt) =>
@@ -122,9 +141,10 @@ export function classifyProxyAttempts(
 
 async function proxyAttempt(
   proxy: ProxySpec,
-  options: Required<Pick<ProxyCheckOptions, "fetchFn" | "relayFactory">> & EgressLookupOptions,
+  options: Required<Pick<ProxyCheckOptions, "fetchFn" | "relayFactory">> & EgressLookupOptions & Pick<ProxyCheckOptions, "systemProxyMode">,
 ): Promise<ProxyCheckAttempt> {
   const logs: string[] = [];
+  let route: UpstreamConnectionRoute | undefined;
   let relay: ProxyRelay | undefined;
   try {
     relay = await options.relayFactory({
@@ -133,7 +153,11 @@ async function proxyAttempt(
       port: Number(proxy.port),
       user: proxy.user,
       pass: proxy.pass,
-    }, { log: (message) => logs.push(message) });
+    }, {
+      log: (message) => logs.push(message),
+      systemProxyMode: options.systemProxyMode,
+      onUpstreamRoute: (reported) => { route = reported; },
+    });
     const proxyUrl = `http://127.0.0.1:${relay.port}`;
     const proxiedFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
       options.fetchFn(input, { ...init, proxy: proxyUrl })) as typeof fetch;
@@ -147,7 +171,7 @@ async function proxyAttempt(
       if (failure === "proxy_authentication_failed") authenticationFailed = true;
     });
     return info
-      ? { info }
+      ? { info, ...(route ? { route } : {}) }
       : {
           info: null,
           reason: authenticationFailed
@@ -179,7 +203,7 @@ export async function checkProxy(
     options.direct === undefined ? fetchDirectEgress(lookupOptions, fetchFn) : options.direct,
     Promise.all(Array.from(
       { length: ATTEMPT_COUNT },
-      () => proxyAttempt(proxy, { ...lookupOptions, fetchFn, relayFactory }),
+      () => proxyAttempt(proxy, { ...lookupOptions, fetchFn, relayFactory, systemProxyMode: options.systemProxyMode }),
     )),
   ]);
   return classifyProxyAttempts(attempts, direct);

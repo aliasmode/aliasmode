@@ -67,7 +67,7 @@ import { encodePortableProfile } from "./portable-profile.ts";
 import { createFirefoxProfileConfig } from "./firefox-config.ts";
 import type { Profile, ProfileEngine } from "./types.ts";
 import { SupabaseAuthClient } from "./supabase-auth.ts";
-import { systemProxyFetch } from "./system-proxy.ts";
+import { systemProxyFetch, type RelaySystemProxyMode } from "./system-proxy.ts";
 import { runDiagnostics } from "./diagnose.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -391,6 +391,7 @@ function makeLauncher(
   ensureSearchProvider = ensureDuckDuckGoDefault,
   // Local and Cloud profiles share one downloaded Chromium 159 runtime.
   chromiumRuntimeRoot?: string,
+  relaySystemProxyMode?: RelaySystemProxyMode | (() => RelaySystemProxyMode),
 ): Launcher {
   const unsafeCanary = has(rest, "unsafe-disable-identity-gates");
   // Chrome will not start as root with its sandbox on, and Docker runs as root by default.
@@ -402,6 +403,7 @@ function makeLauncher(
     autofill,
     dataRoot: defaultDataRoot,
     ...(chromiumRuntimeRoot ? { chromiumRuntimeRoot } : {}),
+    ...(relaySystemProxyMode ? { relaySystemProxyMode } : {}),
     headless: has(rest, "headless"),
     // Explicit canary-only escape hatch for constrained test hosts where a
     // full browser identity probe cannot complete. Never enable in production.
@@ -2741,7 +2743,7 @@ async function main() {
         // attributes locks to this id; a per-operator token overrides it.
         const owner = defaultOperatorName(identityDbPath);
         console.log(`local instance "${owner}" (hub lock attribution: this box's operator id)`);
-        const launcher = makeLauncher(store, rest, true, profileDataRoot, undefined, join(paths.root, "runtimes"));
+        const launcher = makeLauncher(store, rest, true, profileDataRoot, undefined, join(paths.root, "runtimes"), () => appConfig.read().relaySystemProxyMode ?? "automatic");
         await launcher.reconcileOrphans();
         prefetchBrowserRuntimes(launcher, store);
         const coord = new RemoteCoordinator({
@@ -2843,7 +2845,7 @@ async function main() {
       // stale crash row rejects startup before it can be proven dead.
       console.log(`${configuredMode.mode} mode: preparing browser recovery`);
       console.log("startup: initializing autofill bridge");
-      const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, join(paths.root, "runtimes"));
+      const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, join(paths.root, "runtimes"), () => appConfig.read().relaySystemProxyMode ?? "automatic");
       console.log(`startup: checking ${store.listLaunches().length} saved browser process(es)`);
       await launcher.reconcileOrphans();
       if (savedMode.mode !== "cloud") {
@@ -2959,7 +2961,7 @@ async function main() {
     }
     case "serve": {
       const store = new ProfileStore(dbPath);
-      const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, join(paths.root, "runtimes"));
+      const launcher = makeLauncher(store, rest, savedMode.mode === "cloud", profileDataRoot, undefined, join(paths.root, "runtimes"), () => appConfig.read().relaySystemProxyMode ?? "automatic");
       await launcher.reconcileOrphans();
       if (savedMode.mode !== "cloud") await launcher.certifySurvivors();
       const cloudBrowser = makeCloudBrowser(launcher, store, cloudConnection, pendingSync);

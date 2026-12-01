@@ -5,6 +5,16 @@ import { join } from "node:path";
 import { AppConfigStore, legacyHubUrl, parseAppConfig } from "./app-config.ts";
 
 describe("AliasMode app config", () => {
+  test("relay system-proxy mode stores only a non-default choice", () => {
+    const base = { version: 1 as const, mode: "local" as const, localAnalytics: false };
+    expect(parseAppConfig({ ...base, relaySystemProxyMode: "force" }).relaySystemProxyMode).toBe("force");
+    expect(parseAppConfig({ ...base, relaySystemProxyMode: "off" }).relaySystemProxyMode).toBe("off");
+    // The default and unrecognised values alike normalise to absent (= automatic).
+    expect(parseAppConfig({ ...base, relaySystemProxyMode: "automatic" }).relaySystemProxyMode).toBeUndefined();
+    expect(parseAppConfig({ ...base, relaySystemProxyMode: "sometimes" }).relaySystemProxyMode).toBeUndefined();
+    expect(parseAppConfig(base).relaySystemProxyMode).toBeUndefined();
+  });
+
   test("fresh installs remain unconfigured with Local analytics disabled", () => {
     const root = mkdtempSync(join(tmpdir(), "aliasmode-config-"));
     expect(new AppConfigStore(join(root, "config.json")).read()).toEqual({

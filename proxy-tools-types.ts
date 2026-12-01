@@ -1,4 +1,5 @@
 import type { ProxyCheckResult } from "./proxy-check.ts";
+import type { RelaySystemProxyMode, UpstreamConnectionRoute } from "./system-proxy.ts";
 
 export interface ProxyScope {
   all?: boolean;
@@ -39,6 +40,10 @@ export interface ProxyCheckView {
   profiles: Array<{ id: string; name: string; group: string }>;
   status: ProxyCheckResult["status"] | "missing" | "invalid" | "unsupported";
   reason?: string;
+  /** The route the winning check attempt took; present on working/unstable rows. */
+  route?: UpstreamConnectionRoute;
+  /** The relay system-proxy mode in effect when this row was checked. */
+  systemProxyMode?: RelaySystemProxyMode;
   ip?: string;
   country?: string;
   checkedAt: number;

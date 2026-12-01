@@ -245,6 +245,105 @@ test("proxy check returns fixed safe failure reasons", async () => {
   expect(JSON.stringify(result)).not.toContain("proxy.example");
 });
 
+test("proxy check passes the system-proxy mode to its relays", async () => {
+  const modes: unknown[] = [];
+  const result = await checkProxy({
+    type: "http",
+    host: "proxy.example",
+    port: "8080",
+    user: "",
+    pass: "",
+  }, {
+    endpoints: ["https://egress.test/ip"],
+    systemProxyMode: "force",
+    relayFactory: async (_upstream, options) => {
+      modes.push(options?.systemProxyMode);
+      return { port: 43000, close() {} };
+    },
+    fetchFn: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init as RequestInit & { proxy?: string } | undefined)?.proxy) {
+        return Response.json({ ip: "203.0.113.20", country: "US" });
+      }
+      return Response.json({ ip: direct.ip });
+    }) as typeof fetch,
+  });
+
+  expect(result).toMatchObject({ status: "working", successes: 3 });
+  expect(modes).toEqual(["force", "force", "force"]);
+});
+
+test("proxy check reports a direct route when the winning attempt went direct", async () => {
+  const result = await checkProxy({
+    type: "http",
+    host: "proxy.example",
+    port: "8080",
+    user: "",
+    pass: "",
+  }, {
+    endpoints: ["https://egress.test/ip"],
+    relayFactory: async (_upstream, options) => {
+      options?.onUpstreamRoute?.("direct");
+      return { port: 43000, close() {} };
+    },
+    fetchFn: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init as RequestInit & { proxy?: string } | undefined)?.proxy) {
+        return Response.json({ ip: "203.0.113.20", country: "US" });
+      }
+      return Response.json({ ip: direct.ip });
+    }) as typeof fetch,
+  });
+
+  expect(result).toMatchObject({ status: "working", successes: 3, route: "direct" });
+});
+
+test("proxy check reports a system route when the winning attempt chained through the system proxy", async () => {
+  const result = await checkProxy({
+    type: "http",
+    host: "proxy.example",
+    port: "8080",
+    user: "",
+    pass: "",
+  }, {
+    endpoints: ["https://egress.test/ip"],
+    relayFactory: async (_upstream, options) => {
+      options?.onUpstreamRoute?.("system");
+      return { port: 43000, close() {} };
+    },
+    fetchFn: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init as RequestInit & { proxy?: string } | undefined)?.proxy) {
+        return Response.json({ ip: "203.0.113.20", country: "US" });
+      }
+      return Response.json({ ip: direct.ip });
+    }) as typeof fetch,
+  });
+
+  expect(result).toMatchObject({ status: "working", successes: 3, route: "system" });
+});
+
+test("proxy check does not blame the upstream for a system-proxy hop failure", async () => {
+  const result = await checkProxy({
+    type: "http",
+    host: "proxy.example",
+    port: "8080",
+    user: "proxy-user",
+    pass: "private-password",
+  }, {
+    endpoints: ["https://egress.test/ip"],
+    relayFactory: async (_upstream, options) => {
+      // The 407 below came from this machine's own system proxy, not from
+      // the checked upstream: it must not read as an upstream auth failure.
+      options?.log?.("upstream CONNECT error for egress.test:443: system proxy refused CONNECT to proxy.example:8080: HTTP/1.1 407 Proxy Authentication Required");
+      return { port: 42000, close() {} };
+    },
+    fetchFn: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init as RequestInit & { proxy?: string } | undefined)?.proxy) throw new Error("connection closed");
+      return Response.json({ ip: direct.ip });
+    }) as typeof fetch,
+  });
+
+  expect(result).toMatchObject({ status: "failed", reason: "connection_failed" });
+});
+
 test("proxy check rejects blank and unsupported proxy input before network activity", async () => {
   await expect(checkProxy({ host: "", port: "" })).rejects.toThrow("proxy is required");
   await expect(checkProxy({ type: "https", host: "proxy.example", port: "8443" })).rejects.toThrow(

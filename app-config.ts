@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
+import type { RelaySystemProxyMode } from "./system-proxy.ts";
 
 export type AppMode = "unconfigured" | "local" | "cloud";
 
@@ -11,6 +12,9 @@ export interface AppConfig {
   localAnalytics: boolean;
   /** Set when the user hid the Services page from the sidebar. */
   servicesHidden?: boolean;
+  /** How the proxy relay reaches upstream proxies. Absent means the
+   *  default, "automatic"; only a non-default choice is stored. */
+  relaySystemProxyMode?: RelaySystemProxyMode;
 }
 
 const DEFAULT_CONFIG: AppConfig = {
@@ -46,6 +50,11 @@ export function parseAppConfig(value: unknown): AppConfig {
     ...(cloudUrl ? { cloudUrl } : {}),
     localAnalytics: raw.localAnalytics === true,
     ...(raw.servicesHidden === true ? { servicesHidden: true } : {}),
+    // An unrecognised value falls back to the default ("automatic", stored
+    // as absent) rather than failing the whole config.
+    ...(raw.relaySystemProxyMode === "force" || raw.relaySystemProxyMode === "off"
+      ? { relaySystemProxyMode: raw.relaySystemProxyMode }
+      : {}),
   };
 }
 

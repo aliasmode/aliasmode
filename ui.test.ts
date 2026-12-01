@@ -3261,8 +3261,10 @@ test("app mode API exposes unconfigured first launch and persists Local selectio
     null,
     { appConfig },
   );
-  const { chromiumRuntime: _forcedRuntime, defaultChromiumRuntime, defaultEngine, hostOs, ...config } = await initial!.json();
+  const { chromiumRuntime: _forcedRuntime, defaultChromiumRuntime, defaultEngine, hostOs, relaySystemProxyMode, systemProxy: _systemProxy, ...config } = await initial!.json();
   expect(config).toEqual({ version: 1, mode: "unconfigured", localAnalytics: false });
+  // The relay's system-proxy route defaults to automatic until the user picks another.
+  expect(relaySystemProxyMode).toBe("automatic");
   // The dashboard starts new Chrome profiles on Chromium 155 only where this computer can run it.
   expect(defaultChromiumRuntime).toBe(supportsChromium155Host(process.platform, process.arch) ? "aliasmode" : undefined);
   // New profiles start on AliasMode Chromium on Windows and AliasMode Firefox on macOS and Linux.
@@ -3287,6 +3289,27 @@ test("app mode API exposes unconfigured first launch and persists Local selectio
     restartRequired: true,
   });
   expect(appConfig.read().mode).toBe("local");
+  s.close();
+});
+
+test("relay system-proxy mode API validates and persists the choice", async () => {
+  const s = store();
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));
+  const appConfig = new AppConfigStore(join(root, "config.json"));
+  appConfig.setMode("local");
+  const call = (request: Request) => handleUiRequest(request, {} as any, s, null, { appConfig });
+  const save = (body: unknown, headers: Record<string, string> = { "content-type": "application/json" }) => call(
+    new Request("http://x/ui/api/relay-system-proxy-mode", { method: "POST", headers, body: JSON.stringify(body) }),
+  );
+  expect((await save({ mode: "force" }, { "content-type": "text/plain" }))!.status).toBe(415);
+  expect((await save({ mode: "sometimes" }))!.status).toBe(400);
+  expect(await (await save({ mode: "force" }))!.json()).toEqual({ ok: true, mode: "force" });
+  expect(appConfig.read().relaySystemProxyMode).toBe("force");
+  const mode = await (await call(new Request("http://x/ui/api/app-mode")))!.json();
+  expect(mode.relaySystemProxyMode).toBe("force");
+  // Back to the default: automatic is stored as absent, like other defaults.
+  expect(await (await save({ mode: "automatic" }))!.json()).toEqual({ ok: true, mode: "automatic" });
+  expect(appConfig.read().relaySystemProxyMode).toBeUndefined();
   s.close();
 });
 

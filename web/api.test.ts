@@ -211,6 +211,33 @@ test("dashboard checks an unsaved proxy through same-origin JSON", async () => {
   expect(JSON.parse(String(init?.body))).toEqual({ proxy });
 });
 
+test("proxy check client keeps the reported route and rejects bogus routes", async () => {
+  globalThis.fetch = (async () => Response.json({
+    ok: true,
+    status: "working",
+    attempts: 3,
+    successes: 3,
+    ip: "203.0.113.20",
+    route: "system",
+  })) as unknown as typeof fetch;
+  await expect(checkProxy({ host: "proxy.example", port: "8080" })).resolves.toEqual({
+    status: "working",
+    attempts: 3,
+    successes: 3,
+    ip: "203.0.113.20",
+    route: "system",
+  });
+
+  globalThis.fetch = (async () => Response.json({
+    ok: true,
+    status: "working",
+    attempts: 3,
+    successes: 3,
+    route: "tunnelled",
+  })) as unknown as typeof fetch;
+  await expect(checkProxy({ host: "proxy.example", port: "8080" })).rejects.toThrow("Proxy check returned invalid data");
+});
+
 test("proxy check client rejects errors and malformed results without exposing credentials", async () => {
   globalThis.fetch = (async () => Response.json(
     { ok: false, error: "private-password was rejected" },

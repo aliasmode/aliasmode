@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import net from "node:net";
 import {
   createSystemProxyFetch,
   isLoopbackHost,
@@ -6,7 +7,10 @@ import {
   normalizeProxyAddress,
   parseWindowsProxySettings,
   runCurlDirectFirst,
+  runUpstreamAttempt,
   systemProxyCurlArgs,
+  type DialedUpstream,
+  type SystemProxy,
 } from "./system-proxy.ts";
 
 test("system proxy normalization accepts URLs and Windows per-protocol values", () => {
@@ -30,6 +34,34 @@ test("Windows proxy output is parsed without interpreting PAC settings", () => {
     pac: false,
   });
   expect(parseWindowsProxySettings("AutoConfigURL REG_SZ http://proxy/pac.js").pac).toBe(true);
+});
+
+test("detection re-checks after a miss but caches a hit for the session", async () => {
+  // A fresh module instance: test files share one process, and another
+  // file's real detection may already have cached a hit in the shared one.
+  // @ts-expect-error Bun resolves a query-suffixed import to a fresh module instance; tsc cannot.
+  const { detectSystemProxy: detect } = await import("./system-proxy.ts?fresh=detection-cache");
+  // On non-Windows hosts detection reads the proxy environment variables,
+  // which stand in here for the proxy software appearing mid-session.
+  const keys = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"] as const;
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  try {
+    for (const key of keys) delete process.env[key];
+    expect(detect()).toBeNull();
+
+    // The miss was not cached: once a proxy appears it is picked up.
+    process.env.HTTPS_PROXY = "http://127.0.0.1:20122";
+    expect(detect()).toEqual({ host: "127.0.0.1", port: 20122, bypass: [] });
+
+    // The hit is cached: later changes are not re-read this session.
+    process.env.HTTPS_PROXY = "http://127.0.0.1:20123";
+    expect(detect()?.port).toBe(20122);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test("system proxy fetch keeps bypassed and loopback hosts direct", async () => {
@@ -352,4 +384,164 @@ test("system proxy keeps environment proxy credentials", () => {
   expect(proxy).toEqual({ host: "proxy.example", port: 3128, auth: "user%40corp:p%3Ass" });
   expect(systemProxyCurlArgs("https://github.com/x.zip", () => ({ ...proxy!, bypass: [] })))
     .toEqual(["--proxy", "http://user%40corp:p%3Ass@proxy.example:3128"]);
+});
+
+/** A TCP endpoint that accepts connections and holds them open. */
+function tcpEndpoint(bindHost: string): Promise<{ port: number; close(): void }> {
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((sock) => {
+    sockets.add(sock);
+    sock.on("close", () => sockets.delete(sock));
+    sock.on("error", () => sock.destroy());
+  });
+  return new Promise((resolve) => {
+    server.listen(0, bindHost, () => resolve({
+      port: (server.address() as net.AddressInfo).port,
+      close: () => { for (const sock of sockets) sock.destroy(); server.close(); },
+    }));
+  });
+}
+
+/** A minimal CONNECT proxy double. Dials `mapTo` when given, else the
+ *  requested target; demands an exact Proxy-Authorization when requireAuth
+ *  is set. */
+function fakeSystemProxy(mapTo?: { host: string; port: number }, requireAuth?: string): Promise<{
+  port: number;
+  close(): void;
+  targets(): string[];
+}> {
+  const targets: string[] = [];
+  const server = net.createServer((sock) => {
+    let buf = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      const end = buf.indexOf("\r\n\r\n");
+      if (end === -1) return;
+      sock.removeListener("data", onData);
+      const head = buf.subarray(0, end).toString("latin1");
+      const target = (head.split("\r\n")[0] ?? "").split(/\s+/)[1] ?? "";
+      targets.push(target);
+      const authLine = head.split("\r\n").find((l) => /^proxy-authorization:/i.test(l));
+      const auth = authLine ? authLine.split(/:\s*/).slice(1).join(": ") : null;
+      if (requireAuth && auth !== requireAuth) {
+        sock.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+        return;
+      }
+      const split = target.lastIndexOf(":");
+      const dest = mapTo ?? { host: target.slice(0, split), port: Number(target.slice(split + 1)) };
+      const upstream = net.connect(dest);
+      upstream.on("connect", () => {
+        sock.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        upstream.pipe(sock);
+        sock.pipe(upstream);
+      });
+      upstream.on("error", () => sock.destroy());
+      sock.on("error", () => upstream.destroy());
+    };
+    sock.on("data", onData);
+    sock.on("error", () => sock.destroy());
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({
+      port: (server.address() as net.AddressInfo).port,
+      close: () => server.close(),
+      targets: () => [...targets],
+    }));
+  });
+}
+
+/** An attempt that only reports which route its socket took. */
+async function routeProbe(dialed: DialedUpstream): Promise<boolean> {
+  const via = dialed.viaSystemProxy;
+  dialed.socket.destroy();
+  return via;
+}
+const anyFailure = () => true;
+const detectAt = (port: number, extra?: Partial<SystemProxy>) => () => ({ host: "127.0.0.1", port, bypass: [], ...extra });
+
+test("upstream dial: force fails closed when no system proxy is detected", async () => {
+  let attempts = 0;
+  await expect(runUpstreamAttempt(
+    { mode: "force", detect: () => null },
+    { host: "127.0.0.2", port: 9 },
+    async (dialed) => { attempts++; return routeProbe(dialed); },
+    anyFailure,
+  )).rejects.toThrow("none was detected");
+  expect(attempts).toBe(0); // never even tried a direct dial
+});
+
+test("upstream dial: automatic chains when the direct connection is refused", async () => {
+  const endpoint = await tcpEndpoint("127.0.0.1"); // 127.0.0.2:<port> refuses directly
+  const sys = await fakeSystemProxy({ host: "127.0.0.1", port: endpoint.port });
+  const via = await runUpstreamAttempt(
+    { mode: "automatic", detect: detectAt(sys.port) },
+    { host: "127.0.0.2", port: endpoint.port },
+    routeProbe,
+    anyFailure,
+  );
+  expect(via).toBe(true);
+  expect(sys.targets()).toEqual([`127.0.0.2:${endpoint.port}`]);
+  sys.close();
+  endpoint.close();
+});
+
+test("upstream dial: force chains even when a direct connection would work", async () => {
+  const endpoint = await tcpEndpoint("127.0.0.2");
+  const sys = await fakeSystemProxy({ host: "127.0.0.2", port: endpoint.port });
+  const via = await runUpstreamAttempt(
+    { mode: "force", detect: detectAt(sys.port) },
+    { host: "127.0.0.2", port: endpoint.port },
+    routeProbe,
+    anyFailure,
+  );
+  expect(via).toBe(true);
+  sys.close();
+  endpoint.close();
+});
+
+test("upstream dial: off never chains, and automatic remembers a working direct route", async () => {
+  const endpoint = await tcpEndpoint("127.0.0.2");
+  const sys = await fakeSystemProxy();
+  const offVia = await runUpstreamAttempt(
+    { mode: "off", detect: detectAt(sys.port) },
+    { host: "127.0.0.2", port: endpoint.port },
+    routeProbe,
+    anyFailure,
+  );
+  expect(offVia).toBe(false);
+  expect(sys.targets()).toEqual([]);
+
+  const first = await runUpstreamAttempt(
+    { mode: "automatic", detect: () => null },
+    { host: "127.0.0.2", port: endpoint.port },
+    routeProbe,
+    anyFailure,
+  );
+  expect(first).toBe(false);
+  // A system proxy appears later; the remembered direct route still wins.
+  const second = await runUpstreamAttempt(
+    { mode: "automatic", detect: detectAt(sys.port) },
+    { host: "127.0.0.2", port: endpoint.port },
+    routeProbe,
+    anyFailure,
+  );
+  expect(second).toBe(false);
+  expect(sys.targets()).toEqual([]);
+  sys.close();
+  endpoint.close();
+});
+
+test("upstream dial: the chained CONNECT carries the system proxy's credentials, decoded", async () => {
+  const endpoint = await tcpEndpoint("127.0.0.1");
+  const expected = "Basic " + Buffer.from("sysuser:sys@pass").toString("base64");
+  const sys = await fakeSystemProxy({ host: "127.0.0.1", port: endpoint.port }, expected);
+  const via = await runUpstreamAttempt(
+    { mode: "automatic", detect: detectAt(sys.port, { auth: "sysuser:sys%40pass" }) },
+    { host: "127.0.0.2", port: endpoint.port },
+    routeProbe,
+    anyFailure,
+  );
+  expect(via).toBe(true); // a bare CONNECT would have drawn a 407
+  sys.close();
+  endpoint.close();
 });

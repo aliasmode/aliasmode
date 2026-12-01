@@ -33,6 +33,7 @@ import type { PendingSyncRuntime } from "./pending-sync.ts";
 import type { StatePaths } from "./paths.ts";
 import type { ChromiumRuntime, FingerprintVerdict, Profile, CookieRecord, ProxySpec } from "./types.ts";
 import { checkProxy as runProxyCheck, type ProxyCheckResult } from "./proxy-check.ts";
+import { detectSystemProxy, type RelaySystemProxyMode } from "./system-proxy.ts";
 import { handleProxyToolsRequest } from "./proxy-tools.ts";
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
@@ -438,6 +439,12 @@ export function writeShellLanguage(paths: StatePaths | undefined, language: stri
   writeFileSync(file, `${JSON.stringify({ language })}\n`, "utf8");
 }
 
+/** The configured route for proxy relays, read fresh so a settings change
+ *  applies to the next launch or check without a restart. */
+function relaySystemProxyModeOf(options: UiRuntimeOptions): RelaySystemProxyMode {
+  return options.appConfig?.read().relaySystemProxyMode ?? "automatic";
+}
+
 function proxyCheckView(result: ProxyCheckResult): ProxyCheckResult {
   return {
     status: result.status,
@@ -449,6 +456,7 @@ function proxyCheckView(result: ProxyCheckResult): ProxyCheckResult {
     ...(result.region ? { region: result.region } : {}),
     ...(result.city ? { city: result.city } : {}),
     ...(result.rotating !== undefined ? { rotating: result.rotating } : {}),
+    ...(result.route ? { route: result.route } : {}),
   };
 }
 const APPLICATION_ROOT = resolve(import.meta.dir);
@@ -870,8 +878,11 @@ export async function handleUiRequest(
 
   if (pathname === "/ui/api/app-mode" && req.method === "GET") {
     const config = options.appConfig?.read() ?? { version: 1 as const, mode: "local" as const, localAnalytics: false };
+    const systemProxy = detectSystemProxy();
     return Response.json({
       ...config,
+      relaySystemProxyMode: config.relaySystemProxyMode ?? "automatic",
+      ...(systemProxy ? { systemProxy: `${systemProxy.host}:${systemProxy.port}` } : {}),
       ...(remote ? { legacyRemote: true } : {}),
       ...(options.runtimeMode ? { restartRequired: config.mode !== options.runtimeMode } : {}),
       ...(hostChromiumRuntime() ? { chromiumRuntime: hostChromiumRuntime() } : {}),
@@ -912,6 +923,19 @@ export async function handleUiRequest(
     return noStoreJson({ ok: true, hidden: config.servicesHidden === true });
   }
 
+  if (pathname === "/ui/api/relay-system-proxy-mode" && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    if (!options.appConfig) return noStoreJson({ ok: false, error: "app configuration is unavailable" }, 503);
+    const body = (await req.json().catch(() => ({}))) as { mode?: unknown };
+    if (body.mode !== "automatic" && body.mode !== "force" && body.mode !== "off") {
+      return noStoreJson({ ok: false, error: "mode must be automatic, force or off" }, 400);
+    }
+    const mode: RelaySystemProxyMode = body.mode;
+    const config = options.appConfig.write({ ...options.appConfig.read(), relaySystemProxyMode: mode });
+    return noStoreJson({ ok: true, mode: config.relaySystemProxyMode ?? "automatic" });
+  }
+
   if (pathname === "/ui/api/cloud-events" && req.method === "GET") {
     return Response.json(
       { events: normalizeCloudDiagnostics(options.cloudBrowser?.diagnostics?.() ?? []) },
@@ -945,7 +969,8 @@ export async function handleUiRequest(
       return noStoreJson({ ok: false, error: "Invalid proxy settings" }, 400);
     }
     try {
-      const result = await (options.proxyCheck ?? runProxyCheck)(proxy);
+      const result = await (options.proxyCheck
+        ?? ((candidate: ProxySpec) => runProxyCheck(candidate, { systemProxyMode: relaySystemProxyModeOf(options) })))(proxy);
       return noStoreJson({ ok: true, ...proxyCheckView(result) });
     } catch {
       return noStoreJson({ ok: false, error: "Proxy check failed" }, 500);
@@ -1591,7 +1616,7 @@ export async function handleUiRequest(
       // Best-effort: match the browser clock to the proxy's exit location. A
       // failed lookup keeps the host timezone.
       if (profile.proxy) {
-        await attachTimezones([profile], options.timezoneFetch, true).catch(() => {});
+        await attachTimezones([profile], options.timezoneFetch, true, { systemProxyMode: relaySystemProxyModeOf(options) }).catch(() => {});
         syncFirefoxTimezone(profile);
       }
       const created = options.cloudBrowser ? await options.cloudBrowser.create(profile) : undefined;
@@ -2020,7 +2045,7 @@ export async function handleUiRequest(
         await Promise.all(Array.from({ length: Math.min(16, located.length) }, async () => {
           while (next < located.length) {
             const item = located[next++]!;
-            item.exit = await lookupExitLocation(item.proxy, options.timezoneFetch);
+            item.exit = await lookupExitLocation(item.proxy, options.timezoneFetch, { systemProxyMode: relaySystemProxyModeOf(options) });
           }
         }));
         // Apply the rows again to current copies, so changes saved during the lookups are kept.
@@ -2293,7 +2318,7 @@ export async function handleUiRequest(
       const profile = store.getProfile(id);
       if (!profile) return Response.json({ ok: false, error: "no such profile" }, { status: 404 });
       if (profile.proxyError) return Response.json({ ok: false, error: "Fix or remove the invalid proxy before setting the timezone." }, { status: 400 });
-      const location = await lookupExitLocation(profile.proxy, options.timezoneFetch);
+      const location = await lookupExitLocation(profile.proxy, options.timezoneFetch, { systemProxyMode: relaySystemProxyModeOf(options) });
       if (!location) return Response.json({ ok: false, error: "Could not determine the connection timezone. The saved timezone is unchanged." }, { status: 502 });
       const current = store.getProfile(id);
       if (!current || current.proxyError || JSON.stringify(current.proxy) !== JSON.stringify(profile.proxy)) {
@@ -2540,7 +2565,7 @@ export async function handleUiRequest(
           // The open browser keeps its launch identity; a changed proxy or fingerprint applies at its next start.
           const liveProxyChanged = applyEdits(live, set) && !live.timezoneManual;
           if (liveProxyChanged && live.proxy && !("timezone" in set)) {
-            const location = await lookupExitLocation(live.proxy, options.timezoneFetch);
+            const location = await lookupExitLocation(live.proxy, options.timezoneFetch, { systemProxyMode: relaySystemProxyModeOf(options) });
             if (location) { live.locale = localeAfterProxyExit(live, location); live.timezone = location.timezone; }
             syncFirefoxTimezone(live);
           } else if (liveProxyChanged && !("timezone" in set)) {
@@ -2582,7 +2607,7 @@ export async function handleUiRequest(
       const proxyChanged = applyEdits(p, set);
       // A new proxy gets its exit timezone and language, like a Cloud edit. A failed lookup keeps the saved ones.
       if (!remote && proxyChanged && p.proxy && !("timezone" in set) && !p.timezoneManual) {
-        const location = await lookupExitLocation(p.proxy, options.timezoneFetch);
+        const location = await lookupExitLocation(p.proxy, options.timezoneFetch, { systemProxyMode: relaySystemProxyModeOf(options) });
         // Apply the edit to the current copy, so changes saved during the lookup are kept.
         p = store.getProfile(id);
         if (!p) return Response.json({ ok: false, error: "no such profile" }, { status: 404 });

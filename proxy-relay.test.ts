@@ -6,7 +6,7 @@ const EXPECTED_AUTH = "Basic " + Buffer.from("puser:ppass").toString("base64");
 
 /** A fake upstream proxy that requires Proxy-Authorization. Records the auth it saw. CONNECT with the
  *  right auth → 200 then echo; plain HTTP with the right auth → a fixed 200 body; wrong/no auth → 407. */
-function fakeUpstream(requireAuth = true): Promise<{ port: number; close(): void; lastAuth(): string | null; connectCount(): number }> {
+function fakeUpstream(requireAuth = true, bindHost = "127.0.0.1"): Promise<{ port: number; close(): void; lastAuth(): string | null; connectCount(): number }> {
   let lastAuth: string | null = null;
   let connects = 0;
   const server = net.createServer((sock) => {
@@ -34,7 +34,7 @@ function fakeUpstream(requireAuth = true): Promise<{ port: number; close(): void
     sock.on("error", () => sock.destroy());
   });
   return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, bindHost, () => {
       const port = (server.address() as net.AddressInfo).port;
       resolve({ port, close: () => server.close(), lastAuth: () => lastAuth, connectCount: () => connects });
     });
@@ -44,7 +44,7 @@ function fakeUpstream(requireAuth = true): Promise<{ port: number; close(): void
 /** Minimal authenticated SOCKS5 server. After CONNECT it either echoes tunnel
  * bytes or answers a direct HTTP request, letting the relay bridge be tested
  * without relying on Chromium or an external proxy. */
-function fakeSocksUpstream(requireAuth = true): Promise<{
+function fakeSocksUpstream(requireAuth = true, bindHost = "127.0.0.1"): Promise<{
   port: number;
   close(): void;
   targets(): string[];
@@ -116,7 +116,7 @@ function fakeSocksUpstream(requireAuth = true): Promise<{
     sock.on("error", () => sock.destroy());
   });
   return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve({
+    server.listen(0, bindHost, () => resolve({
       port: (server.address() as net.AddressInfo).port,
       close: () => server.close(),
       targets: () => [...targets],
@@ -308,6 +308,360 @@ test("abandoned CONNECT closes its still-waiting upstream socket", async () => {
   relay.close();
   up.close();
 });
+
+/** A fake system proxy: an HTTP CONNECT server standing in for the likes of
+ *  v2rayN or Clash on this machine. Records the CONNECT targets and auth it
+ *  saw. On CONNECT it dials `mapTo` (default: the requested target) and
+ *  pipes; `refuseStatus` answers that status instead, and `requireAuth`
+ *  demands an exact Proxy-Authorization value (else 407). Mapping the target
+ *  lets a test make the upstream reachable only through the chain: the relay
+ *  dials 127.0.0.2 (nothing listens there — the fake upstream binds only
+ *  127.0.0.1), while the system proxy connects to the real listener. */
+function fakeSystemProxy(options: {
+  requireAuth?: string;
+  refuseStatus?: string;
+  mapTo?: { host: string; port: number };
+} = {}): Promise<{
+  port: number;
+  close(): void;
+  targets(): string[];
+  lastAuth(): string | null;
+}> {
+  const targets: string[] = [];
+  let lastAuth: string | null = null;
+  const server = net.createServer((sock) => {
+    let buf = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      const end = buf.indexOf("\r\n\r\n");
+      if (end === -1) return;
+      sock.removeListener("data", onData);
+      const head = buf.subarray(0, end).toString("latin1");
+      const firstLine = head.split("\r\n")[0] ?? "";
+      const target = firstLine.split(/\s+/)[1] ?? "";
+      targets.push(target);
+      const authLine = head.split("\r\n").find((l) => /^proxy-authorization:/i.test(l));
+      lastAuth = authLine ? authLine.split(/:\s*/).slice(1).join(": ") : null;
+      if (options.requireAuth && lastAuth !== options.requireAuth) {
+        sock.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+        return;
+      }
+      if (options.refuseStatus) {
+        sock.end(`HTTP/1.1 ${options.refuseStatus}\r\n\r\n`);
+        return;
+      }
+      const dest = options.mapTo ?? (() => {
+        const split = target.lastIndexOf(":");
+        return { host: target.slice(0, split), port: Number(target.slice(split + 1)) };
+      })();
+      const upstream = net.connect(dest);
+      upstream.on("connect", () => {
+        sock.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        const rest = buf.subarray(end + 4);
+        if (rest.length) upstream.write(rest);
+        upstream.pipe(sock);
+        sock.pipe(upstream);
+      });
+      upstream.on("error", () => sock.destroy());
+      sock.on("error", () => upstream.destroy());
+    };
+    sock.on("data", onData);
+    sock.on("error", () => sock.destroy());
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({
+      port: (server.address() as net.AddressInfo).port,
+      close: () => server.close(),
+      targets: () => [...targets],
+      lastAuth: () => lastAuth,
+    }));
+  });
+}
+
+/** Like clientExchange, but with a caller-chosen overall cap (the latch
+ *  test's first connection spends ~3 s in the direct probe). Resolves as
+ *  soon as the `thenWrite` echo comes back, since a live tunnel never
+ *  closes on its own. */
+function clientExchangeWithin(port: number, firstWrite: string, ms: number, thenWrite?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect({ host: "127.0.0.1", port });
+    let out = Buffer.alloc(0);
+    let sentSecond = false;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      sock.destroy();
+      resolve(out.toString("latin1"));
+    };
+    sock.on("connect", () => sock.write(firstWrite));
+    sock.on("data", (d: Buffer) => {
+      out = Buffer.concat([out, d]);
+      if (thenWrite && !sentSecond && out.includes("200")) { sentSecond = true; sock.write(thenWrite); }
+      if (thenWrite && sentSecond && out.includes(thenWrite)) finish();
+    });
+    sock.on("close", finish);
+    sock.on("error", reject);
+    setTimeout(finish, ms);
+  });
+}
+
+const CONNECT_LINE = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n";
+
+test("automatic: CONNECT chains through the system proxy when the upstream is not directly reachable", async () => {
+  const up = await fakeUpstream(); // binds 127.0.0.1 only, so 127.0.0.2:<port> refuses directly
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE, undefined, "ping");
+  expect(got).toContain("200 Connection established");
+  expect(got).toContain("ping");
+  expect(sys.targets()).toEqual([`127.0.0.2:${up.port}`]); // the hop asked for the upstream endpoint
+  expect(up.lastAuth()).toBe(EXPECTED_AUTH); // the relay still injects the upstream's own credentials
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("relay reports the route of each established upstream connection", async () => {
+  const up = await fakeUpstream(); // binds 127.0.0.1 only, so 127.0.0.2:<port> refuses directly
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const routes: string[] = [];
+  const onUpstreamRoute = (route: string) => { routes.push(route); };
+  const chained = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    {
+      detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }),
+      onUpstreamRoute,
+    },
+  );
+  const gotChained = await clientExchangeWithin(chained.port, CONNECT_LINE, 4000, "ping");
+  expect(gotChained).toContain("200 Connection established");
+  expect(routes).toEqual(["system"]);
+  chained.close();
+
+  const direct = await startProxyRelay(
+    { host: "127.0.0.1", port: up.port, user: "puser", pass: "ppass" },
+    {
+      systemProxyMode: "off",
+      detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }),
+      onUpstreamRoute,
+    },
+  );
+  const gotDirect = await clientExchangeWithin(direct.port, CONNECT_LINE, 4000, "ping");
+  expect(gotDirect).toContain("200 Connection established");
+  expect(routes).toEqual(["system", "direct"]);
+  direct.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: plain HTTP chains through the system proxy when the upstream is not directly reachable", async () => {
+  const up = await fakeUpstream();
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n");
+  expect(got).toContain("200 OK");
+  expect(got).toContain("hi");
+  expect(sys.targets()).toEqual([`127.0.0.2:${up.port}`]);
+  expect(up.lastAuth()).toBe(EXPECTED_AUTH);
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: SOCKS5 chains through the system proxy when the upstream is not directly reachable", async () => {
+  const up = await fakeSocksUpstream(); // binds 127.0.0.1 only
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { type: "socks5", host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE, undefined, "ping");
+  expect(got).toContain("200 Connection established");
+  expect(got).toContain("ping");
+  expect(sys.targets()).toEqual([`127.0.0.2:${up.port}`]);
+  expect(up.targets()).toContain("example.com:443"); // the SOCKS handshake ran over the chained socket
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: the system-proxy hop sends the system proxy's own credentials", async () => {
+  const up = await fakeUpstream();
+  const expected = "Basic " + Buffer.from("sysuser:sys@pass").toString("base64");
+  const sys = await fakeSystemProxy({ requireAuth: expected, mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    // SystemProxy.auth is URL-encoded, as it arrives from a proxy URL.
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, auth: "sysuser:sys%40pass", bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE, undefined, "ping");
+  expect(got).toContain("200 Connection established");
+  expect(sys.lastAuth()).toBe(expected);
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: a system proxy that refuses the tunnel leaves the connection failed", async () => {
+  const up = await fakeUpstream();
+  const sys = await fakeSystemProxy({ refuseStatus: "403 Forbidden" });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE);
+  expect(got).not.toContain("200 Connection established");
+  expect(sys.targets()).toEqual([`127.0.0.2:${up.port}`]); // the chain was tried
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: a system proxy answering 407 without credentials leaves the connection failed", async () => {
+  const up = await fakeUpstream();
+  const sys = await fakeSystemProxy({ requireAuth: "Basic " + Buffer.from("a:b").toString("base64") });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE);
+  expect(got).not.toContain("200 Connection established");
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("force: fails closed when no system proxy is detected, even though the upstream is reachable", async () => {
+  const up = await fakeUpstream();
+  const relay = await startProxyRelay(
+    { host: "127.0.0.1", port: up.port, user: "puser", pass: "ppass" },
+    { systemProxyMode: "force", detectSystemProxy: () => null },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE);
+  expect(got).not.toContain("200 Connection established"); // never falls back to direct
+  expect(up.connectCount()).toBe(0);
+  relay.close();
+  up.close();
+});
+
+test("force: chains even when the upstream would be reachable directly", async () => {
+  const up = await fakeUpstream(true, "127.0.0.2"); // directly reachable at 127.0.0.2
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.2", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { systemProxyMode: "force", detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE, undefined, "ping");
+  expect(got).toContain("200 Connection established");
+  expect(sys.targets()).toEqual([`127.0.0.2:${up.port}`]); // went through the hop anyway
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("off: never chains, even when a system proxy could reach the upstream", async () => {
+  const up = await fakeUpstream();
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { systemProxyMode: "off", detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE);
+  expect(got).not.toContain("200 Connection established");
+  expect(sys.targets()).toEqual([]);
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: a bypass-listed upstream goes direct instead of chaining", async () => {
+  const up = await fakeUpstream();
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: ["127.0.0.2"] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE);
+  expect(got).not.toContain("200 Connection established"); // direct refuses, and the bypass forbids the chain
+  expect(sys.targets()).toEqual([]);
+  relay.close();
+  sys.close();
+  up.close();
+});
+
+test("automatic: a system proxy that is the relay itself is ignored instead of looping", async () => {
+  const up = await fakeUpstream(true, "127.0.0.2");
+  let relayPort = 0;
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: relayPort, bypass: [] }) },
+  );
+  relayPort = relay.port; // detection now points at the relay's own port
+  const got = await clientExchange(relay.port, CONNECT_LINE, undefined, "ping");
+  expect(got).toContain("200 Connection established"); // reached the upstream directly
+  expect(up.connectCount()).toBe(1);
+  expect(up.lastAuth()).toBe(EXPECTED_AUTH);
+  relay.close();
+  up.close();
+});
+
+test("automatic: a system proxy identical to the upstream endpoint is ignored", async () => {
+  const up = await fakeUpstream(true, "127.0.0.2");
+  const relay = await startProxyRelay(
+    { host: "127.0.0.2", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.2", port: up.port, bypass: [] }) },
+  );
+  const got = await clientExchange(relay.port, CONNECT_LINE, undefined, "ping");
+  expect(got).toContain("200 Connection established");
+  // Chaining would have sent a bare CONNECT to the upstream, which demands
+  // auth and would have refused it; success with auth proves it went direct.
+  expect(up.lastAuth()).toBe(EXPECTED_AUTH);
+  relay.close();
+  up.close();
+});
+
+test("automatic: a black-hole upstream is probed once, then the chained route is remembered", async () => {
+  // Accepts TCP but never answers: the direct route looks open yet is dead.
+  // The upstream host is 127.0.0.3, used by no other test: remembered routes
+  // are keyed by endpoint, and an ephemeral port alone could collide with a
+  // route an earlier test remembered.
+  let accepts = 0;
+  const holeSockets = new Set<net.Socket>();
+  const hole = net.createServer((sock) => {
+    accepts++;
+    holeSockets.add(sock);
+    sock.on("close", () => holeSockets.delete(sock));
+    sock.on("error", () => sock.destroy());
+  });
+  await new Promise<void>((resolve) => hole.listen(0, "127.0.0.3", resolve));
+  const holePort = (hole.address() as net.AddressInfo).port;
+  const up = await fakeUpstream();
+  const sys = await fakeSystemProxy({ mapTo: { host: "127.0.0.1", port: up.port } });
+  const relay = await startProxyRelay(
+    { host: "127.0.0.3", port: holePort, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ host: "127.0.0.1", port: sys.port, bypass: [] }) },
+  );
+  const first = await clientExchangeWithin(relay.port, CONNECT_LINE, 15_000, "ping");
+  expect(first).toContain("200 Connection established");
+  expect(first).toContain("ping");
+  expect(accepts).toBe(1); // one direct probe, which timed out and fell back
+  const second = await clientExchangeWithin(relay.port, CONNECT_LINE, 15_000, "ping");
+  expect(second).toContain("200 Connection established");
+  expect(accepts).toBe(1); // remembered: no second direct probe
+  expect(sys.targets()).toHaveLength(2);
+  relay.close();
+  sys.close();
+  up.close();
+  for (const sock of holeSockets) sock.destroy();
+  hole.close();
+}, 30_000);
 
 test("relay.close destroys accepted clients and upstream sockets, not only the listener", async () => {
   const up = await stalledUpstream();

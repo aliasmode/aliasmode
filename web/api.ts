@@ -125,6 +125,10 @@ export interface AppModeConfig {
   localAnalytics: boolean;
   /** The user hid the Services page from the sidebar. */
   servicesHidden?: boolean;
+  /** How the proxy relay reaches upstream proxies. */
+  relaySystemProxyMode?: "automatic" | "force" | "off";
+  /** The detected system proxy endpoint ("host:port"), when one is set. */
+  systemProxy?: string;
   restartRequired?: boolean;
   legacyRemote?: boolean;
   /** Set when this host runs every Chromium profile on one runtime, so there is no version to choose. */
@@ -185,6 +189,17 @@ export async function saveServicesHidden(hidden: boolean): Promise<void> {
   });
   const body = await apiJson(response, path);
   if (!response.ok || body.ok !== true) throw new Error(body.error || "Could not save the Services setting");
+}
+
+export async function saveRelaySystemProxyMode(mode: "automatic" | "force" | "off"): Promise<void> {
+  const path = "/ui/api/relay-system-proxy-mode";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) throw new Error(body.error || "Could not save the proxy relay setting");
 }
 
 export async function selectAppMode(mode: "local" | "cloud"): Promise<any> {
@@ -754,6 +769,7 @@ export interface ProxyCheckResult {
   region?: string;
   city?: string;
   rotating?: boolean;
+  route?: "direct" | "system";
 }
 
 const PROXY_CHECK_STATUSES = new Set<ProxyCheckStatus>(["working", "unstable", "failed", "unavailable"]);
@@ -779,6 +795,7 @@ function proxyCheckResult(body: any): ProxyCheckResult {
     || (body.reason !== undefined && !PROXY_CHECK_REASONS.has(body.reason))
     || ["ip", "country", "region", "city"].some((field) => body[field] !== undefined && typeof body[field] !== "string")
     || (body.rotating !== undefined && typeof body.rotating !== "boolean")
+    || (body.route !== undefined && body.route !== "direct" && body.route !== "system")
   ) {
     throw new Error("Proxy check returned invalid data");
   }
@@ -792,6 +809,7 @@ function proxyCheckResult(body: any): ProxyCheckResult {
     ...(body.region ? { region: body.region } : {}),
     ...(body.city ? { city: body.city } : {}),
     ...(body.rotating !== undefined ? { rotating: body.rotating } : {}),
+    ...(body.route ? { route: body.route } : {}),
   };
 }
 

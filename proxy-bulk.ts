@@ -1,5 +1,6 @@
 import { parse } from "csv-parse/sync";
 import { checkProxy, type ProxyCheckOptions, type ProxyCheckResult } from "./proxy-check.ts";
+import type { RelaySystemProxyMode } from "./system-proxy.ts";
 import { fetchDirectEgress, type EgressInfo } from "./egress.ts";
 import { normalizeProxySpec, parseProxySpec, proxyHostPort, proxyIdentityKey } from "./proxy.ts";
 import { parseProxyReplacementCsv } from "./proxy-replacements.ts";
@@ -119,6 +120,8 @@ export async function checkProfileProxies(
   deps: {
     direct?: () => Promise<EgressInfo | null>;
     check?: (proxy: ProxySpec, options: ProxyCheckOptions) => Promise<ProxyCheckResult>;
+    /** How the checks' relays reach each proxy, mirroring launched browsers. */
+    systemProxyMode?: RelaySystemProxyMode;
   } = {},
 ): Promise<void> {
   const unique = new Map<string, { proxy: ProxySpec; row: ProxyCheckView }>();
@@ -147,8 +150,13 @@ export async function checkProfileProxies(
       const item = items[index++]!;
       if (item.row.status !== "unsupported") {
         try {
-          const result = await (deps.check ?? checkProxy)(item.proxy, { direct });
-          item.row = { ...item.row, status: result.status, reason: result.reason, ip: result.ip, country: result.country, checkedAt: Date.now() };
+          const result = await (deps.check ?? checkProxy)(item.proxy, { direct, systemProxyMode: deps.systemProxyMode });
+          item.row = {
+            ...item.row, status: result.status, reason: result.reason, ip: result.ip, country: result.country,
+            ...(result.route ? { route: result.route } : {}),
+            ...(deps.systemProxyMode ? { systemProxyMode: deps.systemProxyMode } : {}),
+            checkedAt: Date.now(),
+          };
         } catch { item.row = { ...item.row, status: "unavailable", reason: "check_unavailable", checkedAt: Date.now() }; }
       }
       send({ type: "check", row: item.row });
