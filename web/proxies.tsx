@@ -43,6 +43,26 @@ function getReasonLabel(t: (key: string) => string, reason: string): string {
   };
   return reasons[reason] || t("Check could not complete");
 }
+function getRouteLabel(t: (key: string) => string, route: NonNullable<ProxyCheckView["route"]>): string {
+  return route === "system" ? t("Via proxy software") : t("Direct");
+}
+const CONNECTION_FAILURE_REASONS = new Set(["connection_failed", "timeout", "dns_failed", "unreachable"]);
+export function getCheckDetailLabel(t: (key: string) => string, row: ProxyCheckView): string {
+  if (row.status === "working" || row.status === "unstable") {
+    const route = row.route ? getRouteLabel(t, row.route) : "";
+    if (row.status === "unstable" && row.reason) {
+      const reason = getReasonLabel(t, row.reason);
+      return route ? `${reason} · ${route}` : reason;
+    }
+    return route;
+  }
+  if (row.status === "failed" && row.reason && CONNECTION_FAILURE_REASONS.has(row.reason) && row.systemProxyMode) {
+    if (row.systemProxyMode === "force") return t("Could not connect through the proxy software");
+    if (row.systemProxyMode === "off") return t("Could not connect directly");
+    return t("Could not connect directly or through the proxy software");
+  }
+  return row.reason ? getReasonLabel(t, row.reason) : "";
+}
 
 export function proxyScope(all: boolean, groups: string[], ids?: string[]): ProxyScope {
   return { ...(all ? { all: true } : { groups: [...new Set(groups)] }), ...(ids ? { ids: [...new Set(ids)] } : {}) };
@@ -126,6 +146,8 @@ export async function readProxyProgress(
         break;
       case "check":
         if (!event.row || !(CHECK_STATUSES as readonly string[]).includes(event.row.status) || !Array.isArray(event.row.profiles)) throw new ProxyToolsError(t("Invalid proxy check result."));
+        if (event.row.route !== undefined && !["direct", "system"].includes(event.row.route)) throw new ProxyToolsError(t("Invalid proxy check result."));
+        if (event.row.systemProxyMode !== undefined && !["automatic", "force", "off"].includes(event.row.systemProxyMode)) throw new ProxyToolsError(t("Invalid proxy check result."));
         break;
       case "replacement":
         if (!event.row || !Number.isInteger(event.row.index) || !["ready", "updated", "unchanged", "missing", "skipped", "failed"].includes(event.row.status)) throw new ProxyToolsError(t("Invalid proxy replacement result."));
@@ -360,7 +382,7 @@ export function ProxiesPage({ groups, folders = [], onChanged, active, profilesW
           </div></div>
           <div className="proxy-table-wrap"><table className="profile-table proxy-table"><thead><tr><th>{t("Proxy address")}</th><th>{t("Connection")}</th><th>{t("Exit IP")}</th><th>{t("Used by")}</th><th>{t("Checked")}</th></tr></thead>
             <tbody>{checkResults.items.map((row) => <tr key={`${row.key}-${row.profiles[0]?.id}`}>
-              <td className="tools-mono">{row.proxy || t("No proxy assigned")}</td><td><span className={`tools-status ${row.status}`}>{getCheckLabel(t, row.status)}</span><small>{row.reason ? getReasonLabel(t, row.reason || "") : ""}</small></td>
+              <td className="tools-mono">{row.proxy || t("No proxy assigned")}</td><td><span className={`tools-status ${row.status}`}>{getCheckLabel(t, row.status)}</span><small>{getCheckDetailLabel(t, row)}</small></td>
               <td className="tools-mono">{row.ip || "—"}{row.country && <small>{row.country}</small>}</td><td><AffectedProfiles profiles={row.profiles} /></td>
               <td>{new Date(row.checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</td>
             </tr>)}</tbody></table></div>

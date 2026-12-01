@@ -77,6 +77,40 @@ test("lookup failures remain unknown and cancellation stops scheduling", async (
   expect(events.filter((e) => e.type === "check").every((e) => e.row.status === "unavailable")).toBe(true);
 });
 
+test("check rows carry the winning route and the mode in effect", async () => {
+  const events: ProxyProgressEvent[] = [];
+  await checkProfileProxies([profile("a"), profile("b", "one", { proxy: { ...proxy, user: "other" } })],
+    (e) => events.push(e), () => false, {
+      direct: async () => null,
+      systemProxyMode: "automatic",
+      check: async (spec) => spec.user === "other"
+        ? { status: "failed", reason: "connection_failed", attempts: 3, successes: 0 }
+        : { status: "working", attempts: 3, successes: 3, ip: "203.0.113.8", route: "system" },
+    });
+  const rows = events.filter((e) => e.type === "check").map((e) => e.row);
+  expect(rows).toHaveLength(2);
+  const working = rows.find((r) => r.status === "working")!;
+  expect(working.route).toBe("system");
+  expect(working.systemProxyMode).toBe("automatic");
+  const failed = rows.find((r) => r.status === "failed")!;
+  expect(failed.reason).toBe("connection_failed");
+  expect(failed.route).toBeUndefined();
+  expect(failed.systemProxyMode).toBe("automatic");
+});
+
+test("check rows record force mode and keep authentication failures untouched", async () => {
+  const events: ProxyProgressEvent[] = [];
+  await checkProfileProxies([profile("a")], (e) => events.push(e), () => false, {
+    direct: async () => null,
+    systemProxyMode: "force",
+    check: async () => ({ status: "failed", reason: "authentication_failed", attempts: 3, successes: 0 }),
+  });
+  const row = events.filter((e) => e.type === "check").map((e) => e.row)[0]!;
+  expect(row.reason).toBe("authentication_failed");
+  expect(row.route).toBeUndefined();
+  expect(row.systemProxyMode).toBe("force");
+});
+
 test("profile replacement preview is read-only and rejects duplicate targets", () => {
   const profiles = [profile("a"), profile("b", "one", { running: true }), profile("c", "one", { permission: "view" })];
   const before = JSON.stringify(profiles);

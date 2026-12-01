@@ -114,8 +114,10 @@ export async function handleProxyToolsRequest(
           const profiles = await inventory();
           send({ type: "progress", phase: "loading", completed: 1, total: 1 });
           if (action === "check") {
-            await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled,
-              options.proxyCheck ? { check: options.proxyCheck, direct: async () => null } : undefined);
+            await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled, {
+              ...(options.proxyCheck ? { check: options.proxyCheck, direct: async () => null } : {}),
+              systemProxyMode: options.appConfig?.read().relaySystemProxyMode ?? "automatic",
+            });
           } else if (preview) {
             const selectedIds = body.ids ? new Set<string>(body.ids) : null;
             for (const row of preview.rows) {
@@ -159,7 +161,9 @@ export async function handleProxyToolsRequest(
                     }
                     await launcher.cacheCleanupSettled(id);
                     if (launcher.profileDeletionBlocked(id)) { Object.assign(row.view, { status: "skipped", code: "profile_open" }); continue; }
-                    const exit = await lookupExitLocation(row.next!, options.timezoneFetch).catch(() => null);
+                    const exit = await lookupExitLocation(row.next!, options.timezoneFetch, {
+                      systemProxyMode: options.appConfig?.read().relaySystemProxyMode ?? "automatic",
+                    }).catch(() => null);
                     assertCurrent();
                     profile = store.getProfile(id);
                     if (!profile || proxyIdentityKey(profile.proxy) !== row.originalKey || profile.group !== row.view.group) {

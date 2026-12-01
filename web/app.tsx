@@ -61,6 +61,7 @@ import {
   resendCloudSignUp,
   verifyCloudSignUp,
   selectAppMode,
+  saveRelaySystemProxyMode,
   saveServicesHidden,
   fetchProfiles,
   serialLoader,
@@ -1169,6 +1170,12 @@ function proxyFailureMessage(t: (s: string) => string, reason: ProxyCheckResult[
   return t("Proxy connection failed.");
 }
 
+function proxyCheckRouteSentence(t: (s: string) => string, route: ProxyCheckResult["route"]): string {
+  return route === "system"
+    ? t("This check went through the proxy software.")
+    : t("This check went direct.");
+}
+
 function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: ProxyCheckUiState }) {
   const { t } = useTranslation();
   if (!hasProxy) return <ProxyProviderOffer placement="profile-dialog" />;
@@ -1198,7 +1205,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
       <>
         <div className="proxy-check-result working" role="status">
           <Icon name="check" className="sm" />
-          <span><strong>{t("Proxy is working.")}</strong>{exit && <> {exit}.</>}{result.rotating && <> Rotating exit IPs detected.</>}</span>
+          <span><strong>{t("Proxy is working.")}</strong>{exit && <> {exit}.</>}{result.rotating && <> Rotating exit IPs detected.</>}{result.route && <> {proxyCheckRouteSentence(t, result.route)}</>}</span>
         </div>
         <ProxyProviderOffer placement="profile-dialog" />
       </>
@@ -1209,7 +1216,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
       <>
         <div className="proxy-check-result unstable" role="status">
           <Icon name="warning" className="sm" />
-          <span><strong>{t("Proxy checks were mixed.")}</strong> {result.successes} of {result.attempts} succeeded.</span>
+          <span><strong>{t("Proxy checks were mixed.")}</strong> {result.successes} of {result.attempts} succeeded.{result.route && <> {proxyCheckRouteSentence(t, result.route)}</>}</span>
         </div>
         <ProxyProviderOffer placement="profile-dialog-check-failed" replacement />
       </>
@@ -2445,6 +2452,18 @@ function App() {
     } catch (error) {
       setAppMode((current) => current ? { ...current, servicesHidden: shown } : current);
       setServicesSettingErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const [relayModeErr, setRelayModeErr] = useState("");
+  const changeRelaySystemProxyMode = async (mode: "automatic" | "force" | "off") => {
+    setRelayModeErr("");
+    const previous = appMode?.relaySystemProxyMode ?? "automatic";
+    setAppMode((current) => current ? { ...current, relaySystemProxyMode: mode } : current);
+    try {
+      await saveRelaySystemProxyMode(mode);
+    } catch (error) {
+      setAppMode((current) => current ? { ...current, relaySystemProxyMode: previous } : current);
+      setRelayModeErr(error instanceof Error ? error.message : String(error));
     }
   };
   const toggleSidebar = () =>
@@ -4777,7 +4796,32 @@ function App() {
             </div>
             </div>
           </section>
-          
+
+          <section className="settings-card">
+            <header><Icon name="activity" className="sm" /><h2>{t("Proxy relay")}</h2></header>
+            <div className="card-body">
+              <div className="settings-row">
+                <span>{t("Reach proxy servers through the proxy software")}</span>
+                <select className="select" value={appMode?.relaySystemProxyMode ?? "automatic"} onChange={(e) => void changeRelaySystemProxyMode(e.target.value as "automatic" | "force" | "off")}>
+                  <option value="automatic">{t("Auto-detect")}</option>
+                  <option value="force">{t("Proxy software")}</option>
+                  <option value="off">{t("Direct connection")}</option>
+                </select>
+              </div>
+              <p className="hint">
+                {(appMode?.relaySystemProxyMode ?? "automatic") === "automatic" && t("Each proxy server is tried directly first. When a direct connection fails, AliasMode goes through the proxy software you run on your computer (for example v2rayN, sing-box, or other proxy software you already run) instead, using it as the front hop to reach the SOCKS or HTTP proxy you entered, and keeps using the proxy software for that proxy server.")}
+                {appMode?.relaySystemProxyMode === "force" && t("Proxy connections always go through the proxy software (the v2rayN, sing-box, or similar proxy software you already run on your own computer), using it as the front hop to reach the SOCKS or HTTP proxy you entered in AliasMode. When no proxy software is available, the connection fails instead of going direct.")}
+                {appMode?.relaySystemProxyMode === "off" && t("Proxy connections go directly through your local network to the SOCKS or HTTP proxy you entered in AliasMode and never use proxy software.")}
+              </p>
+              <p className="hint">
+                {appMode?.systemProxy
+                  ? t("Proxy software detected: {endpoint}", { endpoint: appMode.systemProxy })
+                  : t("No proxy software detected on this computer.")}
+              </p>
+              {relayModeErr && <p className="modal-err" role="alert">{t(relayModeErr)}</p>}
+            </div>
+          </section>
+
 {isCloudMode && (
             <section className="settings-card diagnostics-section">
               <header>
