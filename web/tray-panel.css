@@ -1,0 +1,30 @@
+:root {
+  color-scheme: light dark;
+  font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
+  color: light-dark(#232329, #f1f1f4);
+  --tint: light-dark(rgb(246 246 248 / 72%), rgb(30 30 33 / 62%));
+  --line: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 14%));
+  --hover: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; overflow: hidden; user-select: none; }
+main { display: flex; align-items: flex-start; gap: 8px; width: max-content; padding: 16px; }
+html[data-flip] main { flex-direction: row-reverse; }
+.card { padding: 8px; border-radius: 14px; background: var(--tint); box-shadow: inset 0 0 0 .5px var(--line), 0 4px 10px rgb(0 0 0 / 22%), 0 1px 3px rgb(0 0 0 / 14%); }
+.menu { width: 320px; }
+.results { width: 300px; }
+nav, article { overflow: auto; max-height: min(360px, 65vh); }
+article.card { max-height: 360px; }
+nav { max-height: 320px; }
+input { width: 100%; font: inherit; padding: 7px 10px; color: inherit; border: 0; border-radius: 8px; background: var(--hover); outline-offset: -2px; }
+button { display: block; width: 100%; font: inherit; color: inherit; border: 0; border-radius: 7px; background: transparent; padding: 7px 9px; text-align: left; }
+button:hover, button:focus-visible, button[aria-expanded=true] { background: var(--hover); }
+nav:not(:empty) { margin-top: 6px; }
+nav button { display: flex; gap: 6px; align-items: center; }
+nav strong { flex: 1; }
+strong, small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+strong { font-weight: 500; } small, nav span, p { opacity: .67; }
+article small { margin-top: 2px; }
+p { margin: 12px 9px; }
+footer { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 4px; margin-top: 6px; }
+footer button { width: auto; }

@@ -4230,17 +4230,45 @@ export class Launcher {
    * window among many open profiles. Uses CDP Browser.setWindowBounds: a
    * minimize→normal cycle which forces the window manager to re-raise + focus.
    */
-  async bringToFront(profileId: string): Promise<{ browserPid?: number }> {
+  async listTrayTabs() {
+    return Promise.all(this.store.listLaunches().map(async (launch) => {
+      const group = { profileId: launch.profileId, name: this.store.getProfile(launch.profileId)?.name || launch.profileId, startedAt: launch.startedAt };
+      try {
+        let pages: Array<{ id: string; title: string; url: string }>;
+        if (launch.firefoxOwner) {
+          await this.firefoxStatus(launch);
+          pages = await this.firefoxRuntime.call(launch.firefoxOwner, "list-tabs", {}, { timeoutMs: 1500 });
+        } else {
+          const response = await this.fetchFn(`http://127.0.0.1:${launch.debugPort}/json/list`);
+          if (!response.ok) throw new Error("Cannot read tabs");
+          const targets = await response.json() as Array<{ type: string; id: string; title: string; url: string }>;
+          pages = targets.filter(target => target.type === "page");
+        }
+        if (!this.launchGenerationMatches(launch.profileId, launch)) throw new Error("Browser restarted");
+        const tabs = pages.map(({ id, title, url }) => {
+          const location = URL.canParse(url) ? new URL(url) : null;
+          const domain = location?.hostname || location?.protocol || "";
+          return { id, title: title || domain || "Untitled", domain };
+        });
+        return { ...group, tabs, unavailable: false };
+      } catch {
+        return { ...group, tabs: [], unavailable: true };
+      }
+    }));
+  }
+
+  async bringToFront(profileId: string, tab?: { id: string; startedAt: number }): Promise<{ browserPid?: number }> {
     const launch = this.store.getLaunch(profileId);
     if (!launch) throw new Error("profile is not running");
+    if (tab && launch.startedAt !== tab.startedAt) throw new Error("Browser restarted");
     if (launch.engine === "firefox" && launch.firefoxOwner) {
       await this.firefoxStatus(launch);
-      await this.firefoxRuntime.call(launch.firefoxOwner, "bring-to-front", {});
+      await this.firefoxRuntime.call(launch.firefoxOwner, "bring-to-front", tab ? { targetId: tab.id } : {});
       // The desktop app raises the window by this process on Windows (see raise_window).
-      return this.hostPlatform === "win32" ? { browserPid: launch.firefoxOwner.browserPid } : {};
+      return this.hostPlatform === "win32" || tab ? { browserPid: launch.firefoxOwner.browserPid } : {};
     }
-    await raiseWindow(launch.ws);
-    return {};
+    await raiseWindow(launch.ws, tab?.id);
+    return tab ? { browserPid: launch.pid } : {};
   }
 
   /**
@@ -4787,7 +4815,7 @@ export class Launcher {
  * JSON-RPC directly (rather than Playwright) because the raise uses Browser-domain
  * commands: find a page target, get its window, then minimize→normal it.
  */
-function raiseWindow(browserWsUrl: string): Promise<void> {
+function raiseWindow(browserWsUrl: string, targetId?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(browserWsUrl);
     let nextId = 1;
@@ -4817,13 +4845,15 @@ function raiseWindow(browserWsUrl: string): Promise<void> {
     ws.onopen = async () => {
       try {
         const { targetInfos } = await send("Target.getTargets");
-        const page = (targetInfos as any[]).find((t) => t.type === "page") ?? (targetInfos as any[])[0];
+        const page = targetId
+          ? targetInfos.find((t: { type: string; targetId: string }) => t.type === "page" && t.targetId === targetId)
+          : targetInfos.find((t: { type: string }) => t.type === "page") ?? targetInfos[0];
         if (!page) throw new Error("no window to raise");
         const win = await send("Browser.getWindowForTarget", { targetId: page.targetId });
         const windowId = win?.windowId;
         if (windowId == null) throw new Error("no window to raise");
         // Restore first if it was minimized.
-        if (win?.bounds?.windowState && win.bounds.windowState !== "normal") {
+        if (win?.bounds?.windowState && win.bounds.windowState !== "normal" && (!targetId || win.bounds.windowState === "minimized")) {
           await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
         }
         if (process.platform === "linux") {
@@ -4837,7 +4867,7 @@ function raiseWindow(browserWsUrl: string): Promise<void> {
             await sleep(200);
             await send("Browser.setWindowBounds", { windowId, bounds: { width: b.width, height: b.height } });
           }
-        } else {
+        } else if (!targetId || process.platform !== "darwin") {
           // Windows/macOS: a background app can't call SetForegroundWindow at will, but RESTORING a
           // window FROM minimized is the OS-sanctioned exception that brings it to the front + focuses
           // it. A quick minimize→normal cycle is the reliable raise on the operator's Windows desktop.

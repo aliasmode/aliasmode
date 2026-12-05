@@ -2,3 +2,8 @@
 identifier = "allow-close-to-tray"
 description = "Allows the AliasMode UI to read and change whether closing the window keeps the app in the tray."
 commands.allow = ["get_close_to_tray", "set_close_to_tray"]
+
+[[permission]]
+identifier = "allow-tray-panel"
+description = "Allows the status panel to dismiss itself, show the main window or quit."
+commands.allow = ["tray_panel_action", "tray_panel_size"]
