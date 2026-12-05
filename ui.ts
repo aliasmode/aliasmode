@@ -2456,6 +2456,24 @@ export async function handleUiRequest(
     }
   }
 
+  if (pathname === "/ui/api/tray/tabs" && req.method === "GET") {
+    return noStoreJson({ groups: await launcher.listTrayTabs() });
+  }
+  if (pathname === "/ui/api/tray/activate" && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    const body = await req.json().catch(() => null);
+    if (!body || !isSafeProfileId(body.profileId) || typeof body.id !== "string" || !body.id || !Number.isSafeInteger(body.startedAt)) {
+      return noStoreJson({ error: "Invalid tab" }, 400);
+    }
+    try {
+      const result = await launcher.bringToFront(body.profileId, { id: body.id, startedAt: body.startedAt });
+      return noStoreJson({ ok: true, ...result });
+    } catch {
+      return noStoreJson({ error: "Tab unavailable" }, 409);
+    }
+  }
+
   // Bring a running profile's browser window to the foreground.
   const raise = pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/raise$/);
   if (raise && req.method === "POST") {
