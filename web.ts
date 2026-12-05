@@ -8,6 +8,7 @@
 
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import trayPanel from "./web/tray-panel.html";
 import index from "./web/index.html";
 import { profileDisplayNo, type Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
@@ -366,7 +367,7 @@ export function serveDashboard(opts: DashboardServerOptions) {
     // Development mode watches the app folder for hot reload. On Windows that
     // watcher leaks kernel memory on every database write until the host stalls.
     development: false,
-    routes: { "/": index },
+    routes: { "/": index, "/tray-panel": trayPanel },
     websocket: {
       maxPayloadLength: AGENT_CONTROL_MAX_MESSAGE_BYTES,
       message(socket, message) {
@@ -381,7 +382,7 @@ export function serveDashboard(opts: DashboardServerOptions) {
     },
     fetch: async (req, server) => {
       const reqUrl = new URL(req.url);
-      if ((reqUrl.pathname === "/ui/api/scripts" || reqUrl.pathname.startsWith("/ui/api/scripts/")
+      if ((reqUrl.pathname.startsWith("/ui/api/tray/") || reqUrl.pathname === "/ui/api/scripts" || reqUrl.pathname.startsWith("/ui/api/scripts/")
         || reqUrl.pathname === "/ui/api/agent" || reqUrl.pathname.startsWith("/ui/api/agent/"))
         && !isLoopbackAddress(server.requestIP(req)?.address)) {
         return Response.json({ ok: false, error: "loopback access only" }, { status: 403 });

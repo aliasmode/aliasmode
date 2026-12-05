@@ -943,3 +943,29 @@ test("Firefox copies assigned add-ons into its profile and removes only the ones
   expect(existsSync(join(placed, "own@user.example.xpi"))).toBe(true);
   expect(await f.launcher.stop(f.profile.id)).toBe(true);
 });
+
+test("tray selects the exact tab in the current Firefox launch", async () => {
+  const f = fixture();
+  const runtime = f.options.firefoxRuntime!;
+  let selected: unknown;
+  const launcher = new Launcher({
+    ...f.options,
+    firefoxRuntime: {
+      ...runtime,
+      call: async (owner, operation, payload, options) => {
+        if (operation === "list-tabs") return ["a", "b"].map(id => ({ id, url: "https://example.org/mail", title: "Mail" })) as any;
+        if (operation === "bring-to-front") selected = payload;
+        return runtime.call!(owner, operation, payload, options);
+      },
+    },
+  });
+  try {
+    await launcher.start(f.profile.id);
+    const [group] = await launcher.listTrayTabs();
+    expect(group!.tabs.map(tab => tab.id)).toEqual(["a", "b"]);
+    expect(await launcher.bringToFront(f.profile.id, { id: "b", startedAt: group!.startedAt })).toEqual({ browserPid: 202 });
+    expect(selected).toEqual({ targetId: "b" });
+  } finally {
+    await launcher.stop(f.profile.id);
+  }
+});
