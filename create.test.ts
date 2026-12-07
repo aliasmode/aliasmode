@@ -29,8 +29,9 @@ test("new Chromium profiles keep their initial timezone across launches", () => 
 });
 
 test("a new Firefox profile stores its own graphics card, matched to its system and not to the host", () => {
-  const windows = buildNewProfile({ engine: "firefox", platformOs: "windows" }, () => false);
-  const mac = buildNewProfile({ engine: "firefox", platformOs: "macos" }, () => false);
+  // No host GPU vendor: the cards then come from the whole set, on any computer that runs the test.
+  const windows = buildNewProfile({ engine: "firefox", platformOs: "windows" }, () => false, undefined, "");
+  const mac = buildNewProfile({ engine: "firefox", platformOs: "macos" }, () => false, undefined, "");
 
   // Windows reports its cards through ANGLE and Direct3D; a Mac never does.
   expect(String(windows.firefox!.config["webGl:vendor"])).toStartWith("Google Inc.");

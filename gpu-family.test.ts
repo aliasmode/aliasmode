@@ -195,7 +195,8 @@ test("new Firefox profiles get a card of the host GPU vendor where their system 
   const seed = 7;
   expect(createFirefoxProfileConfig(1920, 1080, "windows", seed, "apple").config["webGl:renderer"])
     .toBe(createFirefoxProfileConfig(1920, 1080, "windows", seed).config["webGl:renderer"]);
-});
+  // 160 generated configs take more than the default 5 seconds on slower computers.
+}, 30_000);
 
 test("a stored identity stays through edits, travels in Cloud schema V5, and older payloads must not carry one", () => {
   const store = new ProfileStore(":memory:");
