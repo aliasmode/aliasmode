@@ -415,6 +415,28 @@ export function splitLaunchUrls(launchArgs: string[]): { chromeArgs: string[]; s
   return { chromeArgs, startupUrls };
 }
 
+/**
+ * The one Chromium-shaped switch a Firefox profile may take: its WebDriver BiDi (Remote Agent)
+ * port. Every other switch on that list replaces proxy, profile dir, fingerprint, extensions,
+ * locale, WebRTC policy, headless mode or security state, so it stays Chromium-only.
+ */
+const FIREFOX_BIDI_PORT_ARG = /^--remote-debugging-port=(\d{2,5})$/;
+
+function isFirefoxBidiPortArg(arg: string): boolean {
+  const match = FIREFOX_BIDI_PORT_ARG.exec(arg);
+  if (!match) return false;
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port > 0 && port <= 65_535;
+}
+
+/** The port a caller pinned in `launch_args`, if any. */
+function firefoxBidiPortArg(args: string[]): number | null {
+  for (const arg of args) {
+    if (isFirefoxBidiPortArg(arg)) return Number(FIREFOX_BIDI_PORT_ARG.exec(arg)![1]);
+  }
+  return null;
+}
+
 const AUTOMATION_RUNTIME_LAUNCH_ARGS = new Set([
   "--disable-background-networking",
   "--disable-default-apps",
@@ -451,7 +473,7 @@ export function validateForwardedLaunchArgs(args: string[]): string[] {
   for (const arg of args) {
     // Any `--<client>-launcher-pid=<pid>` is an inert ownership marker the
     // calling automation reads back from the chrome command line.
-    if (AUTOMATION_RUNTIME_LAUNCH_ARGS.has(arg) || /^--[a-z0-9-]+-launcher-pid=[1-9]\d*$/.test(arg)) accepted.push(arg);
+    if (AUTOMATION_RUNTIME_LAUNCH_ARGS.has(arg) || isFirefoxBidiPortArg(arg) || /^--[a-z0-9-]+-launcher-pid=[1-9]\d*$/.test(arg)) accepted.push(arg);
     else rejected.push(arg);
   }
   if (rejected.length) {
@@ -1918,6 +1940,9 @@ export class Launcher {
     validateForwardedLaunchArgs(chromeArgs);
     let profile = this.store.getProfile(profileId);
     if (!profile) throw new LaunchRefusal("profile_missing", `Unknown profile: ${profileId}`);
+    // A Firefox profile takes no Chromium switches. The WebDriver BiDi (Remote Agent) port is the
+    // exception: automation attaches to it, and the engine opens it alongside its Juggler pipe.
+    const firefoxBidiArgs = profile.engine === "firefox" ? chromeArgs.filter((arg) => isFirefoxBidiPortArg(arg)) : [];
     if (profile.proxyError) {
       throw new BrowserLaunchError("preflight", "proxy_invalid");
     }
@@ -1936,7 +1961,7 @@ export class Launcher {
         throw new BrowserLaunchError("preflight", "proxy_https_auth");
       }
       this.assertHostCompatibility(checked);
-      if (profile.engine === "firefox" && chromeArgs.length) throw new BrowserLaunchError("preflight", "firefox_arguments");
+      if (profile.engine === "firefox" && chromeArgs.length !== firefoxBidiArgs.length) throw new BrowserLaunchError("preflight", "firefox_arguments");
       approvedBinarySha256 = this.approvedBinarySha256(binaryKind(profile));
     } catch (error) {
       return await this.rejectUnsafeExistingLaunch(profileId, "host/persona verification", error);
@@ -2159,7 +2184,7 @@ export class Launcher {
     // Still no answer: the browser opens, and the user is told.
     if (needsExitTimezone && !exit?.timezone) this.startWarnings.set(profileId, PROXY_TIMEZONE_WARNING);
     if (profile.engine === "firefox") {
-      return this.startFreshFirefox(profile, startupUrls, opts, pendingSession, exit);
+      return this.startFreshFirefox(profile, startupUrls, firefoxBidiArgs, opts, pendingSession, exit);
     }
     const webRtcIp = this.chromiumWebRtcIp(profile) ? this.webRtcExitIp(profile, exit) : undefined;
     const geolocation = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform) ? this.exitGeolocation(profile, exit) : undefined;
@@ -2657,6 +2682,7 @@ export class Launcher {
   private async startFreshFirefox(
     profile: Profile,
     startupUrls: string[],
+    launchArgs: string[],
     opts: LaunchStartOptions,
     pendingSession: string | null,
     exit: ExitLocation | null,
@@ -2741,6 +2767,16 @@ export class Launcher {
       // The engine shows the label in the native window title and adds the " — " separator itself,
       // so no page script edits document.title.
       const windowLabel = buildWindowLabel(profile.name, profileDisplayNo(profile.customNo, this.store.getSerial(profileId))).replace(/ \u2014 $/, "");
+      // Firefox has no CDP, but its Remote Agent (WebDriver BiDi) binds a loopback port all the
+      // same, and the engine records the one it actually bound in
+      // <userDataDir>/WebDriverBiDiServer.json. Opening it per launch — the way AdsPower hands out
+      // `debug_port` — lets a client attach without any Firefox-specific handling; server.ts reads
+      // the file back into `debug_port` / `ws.puppeteer`. A caller that pins a port keeps it.
+      const bidiPort = firefoxBidiPortArg(launchArgs) ?? allocatePort({
+        ...this.portRange,
+        inUse: this.liveReserved,
+        ...(this.portProbeFn ? { probe: this.portProbeFn } : {}),
+      });
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,
@@ -2751,6 +2787,8 @@ export class Launcher {
           // Firefox outlives its last window on macOS anyway; elsewhere the engine keeps running for this pref.
           ...(opts.keepAliveWithoutWindows && this.hostPlatform !== "darwin" ? { "aliasmode.keepAliveWithoutWindows": true } : {}),
         },
+        // Drop the caller's copy so the engine sees exactly one port, ours.
+        args: [...launchArgs.filter((arg) => !FIREFOX_BIDI_PORT_ARG.test(arg)), `--remote-debugging-port=${bidiPort}`],
         sessionGeneration: `${launch.debugPort}:${launch.startedAt}`,
         timeoutMs: this.cdpReadyTimeoutMs,
       }, {
