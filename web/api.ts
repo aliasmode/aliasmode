@@ -830,12 +830,57 @@ export interface NewProfileInput {
   platformOs?: string;
   /** Operator-chosen serial shown in the roster and the browser window title. */
   customNo?: string;
+  /** IANA timezone that stays when the proxy changes. Empty/omitted → the proxy's or this computer's. */
+  timezone?: string;
+  /** BCP-47 language that stays when the proxy changes. Empty/omitted → automatic. */
+  locale?: string;
+  /** Processor count, e.g. "8". Empty/omitted → automatic. */
+  cores?: string;
+  /** Save proxy traffic: no images, no autoplay. */
+  blockMedia?: boolean;
   username?: string;
   password?: string;
   email?: string;
   emailPassword?: string;
   twofa?: string;
 }
+
+// ---- Fingerprint presets (saved on this computer) ----------------------------
+export interface FingerprintPresetSettings {
+  screen?: string;
+  platformOs?: string;
+  timezone?: string;
+  locale?: string;
+  cores?: string;
+  blockMedia?: true;
+}
+
+export interface FingerprintPreset {
+  name: string;
+  settings: FingerprintPresetSettings;
+  isDefault: boolean;
+}
+
+async function presetRequest(path: string, init?: RequestInit): Promise<FingerprintPreset[]> {
+  const r = await fetch(path, init);
+  const body = await apiJson(r, path);
+  if (!body.ok) throw new Error(body.error || "preset request failed");
+  return body.presets as FingerprintPreset[];
+}
+
+export const fetchFingerprintPresets = () => presetRequest("/ui/api/fingerprint-presets");
+
+export const saveFingerprintPreset = (preset: FingerprintPreset) => presetRequest("/ui/api/fingerprint-presets", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(preset),
+});
+
+export const deleteFingerprintPreset = (name: string) => presetRequest("/ui/api/fingerprint-presets/delete", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ name }),
+});
 
 export async function createProfile(input: NewProfileInput): Promise<any> {
   const r = await fetch("/ui/api/profiles", {

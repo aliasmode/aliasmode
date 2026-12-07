@@ -27,6 +27,7 @@ import { normalizeProxySpec } from "./proxy.ts";
 import { assertSafeProfileId } from "./profile-id.ts";
 import { assertValidProfile } from "./profile-validation.ts";
 import { mergeCookies } from "./parse.ts";
+import type { FingerprintPreset } from "./fingerprint-presets.ts";
 
 export class ProfileStore {
   private db: Database;
@@ -175,6 +176,15 @@ export class ProfileStore {
         name TEXT NOT NULL DEFAULT '',
         load_dir TEXT NOT NULL,
         created_at INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    // Named fingerprint presets (see fingerprint-presets.ts). Settings of this computer, never synced.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS fingerprint_presets (
+        name TEXT PRIMARY KEY,
+        settings_json TEXT NOT NULL DEFAULT '{}',
+        is_default INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
       );
     `);
     // Migration for persisted browser-engine identity. Legacy profiles are Chromium.
@@ -908,6 +918,36 @@ export class ProfileStore {
 
   deleteExtension(id: string): void {
     this.db.query(`DELETE FROM extensions WHERE id = ?`).run(id);
+  }
+
+  listFingerprintPresets(): FingerprintPreset[] {
+    return this.db
+      .query<{ name: string; settings: string; isDefault: number }, []>(
+        `SELECT name, settings_json AS settings, is_default AS isDefault FROM fingerprint_presets ORDER BY name COLLATE NOCASE`,
+      )
+      .all()
+      .map((row) => {
+        let settings: FingerprintPreset["settings"] = {};
+        try { settings = JSON.parse(row.settings) ?? {}; } catch { /* a damaged row lists with no settings */ }
+        return { name: row.name, settings, isDefault: row.isDefault === 1 };
+      });
+  }
+
+  /** Create or replace a preset by name. Making it the default clears the previous default. */
+  saveFingerprintPreset(preset: FingerprintPreset): void {
+    this.transaction(() => {
+      if (preset.isDefault) this.db.query(`UPDATE fingerprint_presets SET is_default = 0`).run();
+      this.db
+        .query(
+          `INSERT INTO fingerprint_presets (name, settings_json, is_default, updated_at) VALUES (?,?,?,?)
+           ON CONFLICT(name) DO UPDATE SET settings_json=excluded.settings_json, is_default=excluded.is_default, updated_at=excluded.updated_at`,
+        )
+        .run(preset.name, JSON.stringify(preset.settings), preset.isDefault ? 1 : 0, Date.now());
+    })();
+  }
+
+  deleteFingerprintPreset(name: string): boolean {
+    return this.db.query(`DELETE FROM fingerprint_presets WHERE name = ?`).run(name).changes > 0;
   }
 
   /** Remove an extension id from every profile and group default that contains it. */
