@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { migrateLegacyState, type MigrationOptions } from "./migration.ts";
 import { statePaths } from "./paths.ts";
 import { ProfileStore } from "./store.ts";
@@ -259,13 +259,22 @@ test("persistent rollback journals never enter the destination", async () => {
   expect(readdirSync(destination.root).some((name) => name.startsWith(".legacy-"))).toBe(false);
 });
 
+/**
+ * A link to data outside the tree. Windows creates symlinks only with a privilege; a directory
+ * junction needs none, and reads as a symbolic link too.
+ */
+function linkOutside(outsideFile: string, path: string): void {
+  if (process.platform === "win32") symlinkSync(dirname(outsideFile), path, "junction");
+  else symlinkSync(outsideFile, path);
+}
+
 test("linked profile and extension trees reject before copy", async () => {
   const profileLink = roots();
   sourceDb(profileLink.source).close();
   addBrowserState(join(profileLink.source, "profiles"), "legacy1");
   const outside = join(profileLink.parent, "outside.txt");
   writeFileSync(outside, "outside");
-  symlinkSync(outside, join(profileLink.source, "profiles", "legacy1", "Default", "linked"));
+  linkOutside(outside, join(profileLink.source, "profiles", "legacy1", "Default", "linked"));
   await expect(migrateLegacyState(profileLink.source, profileLink.destination, stopped)).rejects.toThrow("Linked browser data");
   expect(existsSync(profileLink.destination.root)).toBe(false);
 
@@ -273,7 +282,7 @@ test("linked profile and extension trees reject before copy", async () => {
   sourceDb(extensionLink.source).close();
   addBrowserState(join(extensionLink.source, "profiles"), "legacy1");
   mkdirSync(join(extensionLink.source, "extensions", "ext1"), { recursive: true });
-  symlinkSync(outside, join(extensionLink.source, "extensions", "ext1", "manifest.json"));
+  linkOutside(outside, join(extensionLink.source, "extensions", "ext1", "manifest.json"));
   await expect(migrateLegacyState(extensionLink.source, extensionLink.destination, stopped)).rejects.toThrow("Linked browser data");
   expect(existsSync(extensionLink.destination.root)).toBe(false);
 });

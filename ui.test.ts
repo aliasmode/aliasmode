@@ -4867,10 +4867,12 @@ test("Cloud profile routes use the Cloud browser coordinator without local fallb
   );
   expect(created!.status).toBe(200);
   const createdBody = await created!.json();
+  // Read the id first: Bun 1.4 toMatchObject replaces a value it matched with expect.any() by the matcher.
+  const createdId = createdBody.id;
   expect(createdBody).toMatchObject({ ok: true, id: expect.any(String) });
   expect(calls).toEqual(["list", "open:cloud1", "create:New Cloud profile"]);
   expect(createdProfile).toMatchObject({ engine: "firefox", firefox: expect.any(Object) });
-  expect(s.getProfile(createdBody.id)).toBeNull();
+  expect(s.getProfile(createdId)).toBeNull();
   s.close();
 });
 
