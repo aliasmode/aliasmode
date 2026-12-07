@@ -651,6 +651,8 @@ export interface LauncherOptions {
   resetStorageOnUncleanExit?: boolean;
   /** Poll budget for the CDP /json/version endpoint after spawn. */
   cdpReadyTimeoutMs?: number;
+  /** How often a Local browser on macOS is checked for a closed last window. */
+  windowCheckMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -690,6 +692,10 @@ export type LaunchGeneration = Pick<LaunchInfo, "debugPort" | "startedAt">;
 
 const DEFAULT_DATA_ROOT = "profiles";
 const DEFAULT_CDP_READY_TIMEOUT_MS = 180_000;
+/** A Local macOS browser is checked this often for a closed last window. */
+const WINDOW_CHECK_MS = 2_000;
+/** Checks in a row without a page before the last window counts as closed (about 6 s). */
+const WINDOW_CLOSED_CHECKS = 3;
 const DEFAULT_PID_RECOVERY_GRACE_MS = 30_000;
 const SESSION_PID_RECOVERY_TIMEOUT_MS = 30_000;
 const WINDOWS_PROCESS_SCAN_TIMEOUT_MS = 60_000;
@@ -960,6 +966,9 @@ export class Launcher {
   private browserCloseFn: (ws: string, timeoutMs: number) => Promise<boolean>;
   private gracefulStopMs: number;
   private cdpReadyTimeoutMs: number;
+  private windowCheckMs: number;
+  /** Local macOS launches watched for their last window closing; see watchLastWindow. */
+  private lastWindowWatches = new Map<string, { timer: ReturnType<typeof setInterval>; generation: LaunchGeneration; misses: number; checking: boolean }>();
   private resetStorageOnUncleanExit: boolean;
   private log: (msg: string) => void;
 
@@ -1086,6 +1095,7 @@ export class Launcher {
     this.browserCloseFn = opts.browserClose ?? defaultBrowserClose;
     this.gracefulStopMs = opts.gracefulStopMs ?? 4000;
     this.cdpReadyTimeoutMs = opts.cdpReadyTimeoutMs ?? DEFAULT_CDP_READY_TIMEOUT_MS;
+    this.windowCheckMs = opts.windowCheckMs ?? WINDOW_CHECK_MS;
     this.resetStorageOnUncleanExit = opts.resetStorageOnUncleanExit ?? false;
     this.log = opts.log ?? ((m) => console.log(`[aliasmode] ${m}`));
   }
@@ -1876,6 +1886,7 @@ export class Launcher {
         }
         this.startWarnings.delete(profileId);
         const result = await this.doStart(profileId, launchArgs, opts);
+        this.watchLastWindow(profileId, opts, requestedHeadless);
         const warning = this.startWarnings.get(profileId);
         this.startWarnings.delete(profileId);
         return warning ? { ...result, warning } : result;
@@ -3541,8 +3552,57 @@ export class Launcher {
    * Concurrent stops coalesce, and start() will wait for this full transition
    * (including its final launch-row cleanup) before reusing the profile.
    */
+  /**
+   * On macOS a browser keeps running after its last window closes, so a Local profile stayed
+   * "running" with no window, unlike on Windows and Linux. Stop it as the app's Close does once no
+   * page is left for several checks in a row. A script that closes every page and opens a new one
+   * at once keeps its browser. A browser with no page ends on Windows and Linux too, so scripts and
+   * reattached browsers get the same rule there and here. Cloud keeps its browser alive and saves it
+   * itself, and remote mode restores its own session, so only Local launches are watched.
+   */
+  private watchLastWindow(profileId: string, opts: LaunchStartOptions, headless: boolean): void {
+    if (this.hostPlatform !== "darwin" || headless || opts.keepAliveWithoutWindows || opts.restoreLocalSession === false) return;
+    const launch = this.store.getLaunch(profileId);
+    if (!launch) return;
+    const generation = { debugPort: launch.debugPort, startedAt: launch.startedAt };
+    const existing = this.lastWindowWatches.get(profileId);
+    if (existing && existing.generation.debugPort === generation.debugPort && existing.generation.startedAt === generation.startedAt) return;
+    this.unwatchLastWindow(profileId);
+    const watch = { generation, misses: 0, checking: false, timer: undefined as unknown as ReturnType<typeof setInterval> };
+    watch.timer = setInterval(() => { void this.checkLastWindow(profileId, watch).catch(() => {}); }, this.windowCheckMs);
+    (watch.timer as { unref?: () => void }).unref?.();
+    this.lastWindowWatches.set(profileId, watch);
+  }
+
+  private unwatchLastWindow(profileId: string): void {
+    const watch = this.lastWindowWatches.get(profileId);
+    if (!watch) return;
+    clearInterval(watch.timer);
+    this.lastWindowWatches.delete(profileId);
+  }
+
+  private async checkLastWindow(
+    profileId: string,
+    watch: { generation: LaunchGeneration; misses: number; checking: boolean },
+  ): Promise<void> {
+    if (watch.checking || this.lastWindowWatches.get(profileId) !== watch) return;
+    if (!this.launchGenerationMatches(profileId, watch.generation)) { this.unwatchLastWindow(profileId); return; }
+    if (this.startsInFlight.has(profileId) || this.stopsInFlight.has(profileId)) return;
+    watch.checking = true;
+    try {
+      watch.misses = await this.hasPageTargets(profileId) ? 0 : watch.misses + 1;
+      if (watch.misses < WINDOW_CLOSED_CHECKS || this.lastWindowWatches.get(profileId) !== watch) return;
+      this.unwatchLastWindow(profileId);
+      this.log(`${profileId}: last browser window closed; stopping the browser`);
+      await this.stop(profileId, watch.generation);
+    } finally {
+      watch.checking = false;
+    }
+  }
+
   async stop(profileId: string, expected?: LaunchGeneration): Promise<boolean> {
     if (expected && !this.launchGenerationMatches(profileId, expected)) return false;
+    this.unwatchLastWindow(profileId);
     const existingStop = this.stopsInFlight.get(profileId);
     const starting = this.startsInFlight.get(profileId);
     const startQueuedAfterExistingStop = !!existingStop && !!starting &&
