@@ -5509,7 +5509,7 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
   ]);
 });
 
-test("only Chromium 155 gets a window label, through a launch switch", async () => {
+test("only Chromium 155 gets a window label and taskbar badge, through launch switches", async () => {
   const launch = async (hostPlatform: NodeJS.Platform, engine: "aliasmode" | "cloakbrowser") => {
     const store = new ProfileStore(":memory:");
     const chromium155 = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), name: "sophie" };
@@ -5526,12 +5526,12 @@ test("only Chromium 155 gets a window label, through a launch switch", async () 
     await launcher.start(chromium155.id);
     await launcher.stop(chromium155.id);
     store.close();
-    return spawnedArgs[0]!.filter((arg) => arg.startsWith("--aliasmode-window-label="));
+    return spawnedArgs[0]!.filter((arg) => arg.startsWith("--aliasmode-window-label=") || arg.startsWith("--aliasmode-window-badge="));
   };
 
   // The engine adds the trailing space itself; Windows would strip it from a switch value.
   for (const host of ["win32", "linux", "darwin"] as const) {
-    expect(await launch(host, "aliasmode")).toEqual(["--aliasmode-window-label=sophie · #1 \u2014"]);
+    expect(await launch(host, "aliasmode")).toEqual(["--aliasmode-window-label=sophie · #1 \u2014", "--aliasmode-window-badge=1"]);
   }
   // CloakBrowser has no such switch and a title script is visible to pages, so its windows go unlabeled.
   for (const host of ["win32", "linux", "darwin"] as const) {
