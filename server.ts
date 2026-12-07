@@ -10,6 +10,8 @@
  *   status -> data.code === 0 (health)
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Launcher } from "./launcher.ts";
 import { callFirefoxOwner, type FirefoxOwner } from "./firefox-runtime.ts";
 import type { CloudBrowserLifecycle } from "./cloud-browser.ts";
@@ -44,6 +46,28 @@ function isFirefoxLaunch(launch: unknown): launch is FirefoxLaunch & { engine: "
   return isFirefoxEngine(launch) && !!launch.firefoxOwner;
 }
 
+/**
+ * The Firefox engine speaks WebDriver BiDi through its Remote Agent, which binds a loopback port and
+ * records it in <userDataDir>/WebDriverBiDiServer.json. Surfacing that port in AdsPower's shape
+ * (`debug_port` + `ws.puppeteer`) lets clients attach without any Firefox-specific handling.
+ */
+function firefoxBidiEndpoint(launch: unknown): { port: string; ws: string } | null {
+  const userDataDir = (launch as { userDataDir?: unknown } | null)?.userDataDir;
+  if (typeof userDataDir !== "string" || !userDataDir) return null;
+  try {
+    const raw = JSON.parse(readFileSync(join(userDataDir, "WebDriverBiDiServer.json"), "utf8")) as {
+      ws_host?: unknown;
+      ws_port?: unknown;
+    };
+    const port = Number(raw.ws_port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    const host = typeof raw.ws_host === "string" && raw.ws_host ? raw.ws_host : "127.0.0.1";
+    return { port: String(port), ws: `ws://${host}:${port}/session` };
+  } catch {
+    return null;
+  }
+}
+
 function firefoxPublicFields() {
   return { engine: "firefox" as const, capabilities: FIREFOX_CAPABILITIES };
 }
@@ -60,9 +84,17 @@ async function firefoxConnectFields(launch: unknown) {
     ? await callFirefoxOwner<{ endpoint?: unknown }>(owner, "playwright-endpoint", {}, { timeoutMs: 15_000 }).catch(() => null)
     : null;
   const endpoint = result?.endpoint;
-  return typeof endpoint === "string" && endpoint
-    ? { ...firefoxPublicFields(), ws: { playwright: endpoint } }
-    : firefoxPublicFields();
+  const playwright = typeof endpoint === "string" && endpoint ? endpoint : "";
+  const bidi = firefoxBidiEndpoint(launch);
+  const ws = {
+    ...(playwright ? { playwright } : {}),
+    ...(bidi ? { puppeteer: bidi.ws } : {}),
+  };
+  return {
+    ...firefoxPublicFields(),
+    ...(Object.keys(ws).length ? { ws } : {}),
+    ...(bidi ? { debug_port: bidi.port } : {}),
+  };
 }
 
 async function captureFirefoxSession(store: ProfileStore, profileId: string, owner: FirefoxOwner): Promise<void> {
