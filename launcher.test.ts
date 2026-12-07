@@ -39,6 +39,7 @@ import {
   splitLaunchUrls,
   type SpawnFn,
   type FetchFn,
+  type LaunchStartOptions,
   type SearchProviderEnsurer,
   type HostProcessSnapshot,
 } from "./launcher.ts";
@@ -4239,6 +4240,39 @@ test("Linux cleanup never signals a recycled stored PID or a changed group leade
   expect(store.getLaunch("k1d0cd11")).not.toBeNull();
   store.close();
 });
+
+test("a Local browser on macOS stops after its last window closes, as on Windows and Linux", async () => {
+  const run = async (hostPlatform: NodeJS.Platform, opts: LaunchStartOptions = {}, pagesComeBack = false) => {
+    const store = seeded();
+    const f = fleet();
+    let pages: Array<{ type: string }> = [{ type: "page" }];
+    const fetch: FetchFn = async (url) => url.endsWith("/json/list")
+      ? { ok: true, json: async () => pages }
+      : f.fetchFn(url);
+    const logs: string[] = [];
+    const launcher = newLauncher(store, f, [], undefined, undefined, {
+      hostPlatform, hostArch: hostPlatform === "darwin" ? "arm64" : "x64", fetch, windowCheckMs: 20, log: (m) => logs.push(m),
+    });
+    await launcher.start("k1d0cd11", [], opts);
+    await Bun.sleep(150);
+    expect(store.getLaunch("k1d0cd11")).not.toBeNull(); // a window is open: nothing happens
+    pages = [{ type: "service_worker" }];
+    if (pagesComeBack) { await Bun.sleep(30); pages = [{ type: "page" }]; }
+    for (let i = 0; i < 60 && store.getLaunch("k1d0cd11"); i++) await Bun.sleep(10);
+    const running = store.getLaunch("k1d0cd11") !== null;
+    if (running) await launcher.stop("k1d0cd11");
+    store.close();
+    return { running, logged: logs.filter((m) => m.includes("last browser window closed")).length };
+  };
+  expect(await run("darwin")).toEqual({ running: false, logged: 1 });
+  // A script that closes every page and opens a new one keeps its browser.
+  expect((await run("darwin", {}, true)).running).toBe(true);
+  // Windows and Linux end the browser themselves; Cloud saves and stops it; remote mode restores its own session.
+  expect((await run("win32")).running).toBe(true);
+  expect((await run("darwin", { keepAliveWithoutWindows: true })).running).toBe(true);
+  expect((await run("darwin", { restoreLocalSession: false })).running).toBe(true);
+  expect((await run("darwin", { headless: true })).running).toBe(true);
+}, 30_000);
 
 test("hasPageTargets distinguishes a background-only browser", async () => {
   const store = seeded();
