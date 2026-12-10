@@ -285,7 +285,7 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
     if (!script) return;
     const alsoUnpublishes = script.publishedRevision !== null && script.publishedRevision !== undefined;
     if (!await confirm({
-      title: t("Delete this script?"),
+      title: t("Delete script"),
       message: t("Delete {name}?", { name: script.name }) + (alsoUnpublishes ? t(" This also removes its public listing.") : ""),
       confirmLabel: t("Delete"),
       danger: true,
@@ -645,7 +645,7 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
           <div className="script-actions">
             <button className="btn" type="button" disabled={busy} onClick={() => edit(job)}>{t("Edit")}</button>
             <button className="btn" type="button" disabled={busy} onClick={() => void run(() => saveSchedule({ ...job, enabled: !job.enabled }, job.id))}>{job.enabled ? t("Turn off") : t("Turn on")}</button>
-            <button className="btn danger" type="button" disabled={busy} onClick={async () => { if (await confirm({ title: t("Delete this schedule?"), message: t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }), confirmLabel: t("Delete"), danger: true })) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
+            <button className="btn danger" type="button" disabled={busy} onClick={async () => { if (await confirm({ title: t("Delete schedule"), message: t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }), confirmLabel: t("Delete"), danger: true })) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
           </div>
         </div>
       ))}

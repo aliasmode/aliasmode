@@ -70,7 +70,7 @@ export function TrashPage({ active, onChanged, folderTree = [] }: { active: bool
     if (controller.current || !targets.length) return;
     if (action === "purge") {
       const confirmed = await confirm({
-        title: t("Delete permanently?"),
+        title: t("Delete permanently"),
         message: t("Permanently delete {count} profiles and their saved data? This cannot be undone.", { count: targets.length }),
         confirmLabel: t("Delete permanently"),
         danger: true,

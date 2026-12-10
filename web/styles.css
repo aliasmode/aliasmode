@@ -418,6 +418,8 @@ input[type="checkbox"]:where(:not(.store-switch input, .support-monthly input)):
 }
 .tip:hover::after, .tip:hover::before { opacity: 1; transform: translate(-50%, 0); }
 .tip:disabled::after, .tip:disabled::before { display: none; }
+/* An open menu sits where the bubble would be. */
+.tip[aria-expanded="true"]::after, .tip[aria-expanded="true"]::before { display: none; }
 
 /* Popover surface shared by the export, column and health menus. */
 .popover {
@@ -608,7 +610,7 @@ a.navitem { box-sizing: border-box; text-decoration: none; cursor: pointer; }
 .sidehead .cnt { font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .folder-search {
-  display: flex; align-items: center; gap: 6px; height: 28px; margin: 2px 0 4px; padding: 0 6px 0 8px;
+  display: flex; align-items: center; gap: 6px; flex: 0 0 28px; margin: 2px 0 4px; padding: 0 6px 0 8px;
   border: 1px solid var(--line); border-radius: var(--r-sm); background: none; color: var(--faint);
 }
 .folder-search:focus-within { border-color: var(--accent); background: var(--surface); }
@@ -836,7 +838,7 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 .identity-lines > span { color: var(--muted); font-size: 12.5px; }
 
 .pagefoot {
-  display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  display: flex; align-items: center; gap: 8px; flex: 0 0 auto; min-height: 51px;
   padding: 10px 20px; border-top: 1px solid var(--line); background: var(--surface);
 }
 
@@ -987,7 +989,7 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
 
 .statusbar {
   display: flex; align-items: center; gap: 14px; flex: 0 0 auto; flex-wrap: wrap;
-  padding: 7px 16px 7px 20px; border-top: 1px solid var(--line);
+  min-height: 41px; padding: 7px 16px 7px 20px; border-top: 1px solid var(--line);
   background: var(--surface); color: var(--muted); font-size: 12px;
 }
 .statusbar .stat { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

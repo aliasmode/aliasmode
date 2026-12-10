@@ -296,7 +296,7 @@ function useAgentController(visible: boolean) {
     settings, setSettings, conversations, selectedId, conversation, usage, loadUsage, composer, setComposer, busy, error,
     focusKey, focus, running, anyRunning, open, newChat,
     remove: async (id: string, question: string) => {
-      if (!await confirm({ title: t("Delete this chat?"), message: question, confirmLabel: t("Delete"), danger: true })) return;
+      if (!await confirm({ title: t("Delete chat"), message: question, confirmLabel: t("Delete"), danger: true })) return;
       void act(async () => {
         await deleteAgentConversation(id);
         setConversations((list) => list.filter((item) => item.id !== id));
@@ -378,7 +378,7 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
 
     {!active && !panelOpen && <button ref={launcherRef} type="button" className="agent-launcher" data-tip={t("Agent")}
       aria-label={agent.anyRunning ? t("Open the agent (working)") : t("Open the agent")} onClick={() => setPanelOpen(true)}>
-      <Glyph name="sparkle" />
+      <Glyph name="sparkle" /><span className="agent-launcher-label">{t("Agent")}</span>
       {agent.anyRunning && <span className="agent-launcher-dot" aria-hidden="true" />}
     </button>}
 
