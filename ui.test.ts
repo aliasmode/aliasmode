@@ -59,7 +59,7 @@ function firefoxProfile(s: ProfileStore, id: string): Profile {
 }
 
 /** One exit lookup asks GeoJS (MaxMind's data) and ip-api.com at once. */
-const EXIT_LOOKUP_CALLS = [["https://get.geojs.io/v1/ip/geo.json"], ["http://ip-api.com/json/?fields=status,timezone,countryCode,query"]];
+const EXIT_LOOKUP_CALLS = [["https://get.geojs.io/v1/ip/geo.json"], ["http://ip-api.com/json/?fields=status,timezone,countryCode,query,lat,lon,city"]];
 
 function timezoneFetch(timezones: Record<string, string>, calls?: string[][]) {
   return async (url: string, _init: RequestInit) => {
@@ -3261,12 +3261,14 @@ test("app mode API exposes unconfigured first launch and persists Local selectio
     null,
     { appConfig },
   );
-  const { chromiumRuntime: _forcedRuntime, defaultChromiumRuntime, defaultEngine, ...config } = await initial!.json();
+  const { chromiumRuntime: _forcedRuntime, defaultChromiumRuntime, defaultEngine, hostOs, ...config } = await initial!.json();
   expect(config).toEqual({ version: 1, mode: "unconfigured", localAnalytics: false });
   // The dashboard starts new Chrome profiles on Chromium 155 only where this computer can run it.
   expect(defaultChromiumRuntime).toBe(supportsChromium155Host(process.platform, process.arch) ? "aliasmode" : undefined);
   // New profiles start on AliasMode Chromium on Windows and AliasMode Firefox on macOS and Linux.
   expect(defaultEngine).toBe(process.platform === "win32" ? "chromium" : "firefox");
+  // The New profile dialog warns when a profile's operating system is not this computer's.
+  expect(hostOs).toBe({ win32: "windows", darwin: "macos" }[process.platform as string] ?? "linux");
 
   const selected = await handleUiRequest(
     new Request("http://x/ui/api/app-mode", {
@@ -4865,10 +4867,12 @@ test("Cloud profile routes use the Cloud browser coordinator without local fallb
   );
   expect(created!.status).toBe(200);
   const createdBody = await created!.json();
+  // Read the id first: Bun 1.4 toMatchObject replaces a value it matched with expect.any() by the matcher.
+  const createdId = createdBody.id;
   expect(createdBody).toMatchObject({ ok: true, id: expect.any(String) });
   expect(calls).toEqual(["list", "open:cloud1", "create:New Cloud profile"]);
   expect(createdProfile).toMatchObject({ engine: "firefox", firefox: expect.any(Object) });
-  expect(s.getProfile(createdBody.id)).toBeNull();
+  expect(s.getProfile(createdId)).toBeNull();
   s.close();
 });
 

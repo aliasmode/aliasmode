@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page, type Worker } from "playwright-core";
+import { AUTOFILL_MANIFEST } from "./autofill-extension.ts";
 import { ProfileStore } from "./store.ts";
 import { generateTotp } from "./totp.ts";
 import type { Profile } from "./types.ts";
@@ -26,11 +27,24 @@ const PAGE_PROBE = `(() => {
   }
 })()`;
 
+/** The AliasMode Autofill worker. Browsers can ship their own extensions whose worker is also background.js. */
+async function autofillWorker(context: BrowserContext): Promise<Worker> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    for (const item of context.serviceWorkers()) {
+      if (!item.url().endsWith("/background.js")) continue;
+      const name = await item.evaluate(() => (globalThis as any).chrome?.runtime?.getManifest?.()?.name).catch(() => undefined);
+      if (name === AUTOFILL_MANIFEST.name) return item;
+    }
+    if (Date.now() > deadline) throw new Error("AliasMode Autofill worker did not start");
+    await Bun.sleep(100);
+  }
+}
+
 /** Same call the browser makes when the user picks an item in the field's context menu. */
 async function fillFromMenu(page: Page, field: string, frameUrl?: string) {
   const context = page.context();
-  const worker = context.serviceWorkers().find((item) => item.url().endsWith("/background.js"))
-    ?? await context.waitForEvent("serviceworker", { predicate: (item) => item.url().endsWith("/background.js") });
+  const worker = await autofillWorker(context);
   const cdp = await context.newCDPSession(page);
   const { targetInfo } = await cdp.send("Target.getTargetInfo");
   await cdp.detach();

@@ -300,7 +300,12 @@ export class CloudProfileEditor {
     this.assertClosed(profileId, authoritative.profile.activeOpens.length);
     const { profile } = decodePortableProfile(authoritative.payload);
     if (profile.id !== profileId) throw new Error("Cloud returned a mismatched profile payload");
-    const next = fresh(profile);
+    let next = fresh(profile);
+    // Cloud never changes a profile's schema version, so a profile stored before V5 gets no stored identity.
+    if (authoritative.payload.schemaVersion < 5) {
+      const { identity: _identity, ...kept } = next;
+      next = kept;
+    }
     await prepare(next);
     try {
       await this.cloud.updateProfile(profileId, {

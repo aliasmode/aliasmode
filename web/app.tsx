@@ -108,6 +108,11 @@ import {
   moveGroup,
   deleteGroup,
   fetchTotp,
+  fetchFingerprintPresets,
+  saveFingerprintPreset,
+  deleteFingerprintPreset,
+  type FingerprintPreset,
+  type FingerprintPresetSettings,
 } from "./api.ts";
 
 /** Run async tasks with bounded concurrency (so "Open 50" isn't 50 at once). */
@@ -790,6 +795,119 @@ function browserLabel(engine: "chromium" | "firefox", chromiumRuntime?: string):
   return chromiumRuntime ? "AliasMode Chromium" : "CloakBrowser";
 }
 
+/** The profile-editor fields a preset sets. Blank settings keep the profile's value; Firefox keeps its operating system. */
+function presetEditFields(settings: FingerprintPresetSettings, engine: "chromium" | "firefox"): Record<string, unknown> {
+  const set: Record<string, unknown> = {};
+  if (settings.screen) set.resolution = settings.screen;
+  if (settings.platformOs && engine === "chromium") set.platformOs = settings.platformOs;
+  if (settings.timezone) set.timezone = settings.timezone;
+  if (settings.locale) set.locale = settings.locale;
+  if (settings.cores) set.cores = settings.cores;
+  if (settings.blockMedia) set.blockMedia = true;
+  return set;
+}
+
+/** New Profile form fields for a preset: every setting is replaced, so a blank one goes back to automatic. */
+function presetCreateFields(settings: FingerprintPresetSettings) {
+  return {
+    screen: settings.screen ?? "",
+    platformOs: settings.platformOs ?? "",
+    timezone: settings.timezone ?? "",
+    locale: settings.locale ?? "",
+    cores: settings.cores ?? "",
+    blockMedia: settings.blockMedia ? "1" : "",
+  };
+}
+
+function FingerprintPresetPicker({
+  presets,
+  initialSelected = "",
+  currentSettings,
+  onApply,
+  onPresetsChange,
+  disabled = false,
+}: {
+  presets: FingerprintPreset[];
+  initialSelected?: string;
+  /** The form's fingerprint settings, saved by "Save as preset". */
+  currentSettings: () => FingerprintPresetSettings;
+  onApply: (preset: FingerprintPreset) => void;
+  onPresetsChange: (presets: FingerprintPreset[]) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState(initialSelected);
+  const [name, setName] = useState(initialSelected);
+  const [makeDefault, setMakeDefault] = useState(presets.find((preset) => preset.name === initialSelected)?.isDefault ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (request: () => Promise<FingerprintPreset[]>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      onPresetsChange(await request());
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const choose = (value: string) => {
+    setSelected(value);
+    setError(null);
+    const preset = presets.find((item) => item.name === value);
+    if (!preset) return;
+    setName(preset.name);
+    setMakeDefault(preset.isDefault);
+    onApply(preset);
+  };
+  const save = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (presets.some((preset) => preset.name === trimmed) && !confirm(t("Replace the preset “{name}” with these settings?", { name: trimmed }))) return;
+    if (await run(() => saveFingerprintPreset({ name: trimmed, settings: currentSettings(), isDefault: makeDefault }))) setSelected(trimmed);
+  };
+  const remove = async () => {
+    if (!selected || !confirm(t("Delete the preset “{name}”? Profiles that used it keep their settings.", { name: selected }))) return;
+    if (await run(() => deleteFingerprintPreset(selected))) {
+      setSelected("");
+      setName("");
+      setMakeDefault(false);
+    }
+  };
+  const locked = disabled || busy;
+  return (
+    <div className="preset-picker">
+      <label className="fld">
+        <span>{t("Fingerprint preset")}</span>
+        <div className="preset-row">
+          <select className="select" value={selected} disabled={locked || !presets.length} onChange={(event) => choose(event.target.value)}>
+            <option value="">{presets.length ? t("No preset") : t("No presets saved yet")}</option>
+            {presets.map((preset) => (
+              <option key={preset.name} value={preset.name}>{preset.isDefault ? `${preset.name} · ${t("default")}` : preset.name}</option>
+            ))}
+          </select>
+          {selected && <button type="button" className="btn xs ghost" disabled={locked} onClick={remove}>{t("Delete")}</button>}
+        </div>
+      </label>
+      <div className="preset-row">
+        <label className="fld preset-name">
+          <input value={name} disabled={locked} maxLength={60} placeholder={t("Preset name")} aria-label={t("Preset name")} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="extchk">
+          <input type="checkbox" checked={makeDefault} disabled={locked} onChange={(event) => setMakeDefault(event.target.checked)} />
+          <span>{t("Default for new profiles")}</span>
+        </label>
+        <button type="button" className="btn xs" disabled={locked || !name.trim()} onClick={save}>{t("Save as preset")}</button>
+      </div>
+      <div className="hint">{t("A preset stores screen, operating system, timezone, language, CPU and save proxy traffic. Blank settings stay automatic. Each profile keeps its own fingerprint seed.")}</div>
+      {error && <div className="hint err">{error}</div>}
+    </div>
+  );
+}
+
 function FingerprintSettings({
   engine,
   chromiumRuntime,
@@ -808,6 +926,7 @@ function FingerprintSettings({
   disabled = false,
   onUndo,
   hardware,
+  hostOs,
 }: {
   engine: "chromium" | "firefox";
   chromiumRuntime?: string;
@@ -826,6 +945,8 @@ function FingerprintSettings({
   disabled?: boolean;
   onUndo?: () => void;
   hardware?: { gpu?: string; cores?: number };
+  /** This computer's operating system: another one gets a warning. */
+  hostOs?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -855,6 +976,7 @@ function FingerprintSettings({
           ) : (
             <input value={{ windows: "Windows", macos: "macOS", linux: "Linux" }[platformOs] ?? "Automatic"} readOnly tabIndex={-1} className="ro" />
           )}
+          {platformOs && hostOs && platformOs !== hostOs && <small>{t("Less safe on strict sites like Amazon, Nike and Google.")}</small>}
         </label>
         {onTimezoneChange && (
           <label className="fld">
@@ -1144,6 +1266,7 @@ async function storeDesktopCloudCredentials(
 const BLANK_FORM = {
   name: "", engine: "chromium" as "chromium" | "firefox", chromiumRuntime: "" as "" | "aliasmode", group: "", platform: "", proxyType: "http", host: "", port: "", user: "", pass: "",
   screen: "", platformOs: "", customNo: "", username: "", password: "", email: "", emailPassword: "", twofa: "",
+  timezone: "", locale: "", cores: "", blockMedia: "",
 };
 
 const BLANK_COOKIE_FORM = { name: "", value: "", domain: "", path: "/" };
@@ -1355,6 +1478,9 @@ function App() {
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
   const [form, setForm] = useState(BLANK_FORM);
+  const [presets, setPresets] = useState<FingerprintPreset[]>([]);
+  const [bulkPreset, setBulkPreset] = useState("");
+  useEffect(() => { fetchFingerprintPresets().then(setPresets).catch(() => { /* an older server has no presets */ }); }, []);
   const [createProxyCheck, setCreateProxyCheck] = useState<ProxyCheckUiState>(EMPTY_PROXY_CHECK);
   const createProxyCheckGeneration = useRef(0);
   const [cookieTargets, setCookieTargets] = useState<UiProfile[] | null>(null);
@@ -2759,7 +2885,8 @@ function App() {
   // cancelled draft never leaks into the next open.
   const openCreate = () => {
     resetCreateProxyCheck();
-    setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group: group !== "all" && (!isCloudMode || editableGroups.includes(group)) ? group : "" });
+    const defaultPreset = presets.find((preset) => preset.isDefault);
+    setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group: group !== "all" && (!isCloudMode || editableGroups.includes(group)) ? group : "", ...(defaultPreset ? presetCreateFields(defaultPreset.settings) : {}) });
     setProxyPaste("");
     setProxyPasteOk(null);
     setCreateErr(null);
@@ -2836,6 +2963,10 @@ function App() {
         platform: form.platform,
         screen: form.screen,
         ...(form.platformOs ? { platformOs: form.platformOs } : {}),
+        ...(form.timezone.trim() ? { timezone: form.timezone.trim() } : {}),
+        ...(form.locale.trim() ? { locale: form.locale.trim() } : {}),
+        ...(form.cores.trim() ? { cores: form.cores.trim() } : {}),
+        ...(form.blockMedia === "1" ? { blockMedia: true } : {}),
         ...(isCloudMode ? {} : { customNo: form.customNo }),
         username: form.username,
         password: form.password,
@@ -3180,6 +3311,36 @@ function App() {
   };
   const openSelected = () => bulkRun(openCountedProfile, (p) => !p.running && !p.mobilePersona);
   const closeSelected = () => bulkRun(closeProfile, (p) => p.running);
+  // Saves the preset's settings on each selected profile through the same editor as the Edit dialog.
+  const applyPresetToSelected = async () => {
+    const preset = presets.find((item) => item.name === bulkPreset);
+    const targets = [...selected]
+      .map((id) => profiles.find((p) => p.id === id))
+      .filter((p): p is UiProfile => !!p && !p.mobilePersona);
+    if (!preset || !targets.length) return;
+    if (!confirm(t("Apply the fingerprint preset “{name}” to {count} selected profiles? Open browsers keep their current fingerprint until they restart. Changing fingerprint settings can make a profile easier to detect or trigger account verification.", { name: preset.name, count: targets.length }))) return;
+    setActionErr(null);
+    setBusy((b) => { const n = { ...b }; targets.forEach((p) => (n[p.id] = true)); return n; });
+    const issues: string[] = [];
+    let applied = 0;
+    await runPool(targets, 4, async (p) => {
+      const set = presetEditFields(preset.settings, p.engine === "firefox" ? "firefox" : "chromium");
+      if (!Object.keys(set).length) return;
+      try {
+        // A closed Cloud profile saves against its current version; one open here edits the local copy.
+        const view = isCloudMode ? await fetchProfileEdit(p.id) : null;
+        const r = await updateProfile(p.id, set, view && !view.liveEdit ? view.expectedVersion : undefined);
+        if (r.ok) applied++;
+        else issues.push(`${p.name || p.id}: ${r.error || "save failed"}`);
+      } catch (error) {
+        issues.push(`${p.name || p.id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+    await load();
+    setBusy((b) => { const n = { ...b }; targets.forEach((p) => delete n[p.id]); return n; });
+    if (applied) flash(t("Preset applied to {count} profiles. Open browsers use it after they restart.", { count: applied }));
+    if (issues.length) setActionErr(issues.join("; "));
+  };
   const convertSelectedMobile = async () => {
     const ids = [...selected].filter((id) => profiles.find((p) => p.id === id)?.mobilePersona);
     if (!ids.length) return;
@@ -4078,6 +4239,19 @@ function App() {
                 </select>
                 <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("add")}>{t("Add")}</button>
                 <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("remove")}>{t("Remove")}</button>
+              </div>
+            </>
+          )}
+          {presets.length > 0 && !appMode?.legacyRemote && (!isCloudMode || selectedEditable) && (
+            <>
+              <span className="vsep" />
+              <div className="extctl">
+                <span className="extctl-lbl"><Icon name="fingerprint" className="sm" />{t("Preset")}</span>
+                <select className="select extctl-sel" aria-label={t("Fingerprint preset for the selected profiles")} disabled={!selected.size} value={bulkPreset} onChange={(e) => setBulkPreset(e.target.value)}>
+                  <option value="">{t("choose…")}</option>
+                  {presets.map((preset) => <option key={preset.name} value={preset.name}>{preset.name}</option>)}
+                </select>
+                <button className="btn xs" disabled={!selected.size || !bulkPreset} onClick={applyPresetToSelected}>{t("Apply")}</button>
               </div>
             </>
           )}
@@ -5042,13 +5216,14 @@ function App() {
                 <label className="fld">
                   <span>{t("Chrome version")}</span>
                   <select value={form.chromiumRuntime} onChange={(e) => setF("chromiumRuntime", e.target.value as "" | "aliasmode")}>
+                    {/* CloakBrowser publishes no Mac build after 145. */}
                     {appMode?.defaultChromiumRuntime
-                      ? <><option value="aliasmode">{t("AliasMode Chromium 155 (default)")}</option><option value="">{t("CloakBrowser 146")}</option></>
-                      : <><option value="">{t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 155")}</option></>}
+                      ? <><option value="aliasmode">{t("AliasMode Chromium 159 (default)")}</option><option value="">{appMode.hostOs === "macos" ? t("CloakBrowser 145") : t("CloakBrowser 146")}</option></>
+                      : <><option value="">{appMode?.hostOs === "macos" ? t("CloakBrowser 145 (default)") : t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 159")}</option></>}
                   </select>
                   <small>{!form.chromiumRuntime
                     ? t(CLOAKBROWSER_NOTE)
-                    : t("Downloads once (about 190 MB) on each computer that opens it.")}</small>
+                    : t("Downloads once (about 215 MB) on each computer that opens it.")}</small>
                 </label>
               )}
               <details className="fingerprint-settings" open={createProxyOpen} onToggle={(event) => setCreateProxyOpen(event.currentTarget.open)}>
@@ -5113,7 +5288,31 @@ function App() {
                 </div>
               </details>
               <ProxyCheckFeedback hasProxy={createHasProxy} state={createProxyCheck} />
-              <FingerprintSettings engine={form.engine} chromiumRuntime={appMode?.legacyRemote ? "" : appMode?.chromiumRuntime ?? form.chromiumRuntime} screen={form.screen} onScreenChange={(value) => setF("screen", value)} platformOs={form.platformOs} onPlatformOsChange={(value) => setF("platformOs", value)} />
+              {!appMode?.legacyRemote && (
+                <FingerprintPresetPicker
+                  presets={presets}
+                  initialSelected={presets.find((preset) => preset.isDefault)?.name ?? ""}
+                  currentSettings={() => ({ screen: form.screen, platformOs: form.platformOs, timezone: form.timezone, locale: form.locale, cores: form.cores, ...(form.blockMedia === "1" ? { blockMedia: true as const } : {}) })}
+                  onApply={(preset) => setForm((current) => ({ ...current, ...presetCreateFields(preset.settings) }))}
+                  onPresetsChange={setPresets}
+                  disabled={creating}
+                />
+              )}
+              <FingerprintSettings
+                engine={form.engine} chromiumRuntime={appMode?.legacyRemote ? "" : appMode?.chromiumRuntime ?? form.chromiumRuntime}
+                screen={form.screen} onScreenChange={(value) => setF("screen", value)}
+                {...(appMode?.legacyRemote ? {} : {
+                  timezone: form.timezone, onTimezoneChange: (value: string) => setF("timezone", value),
+                  locale: form.locale, onLocaleChange: (value: string) => setF("locale", value),
+                  cores: form.cores, onCoresChange: (value: string) => setF("cores", value),
+                })}
+                platformOs={form.platformOs} onPlatformOsChange={(value) => setF("platformOs", value)} hostOs={appMode?.hostOs} />
+              {!appMode?.legacyRemote && (
+                <label className="extchk">
+                  <input type="checkbox" checked={form.blockMedia === "1"} disabled={creating} onChange={(e) => setF("blockMedia", e.target.checked ? "1" : "")} />
+                  <span>{t("Save proxy traffic: block images")}</span>
+                </label>
+              )}
             </div>
             <div className="modal-foot">
               <button className="btn ghost" onClick={closeCreate}>{t("Cancel")}</button>
@@ -5283,6 +5482,25 @@ function App() {
                       </button>
                     </div>
                   )}
+                  {editEngine && !appMode?.legacyRemote && (
+                    <FingerprintPresetPicker
+                      key={editId}
+                      presets={presets}
+                      currentSettings={() => ({
+                        screen: editForm.resolution ?? "", platformOs: editForm.platformOs ?? "", timezone: editForm.timezone ?? "",
+                        locale: editForm.locale ?? "", cores: editForm.cores ?? "", ...(editForm.blockMedia === "1" ? { blockMedia: true as const } : {}),
+                      })}
+                      onApply={(preset) => {
+                        const set = presetEditFields(preset.settings, editEngine);
+                        setEditForm((current) => ({
+                          ...current,
+                          ...Object.fromEntries(Object.entries(set).map(([key, value]) => [key, value === true ? "1" : String(value)])),
+                        }));
+                      }}
+                      onPresetsChange={setPresets}
+                      disabled={editSaving || timezoneBusy || editLoading}
+                    />
+                  )}
                   {editEngine && <FingerprintSettings
                     engine={editEngine} chromiumRuntime={editChromiumRuntime} screen={editForm.resolution ?? ""} onScreenChange={(value) => setEF("resolution", value)}
                     platformOs={editForm.platformOs ?? ""} onPlatformOsChange={editEngine === "chromium" ? (value) => setEF("platformOs", value) : undefined}
@@ -5293,6 +5511,7 @@ function App() {
                     disabled={editSaving || timezoneBusy}
                     onUndo={() => setEditForm((form) => ({ ...form, ...editInitialFingerprint }))}
                     hardware={editHardware}
+                    hostOs={appMode?.hostOs}
                   />}
                   <label className="extchk">
                     <input type="checkbox" checked={editForm.blockMedia === "1"} disabled={editSaving} onChange={(e) => setEF("blockMedia", e.target.checked ? "1" : "")} />

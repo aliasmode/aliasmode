@@ -22,11 +22,12 @@ import type {
   ProxySpec,
 } from "./types.ts";
 import { completeProfileFingerprint, normalizeChromiumRuntime, normalizeProfileEngine } from "./firefox-config.ts";
-import { normalizeProfileHardware } from "./fingerprint.ts";
+import { normalizeProfileHardware, normalizeProfileIdentity } from "./fingerprint.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { assertSafeProfileId } from "./profile-id.ts";
 import { assertValidProfile } from "./profile-validation.ts";
 import { mergeCookies } from "./parse.ts";
+import type { FingerprintPreset } from "./fingerprint-presets.ts";
 
 export class ProfileStore {
   private db: Database;
@@ -59,6 +60,7 @@ export class ProfileStore {
         locale_manual INTEGER NOT NULL DEFAULT 0,
         display_scale REAL NOT NULL DEFAULT 0,
         block_media INTEGER NOT NULL DEFAULT 0,
+        identity_json TEXT NOT NULL DEFAULT '',
         locale TEXT NOT NULL DEFAULT '',
         screen_width INTEGER NOT NULL DEFAULT 1920,
         screen_height INTEGER NOT NULL DEFAULT 1080,
@@ -176,6 +178,15 @@ export class ProfileStore {
         created_at INTEGER NOT NULL DEFAULT 0
       );
     `);
+    // Named fingerprint presets (see fingerprint-presets.ts). Settings of this computer, never synced.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS fingerprint_presets (
+        name TEXT PRIMARY KEY,
+        settings_json TEXT NOT NULL DEFAULT '{}',
+        is_default INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
+      );
+    `);
     // Migration for persisted browser-engine identity. Legacy profiles are Chromium.
     for (const col of [
       "engine TEXT NOT NULL DEFAULT 'chromium'",
@@ -186,6 +197,7 @@ export class ProfileStore {
       "locale_manual INTEGER NOT NULL DEFAULT 0",
       "display_scale REAL NOT NULL DEFAULT 0",
       "block_media INTEGER NOT NULL DEFAULT 0",
+      "identity_json TEXT NOT NULL DEFAULT ''",
     ]) {
       try {
         this.db.exec(`ALTER TABLE profiles ADD COLUMN ${col}`);
@@ -444,6 +456,9 @@ export class ProfileStore {
       });
     // An edit or re-import that omits the display scale keeps it; a Cloud copy that carries one sets it.
     if (p.displayScale !== undefined) this.setDisplayScale(p.id, p.displayScale);
+    // The identity is fixed at creation: an edit or re-import that omits it keeps it; a Cloud copy that carries one sets it.
+    const identity = chromiumRuntime ? normalizeProfileIdentity(p.identity) : undefined;
+    if (identity) this.db.query("UPDATE profiles SET identity_json = ? WHERE id = ?").run(JSON.stringify(identity), p.id);
     if (p.group) this.registerGroup(p.group);
     this.onProfileSaved?.(p);
   }
@@ -451,13 +466,14 @@ export class ProfileStore {
   /**
    * "New identity": save the profile's fresh fingerprint and forget what the old one left here:
    * the saved session, cookies, cookies for the next start, the pinned display scale, stored
-   * hardware and measured or imported fingerprints. An upsert alone keeps those it is not given.
+   * hardware, the stored identity and measured or imported fingerprints. An upsert alone keeps those it
+   * is not given.
    */
   resetIdentity(p: Profile): void {
     this.transaction(() => {
       this.db.query(
         `UPDATE profiles SET session_json = '', session_restore_pending = 0, cookies_json = '[]', pending_cookies_json = '[]',
-           seeded = 0, display_scale = 0, hardware_json = '', fp_observed_json = '', fp_expected_json = '', fp_verdict_json = ''
+           seeded = 0, display_scale = 0, hardware_json = '', identity_json = '', fp_observed_json = '', fp_expected_json = '', fp_verdict_json = ''
          WHERE id = ?`,
       ).run(p.id);
       this.upsertProfile(p);
@@ -904,6 +920,36 @@ export class ProfileStore {
     this.db.query(`DELETE FROM extensions WHERE id = ?`).run(id);
   }
 
+  listFingerprintPresets(): FingerprintPreset[] {
+    return this.db
+      .query<{ name: string; settings: string; isDefault: number }, []>(
+        `SELECT name, settings_json AS settings, is_default AS isDefault FROM fingerprint_presets ORDER BY name COLLATE NOCASE`,
+      )
+      .all()
+      .map((row) => {
+        let settings: FingerprintPreset["settings"] = {};
+        try { settings = JSON.parse(row.settings) ?? {}; } catch { /* a damaged row lists with no settings */ }
+        return { name: row.name, settings, isDefault: row.isDefault === 1 };
+      });
+  }
+
+  /** Create or replace a preset by name. Making it the default clears the previous default. */
+  saveFingerprintPreset(preset: FingerprintPreset): void {
+    this.transaction(() => {
+      if (preset.isDefault) this.db.query(`UPDATE fingerprint_presets SET is_default = 0`).run();
+      this.db
+        .query(
+          `INSERT INTO fingerprint_presets (name, settings_json, is_default, updated_at) VALUES (?,?,?,?)
+           ON CONFLICT(name) DO UPDATE SET settings_json=excluded.settings_json, is_default=excluded.is_default, updated_at=excluded.updated_at`,
+        )
+        .run(preset.name, JSON.stringify(preset.settings), preset.isDefault ? 1 : 0, Date.now());
+    })();
+  }
+
+  deleteFingerprintPreset(name: string): boolean {
+    return this.db.query(`DELETE FROM fingerprint_presets WHERE name = ?`).run(name).changes > 0;
+  }
+
   /** Remove an extension id from every profile and group default that contains it. */
   unassignExtension(id: string): void {
     const unassign = this.transaction(() => {
@@ -1120,6 +1166,7 @@ function rowToProfile(row: any): Profile {
     engine: browser.engine,
     ...(row.chromium_runtime ? { chromiumRuntime: normalizeChromiumRuntime(row.chromium_runtime, browser.engine) } : {}),
     ...(row.hardware_json ? { hardware: normalizeProfileHardware(JSON.parse(row.hardware_json)) } : {}),
+    ...(row.identity_json ? { identity: normalizeProfileIdentity(JSON.parse(row.identity_json)) } : {}),
     ...(browser.firefox ? { firefox: browser.firefox } : {}),
     accId: row.acc_id ?? "",
     name: row.name ?? "",
