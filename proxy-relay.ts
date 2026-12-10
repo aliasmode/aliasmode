@@ -47,7 +47,7 @@ const MAX_HEAD = 64 * 1024; // cap a request/response head so a never-terminatin
 
 type TrackSocket = (socket: net.Socket) => net.Socket;
 /** Gives a connected socket to the upstream proxy; the socket closes with `client`. */
-type DialUpstream = (client: net.Socket) => Promise<net.Socket>;
+type DialUpstream = (client: net.Socket, timeoutMs?: number) => Promise<net.Socket>;
 
 /** How long a direct connection to the upstream proxy may take when proxy software can be used instead. */
 const DIRECT_DIAL_TIMEOUT_MS = 3000;
@@ -127,6 +127,7 @@ async function dialUpstream(
   detect: () => SystemProxy | null,
   track: TrackSocket,
   client: net.Socket,
+  timeoutMs?: number,
 ): Promise<net.Socket> {
   const onSocket = (socket: net.Socket) => {
     track(socket);
@@ -134,7 +135,7 @@ async function dialUpstream(
     client.once("close", () => socket.destroy());
   };
   const hop = detect();
-  if (!hop || isLoopbackHost(up.host) || matchesBypass(up.host, hop.bypass)) return tcpConnect(up.host, up.port, onSocket);
+  if (!hop || isLoopbackHost(up.host) || matchesBypass(up.host, hop.bypass)) return tcpConnect(up.host, up.port, onSocket, timeoutMs);
   const key = `${up.host.toLowerCase()}:${up.port}`;
   if (!chained.has(key)) {
     try {
@@ -173,7 +174,7 @@ export function startProxyRelay(up: UpstreamProxy, opts: RelayOptions = {}): Pro
     return socket;
   };
   const detect = opts.detectSystemProxy ?? detectSystemProxy;
-  const dial: DialUpstream = (client) => dialUpstream(up, detect, track, client);
+  const dial: DialUpstream = (client, timeoutMs) => dialUpstream(up, detect, track, client, timeoutMs);
   const server = net.createServer((client) => handleClient(track(client), up, auth, log, dial));
   server.on("error", (e) => log(`proxy relay server error: ${e.message}`));
   return new Promise((resolve, reject) => {
@@ -336,7 +337,7 @@ async function connectSocksTunnel(
       destination.port,
       10_000,
       (socket) => { upSock = socket; },
-      () => dial(client),
+      () => dial(client, 10_000),
     );
     if (client.destroyed) {
       upSock.destroy();
@@ -440,7 +441,7 @@ async function plainHttpViaSocks(
       destination.port,
       10_000,
       (socket) => { upSock = socket; },
-      () => dial(client),
+      () => dial(client, 10_000),
     );
     if (client.destroyed) {
       upSock.destroy();
