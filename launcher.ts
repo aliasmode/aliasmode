@@ -3544,12 +3544,6 @@ export class Launcher {
   }
 
   /**
-   * Stop the browser for `profileId`; true only when teardown is confirmed.
-   * When `expected` is set, refuse a replacement launch generation.
-   * Concurrent stops coalesce, and start() will wait for this full transition
-   * (including its final launch-row cleanup) before reusing the profile.
-   */
-  /**
    * On macOS a browser keeps running after its last window closes, so a Local profile stayed
    * "running" with no window, unlike on Windows and Linux. Stop it as the app's Close does once no
    * page is left for several checks in a row. A script that closes every page and opens a new one
@@ -3597,6 +3591,12 @@ export class Launcher {
     }
   }
 
+  /**
+   * Stop the browser for `profileId`; true only when teardown is confirmed.
+   * When `expected` is set, refuse a replacement launch generation.
+   * Concurrent stops coalesce, and start() will wait for this full transition
+   * (including its final launch-row cleanup) before reusing the profile.
+   */
   async stop(profileId: string, expected?: LaunchGeneration): Promise<boolean> {
     if (expected && !this.launchGenerationMatches(profileId, expected)) return false;
     this.unwatchLastWindow(profileId);
