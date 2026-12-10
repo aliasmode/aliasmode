@@ -106,6 +106,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
     },
     crashOwner: () => { ownerAlive = false; reachable = false; },
     closeNativeWindow: () => { hasPages = false; },
+    openNativeWindow: () => { hasPages = true; },
     setSnapshotIncomplete: (value: boolean) => { snapshotIncomplete = value; },
   };
 }
@@ -987,3 +988,20 @@ test("a Firefox launch has the engine answer the app's own loopback ports as clo
   expect(proxied.store.getProfile(proxied.profile.id)!.firefox!.config).not.toHaveProperty("aliasmode:closedLoopbackPorts");
   await proxied.launcher.stop(proxied.profile.id);
 });
+
+test("a Local Firefox on macOS stops after its last window closes, and a window that comes back keeps it", async () => {
+  for (const comesBack of [false, true]) {
+    const f = fixture("darwin", "arm64");
+    const logs: string[] = [];
+    const launcher = new Launcher({ ...f.options, windowCheckMs: 20, log: (message) => logs.push(message) });
+    await launcher.start(f.profile.id);
+    await Bun.sleep(150);
+    expect(f.store.getLaunch(f.profile.id)).not.toBeNull(); // a window is open: nothing happens
+    f.closeNativeWindow();
+    if (comesBack) { await Bun.sleep(30); f.openNativeWindow(); }
+    for (let i = 0; i < 60 && f.store.getLaunch(f.profile.id); i++) await Bun.sleep(10);
+    expect(f.store.getLaunch(f.profile.id) === null).toBe(!comesBack);
+    expect(logs.filter((message) => message.includes("last browser window closed"))).toHaveLength(comesBack ? 0 : 1);
+    if (comesBack) await launcher.stop(f.profile.id);
+  }
+}, 30_000);
