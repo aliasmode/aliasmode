@@ -1121,3 +1121,11 @@ test("Agent page sits under All profiles, takes selected profiles, and tops up t
   expect(agent).toContain('conversation.pauseReason === "credits"');
   expect(agent).toContain('t("Page content the agent reads is sent to the model you choose.")');
 });
+
+test("a full proxy string pasted into Host, Port or User fills every proxy field in New profile", () => {
+  expect(app).toContain("onPaste={onProxyFieldPaste}");
+  expect(app.match(/onPaste=\{onProxyFieldPaste\}/g)).toHaveLength(3);
+  // Only text that parses as a whole proxy is taken over; the password field never is.
+  expect(app).toContain("parsePastedProxy(pasted,");
+  expect(app).not.toMatch(/value=\{form\.pass\}[^>]*onPaste=\{onProxyFieldPaste\}/);
+});
