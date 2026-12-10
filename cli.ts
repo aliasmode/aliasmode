@@ -943,11 +943,12 @@ export function createCloudCrossDeviceFixtureHandler(): (request: Request) => Pr
 }
 
 /**
- * A response that makes the HTTP server drop the connection. Bun 1.2 closed the socket for
- * Response.error(), but newer Bun refuses to send status 0 and answers with an error page instead.
- * A body that fails before its first byte resets the connection.
+ * A response that makes the HTTP server drop the connection. Bun before 1.4 closes the socket for
+ * Response.error(). Bun 1.4 refuses to send status 0 and answers with an error page instead; there
+ * a body that fails before its first byte resets the connection.
  */
 function droppedConnection(): Response {
+  if (Bun.semver.order(Bun.version, "1.4.0") < 0) return Response.error();
   return new Response(new ReadableStream({
     pull(controller) {
       controller.error(new Error("Cloud fixture dropped the connection"));
