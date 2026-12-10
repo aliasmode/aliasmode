@@ -217,6 +217,17 @@ test("a slow proxy exit lookup stops waiting and its late answer serves the next
   expect(calls).toBe(1);
 });
 
+test("a country-level GeoLite2 answer gives way to ip-api.com's zone", async () => {
+  // Real answers for one San Jose, California address: GeoLite2 knows only the country.
+  const geojs = { timezone: "America/Chicago", country_code: "US", ip: "203.0.113.9", latitude: "37.751", longitude: "-97.822", accuracy: 1000 };
+  const ipApi = { status: "success", timezone: "America/Los_Angeles", countryCode: "US", query: "203.0.113.9", lat: 37.4419, lon: -122.143, city: "Palo Alto" };
+  expect(await lookupExitLocation(null, services({ geojs, ipApi }))).toEqual({
+    timezone: "America/Los_Angeles", country: "US", ip: "203.0.113.9", latitude: 37.4419, longitude: -122.143, cityLevel: true,
+  });
+  // Without an ip-api.com answer the country-level zone is still better than none.
+  expect((await lookupExitLocation(null, services({ geojs })))?.timezone).toBe("America/Chicago");
+});
+
 test("exit location carries coordinates from each service and tells a city from a country default", async () => {
   const city = { timezone: "America/New_York", country: "US", latitude: 40.7128, longitude: -74.006, cityLevel: true };
   for (const rows of [

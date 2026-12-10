@@ -170,7 +170,11 @@ export async function lookupExitLocation(
       row?.status === "success" && row.timezone
         ? withCoords(withIp({ timezone: row.timezone, country: row.countryCode }, row.query), row.lat, row.lon, row.city)
         : null);
-    const found = await maxMind ?? await ipApi;
+    // GeoLite2 knows some addresses only to their country and then names the zone of the country's
+    // centre (America/Chicago for every such US address, also one in California). That answer
+    // gives way to ip-api.com's, and is used only when ip-api.com has none.
+    const first = await maxMind;
+    const found = first && first.cityLevel !== false ? first : await ipApi ?? first;
     if (found) return found;
     // ip-api.com is IPv4-only; an IPv6-only exit falls through to v6.ipinfo.io.
     const res = await fetchFn("https://v6.ipinfo.io/json", { ...init, signal: AbortSignal.timeout(10_000) });
