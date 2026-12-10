@@ -205,8 +205,8 @@ const COLUMNS = [
   { key: "platform", label: "Platform", sort: true, width: 128 },
   { key: "tags", label: "Tags", sort: false, width: 140 },
   { key: "proxy", label: "Proxy", sort: true, width: 160 },
-  /* Every row action lives here, beside Open/Close — no hover reveal. */
-  { key: "action", label: "Action", sort: false, width: 230 },
+  /* Edit, 2FA, Bring to front and a fixed "…" menu sit beside Open/Close — no hover reveal. */
+  { key: "action", label: "Action", sort: false, width: 190 },
 ] as const;
 
 /** Width of the always-present select-all checkbox column. */
@@ -1392,6 +1392,7 @@ function App() {
   const [sharedOnly, setSharedOnly] = useState(false);
   const [folderMenu, setFolderMenu] = useState<string | null>(null);
   const [folderMenuPosition, setFolderMenuPosition] = useState({ left: 0, top: 0 });
+  const [rowMenu, setRowMenu] = useState<{ id: string; left: number; top?: number; bottom?: number } | null>(null);
   const [newFolderParent, setNewFolderParent] = useState<string | null>(null);
   const [movingFolder, setMovingFolder] = useState<string | null>(null);
   const [folderParent, setFolderParent] = useState("");
@@ -1549,7 +1550,7 @@ function App() {
   const [updateResult, setUpdateResult] = useState<string | null>(null);
   const [updateOver, setUpdateOver] = useState(false);
   const updateFileRef = useRef<HTMLInputElement>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false); // open state of the selection bar's "More" menu (it holds the exports)
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameVal, setRenameVal] = useState("");
   const [addingGroup, setAddingGroup] = useState(false);
@@ -2559,11 +2560,12 @@ function App() {
 
   const folderMenuRef = useDismiss<HTMLSpanElement>(folderMenu !== null, () => setFolderMenu(null));
   const helpRef = useDismiss<HTMLDivElement>(helpMenu !== null, () => setHelpMenu(null));
+  const rowMenuRef = useDismiss<HTMLSpanElement>(rowMenu !== null, () => setRowMenu(null));
   const colsRef = useDismiss<HTMLDivElement>(colsOpen, () => setColsOpen(false));
   const nodesRef = useDismiss<HTMLDivElement>(nodesOpen, () => setNodesOpen(false));
   const exportRef = useDismiss<HTMLDivElement>(exportOpen, () => setExportOpen(false));
 
-  const columnVisible = (key: ColumnKey) => !hiddenCols.has(key);
+  const columnVisible = (key: ColumnKey) => key === "action" || !hiddenCols.has(key);
   const toggleColumn = (key: ColumnKey) =>
     setHiddenCols((current) => {
       const next = new Set(current);
@@ -4057,10 +4059,10 @@ function App() {
             {colsOpen && (
               <div className="popover below-right">
                 <div className="pop-head">{t("Visible columns")}</div>
-                {COLUMNS.map((column) => (
+                {COLUMNS.filter((column) => column.key !== "action").map((column) => (
                   <label className="pop-item" key={column.key}>
                     <input type="checkbox" checked={columnVisible(column.key)} onChange={() => toggleColumn(column.key)} />
-                    {t(column.label)}
+                    {column.key === "group" && isCloudMode ? t("Folder") : t(column.label)}
                   </label>
                 ))}
               </div>
@@ -4212,16 +4214,6 @@ function App() {
           </div>
         )}
 
-        {filtered.length > 0 && (
-          <div className="toolbar" role="status">
-            <button type="button" className="btn" disabled={deleting || allFilteredSelected} onClick={selectAllFiltered}>
-              {allFilteredSelected ? t("All {scope} selected", { scope: selectionScope }) : t("Select all {scope}", { scope: selectionScope })}
-            </button>
-            <span className="muted">{deleting ? t("Moving selected profiles…") : t("Across all pages")}</span>
-            {!allFilteredSelected && selectedOutsideFilter > 0 && <span className="muted">{t("This replaces your selection, excluding {count} outside this view.", { count: selectedOutsideFilter })}</span>}
-          </div>
-        )}
-
         {/* Bulk actions only exist once there is a selection to act on — an
             always-present strip of disabled buttons read as clutter. */}
         {selected.size > 0 && (
@@ -4237,47 +4229,7 @@ function App() {
           <button className="btn solid-danger tip" data-tip={t("Close selected browsers")} disabled={!selected.size} onClick={closeSelected}>
             <Icon name="power" className="sm" />{t("Close")}
           </button>
-          <button className="btn" type="button" onClick={() => askAgent(profiles.filter((profile) => selected.has(profile.id)))}>
-            <Icon name="agent" className="sm" />{t("Ask agent")}
-          </button>
-          {(!isCloudMode || selectedEditable) && <>
-          <button
-            className="btn"
-            type="button"
-            onClick={() => {
-              setScriptRunProfiles(profiles.filter((profile) => selected.has(profile.id)));
-              setScriptRunOpen(true);
-            }}
-          ><Icon name="play" className="sm" />{t("Run script")}</button>
-          <button
-            className="btn tip"
-            type="button"
-            data-tip={t("Open browsers get the cookies now; closed profiles at their next start")}
-            onClick={() => openCookie(profiles.filter((profile) => selected.has(profile.id)))}
-          ><Icon name="cookie" className="sm" />{t("Add cookies")}</button>
-          <span className="vsep" />
-          {!isCloudMode && selectedMobileCount > 0 && (
-            <button className="btn warn" onClick={convertSelectedMobile}>
-              <Icon name="laptop" className="sm" />Convert mobile ({selectedMobileCount})
-            </button>
-          )}
-          {/* Export and file edits work in Cloud; mobile conversion remains Local-only. */}
-          <div className="menuwrap" ref={exportRef}>
-            <button className="btn tip" data-tip={t("Export selected profiles")} disabled={!selected.size || !!exportProgress} onClick={() => setExportOpen((o) => !o)}>
-              <Icon name="export" className="sm" />{t("Export")}<Icon name="chevronDown" className="sm" />
-            </button>
-            {exportOpen && selected.size > 0 && !exportProgress && (
-              <div className="exportmenu popover below-left" onMouseLeave={() => setExportOpen(false)}>
-                <button className="pop-item" onClick={() => exportSelected("csv")}><Icon name="file" className="sm" />{t("Export as CSV (credentials)")}</button>
-                <button className="pop-item" onClick={() => exportSelected("txt")}><Icon name="file" className="sm" />{t("Export as .txt (full profile)")}</button>
-                <button className="pop-item" onClick={() => exportSelected("xlsx")}><Icon name="file" className="sm" />{t("Export as Excel (full profile)")}</button>
-              </div>
-            )}
-          </div>
-          <button className="btn tip" data-tip={t("Export → edit → re-upload")} disabled={!selected.size || !!exportProgress} onClick={openUpdate} title={t("Export → edit → re-upload to change credentials in bulk")}>
-            <Icon name="edit" className="sm" />{t("Edit from file")}
-          </button>
-          <span className="vsep" />
+          {(!isCloudMode || selectedEditable) && (
           <div className="movewrap">
             {newMode ? (
               <input className="input" autoFocus placeholder={t("new group name")} value={newGroup} onChange={(e) => setNewGroup(e.target.value)} />
@@ -4304,46 +4256,105 @@ function App() {
               <Icon name="move" className="sm" />{t("Move")}
             </button>
           </div>
-          {!isCloudMode && bulkExtensionChoices.length > 0 && (
-            <>
-              <span className="vsep" />
-              <div className="extctl">
-                <span className="extctl-lbl"><Icon name="puzzle" className="sm" />{t("Extension")}</span>
-                <select className="select extctl-sel" aria-label={t("Extension for bulk assignment")} disabled={!selected.size} value={bulkExt} onChange={(e) => setBulkExt(e.target.value)}>
-                  <option value="">{t("choose…")}</option>
-                  {bulkExtensionChoices.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.engine === "firefox" ? "Firefox" : "Chrome"}</option>)}
-                </select>
-                <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("add")}>{t("Add")}</button>
-                <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("remove")}>{t("Remove")}</button>
-              </div>
-            </>
           )}
-          {presets.length > 0 && !appMode?.legacyRemote && (!isCloudMode || selectedEditable) && (
-            <>
-              <span className="vsep" />
-              <div className="extctl">
-                <span className="extctl-lbl"><Icon name="fingerprint" className="sm" />{t("Preset")}</span>
-                <select className="select extctl-sel" aria-label={t("Fingerprint preset for the selected profiles")} disabled={!selected.size} value={bulkPreset} onChange={(e) => setBulkPreset(e.target.value)}>
-                  <option value="">{t("choose…")}</option>
-                  {presets.map((preset) => <option key={preset.name} value={preset.name}>{preset.name}</option>)}
-                </select>
-                <button className="btn xs" disabled={!selected.size || !bulkPreset} onClick={applyPresetToSelected}>{t("Apply")}</button>
+          {/* Everything that is not a primary bulk action lives in one menu. The panel stays open
+              while its selects are used; only outside click, Escape or an action button closes it. */}
+          <div className="menuwrap" ref={exportRef}>
+            <button type="button" className={`btn${exportOpen ? " on" : ""}`} aria-haspopup="menu" aria-expanded={exportOpen} onClick={() => setExportOpen((o) => !o)}>
+              {t("More")}<Icon name="chevronDown" className="sm" />
+            </button>
+            {exportOpen && (
+              <div className="moremenu popover below-right" role="menu">
+                <button className="pop-item" role="menuitem" onClick={() => { setExportOpen(false); askAgent(profiles.filter((profile) => selected.has(profile.id))); }}>
+                  <Icon name="agent" className="sm" />{t("Ask agent")}
+                </button>
+                {(!isCloudMode || selectedEditable) && <>
+                <button
+                  className="pop-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportOpen(false);
+                    setScriptRunProfiles(profiles.filter((profile) => selected.has(profile.id)));
+                    setScriptRunOpen(true);
+                  }}
+                ><Icon name="play" className="sm" />{t("Run script")}</button>
+                <button
+                  className="pop-item"
+                  role="menuitem"
+                  title={t("Open browsers get the cookies now; closed profiles at their next start")}
+                  onClick={() => { setExportOpen(false); openCookie(profiles.filter((profile) => selected.has(profile.id))); }}
+                ><Icon name="cookie" className="sm" />{t("Add cookies")}</button>
+                {!isCloudMode && selectedMobileCount > 0 && (
+                  <button className="pop-item" role="menuitem" onClick={() => { setExportOpen(false); convertSelectedMobile(); }}>
+                    <Icon name="laptop" className="sm" />Convert mobile ({selectedMobileCount})
+                  </button>
+                )}
+                {/* Export and file edits work in Cloud; mobile conversion remains Local-only. */}
+                <div className="pop-sep" />
+                <div className="pop-head">{t("Export")}</div>
+                <button className="pop-item" role="menuitem" disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("csv"); }}><Icon name="file" className="sm" />{t("Export as CSV (credentials)")}</button>
+                <button className="pop-item" role="menuitem" disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("txt"); }}><Icon name="file" className="sm" />{t("Export as .txt (full profile)")}</button>
+                <button className="pop-item" role="menuitem" disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("xlsx"); }}><Icon name="file" className="sm" />{t("Export as Excel (full profile)")}</button>
+                <button className="pop-item" role="menuitem" disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); openUpdate(); }} title={t("Export → edit → re-upload to change credentials in bulk")}>
+                  <Icon name="edit" className="sm" />{t("Edit from file")}
+                </button>
+                {!isCloudMode && bulkExtensionChoices.length > 0 && (
+                  <>
+                    <div className="pop-sep" />
+                    <div className="pop-head">{t("Extension")}</div>
+                    <div className="more-row">
+                      <select className="select extctl-sel" aria-label={t("Extension for bulk assignment")} disabled={!selected.size} value={bulkExt} onChange={(e) => setBulkExt(e.target.value)}>
+                        <option value="">{t("choose…")}</option>
+                        {bulkExtensionChoices.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.engine === "firefox" ? "Firefox" : "Chrome"}</option>)}
+                      </select>
+                      <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("add")}>{t("Add")}</button>
+                      <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("remove")}>{t("Remove")}</button>
+                    </div>
+                  </>
+                )}
+                {presets.length > 0 && !appMode?.legacyRemote && (
+                  <>
+                    <div className="pop-sep" />
+                    <div className="pop-head">{t("Preset")}</div>
+                    <div className="more-row">
+                      <select className="select extctl-sel" aria-label={t("Fingerprint preset for the selected profiles")} disabled={!selected.size} value={bulkPreset} onChange={(e) => setBulkPreset(e.target.value)}>
+                        <option value="">{t("choose…")}</option>
+                        {presets.map((preset) => <option key={preset.name} value={preset.name}>{preset.name}</option>)}
+                      </select>
+                      <button className="btn xs" disabled={!selected.size || !bulkPreset} onClick={applyPresetToSelected}>{t("Apply")}</button>
+                    </div>
+                  </>
+                )}
+                </>}
               </div>
-            </>
-          )}
+            )}
+          </div>
           <span className="spacer" />
           {(!isCloudMode || selectedEditable) && (
             <button className="btn danger tip" data-tip={appMode?.legacyRemote ? t("Delete selected profiles") : t("Move selected profiles to Trash")} disabled={!selected.size || deleting} onClick={deleteSelected}>
               <Icon name="trash" className="sm" />{deleting ? t("Processing…") : appMode?.legacyRemote ? t("Delete") : t("Move {count} to Trash", { count: selected.size.toLocaleString() })}
             </button>
           )}
-          </>}
         </div>
+        )}
+
+        {/* Gmail-style: offered only once the whole page is selected and more matches sit on other pages. */}
+        {selected.size > 0 && (deleting || (allVisibleSelected && filtered.length > visibleProfiles.length) || (!allFilteredSelected && selectedOutsideFilter > 0)) && (
+          <div className="toolbar" role="status">
+            {deleting
+              ? <span className="muted">{t("Moving selected profiles…")}</span>
+              : allFilteredSelected
+                ? <span className="muted">{t("All {scope} selected", { scope: selectionScope })}</span>
+                : allVisibleSelected && filtered.length > visibleProfiles.length && (
+                  <button type="button" className="btn" onClick={selectAllFiltered}>{t("Select all {scope}", { scope: selectionScope })}</button>
+                )}
+            {!allFilteredSelected && selectedOutsideFilter > 0 && <span className="muted">{t("This replaces your selection, excluding {count} outside this view.", { count: selectedOutsideFilter })}</span>}
+          </div>
         )}
 
         <div
           className={`tablewrap${tableScrolled ? " scrolled" : ""}`}
-          onScroll={(event) => setTableScrolled(event.currentTarget.scrollLeft > 0)}
+          onScroll={(event) => { setTableScrolled(event.currentTarget.scrollLeft > 0); setRowMenu(null); }}
         >
           <table className="profile-table" style={{ minWidth: tableMinWidth }}>
             <thead>
@@ -4443,7 +4454,7 @@ function App() {
                     </td>
                   )}
                   {columnVisible("action") && (
-                    <td className="col-action">
+                    <td className={`col-action${rowMenu?.id === p.id ? " menu-open" : ""}`}>
                       <span className="rowactions">
                         {!isCloudMode && p.has2fa && (
                           <button
@@ -4455,45 +4466,69 @@ function App() {
                             <Icon name={twoFaFlash?.id === p.id ? "check" : "key"} className="sm" />
                           </button>
                         )}
-                        {isCloudMode && canManageCloudFolders && <button className="iconbtn tip" data-tip={t("Manage access")} aria-label={t("Manage access for {profile}", { profile: p.name })} onClick={() => openAccess({ kind: "profile", id: p.id, name: p.name, folder: p.group })}><Icon name="user" className="sm" /></button>}
                         {canEditRow && (
                           <button className="iconbtn tip" data-tip={t("Edit profile")} aria-label={`Edit ${p.name}`} onClick={() => openEdit(p.id)}>
                             <Icon name="edit" className="sm" />
                           </button>
                         )}
-                        {canEditRow && !appMode?.legacyRemote && (
+                        {p.running && (
                           <button
                             className="iconbtn tip"
-                            data-tip={t("New identity")}
-                            aria-label={t("Start a new identity for {profile}", { profile: p.name })}
+                            data-tip={t("Bring to front")}
+                            aria-label={t("Bring this browser window to the front")}
                             disabled={busy[p.id]}
-                            onClick={() => startNewIdentity(p)}
-                          ><Icon name="refresh" className="sm" /></button>
+                            onClick={() => act(p.id, bringToFront)}
+                          ><Icon name="raise" className="sm" /></button>
                         )}
-                        {canEditRow && (
-                          <button
-                            className="iconbtn tip"
-                            data-tip={t("Add cookies")}
-                            aria-label={t("Add cookies to {profile}", { profile: p.name })}
-                            onClick={() => openCookie([p])}
-                          ><Icon name="cookie" className="sm" /></button>
+                        {(canManageCloudFolders && isCloudMode || canEditRow || p.running) && (
+                          <span className="menuwrap" ref={rowMenu?.id === p.id ? rowMenuRef : undefined}>
+                            <button
+                              type="button"
+                              className={`iconbtn tip${rowMenu?.id === p.id ? " on" : ""}`}
+                              data-tip={rowMenu?.id === p.id ? undefined : t("More actions")}
+                              aria-label={t("More actions for {profile}", { profile: p.name })}
+                              aria-haspopup="menu"
+                              aria-expanded={rowMenu?.id === p.id}
+                              onClick={(event) => {
+                                if (rowMenu?.id === p.id) { setRowMenu(null); return; }
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                const up = window.innerHeight - rect.bottom < 190;
+                                setRowMenu({ id: p.id, left: Math.max(8, rect.right - 200), ...(up ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) });
+                              }}
+                            ><Icon name="more" className="sm" /></button>
+                            {rowMenu?.id === p.id && <span className="popover row-menu" role="menu" style={{ left: rowMenu.left, top: rowMenu.top, bottom: rowMenu.bottom }} onClick={() => setRowMenu(null)}>
+                              {isCloudMode && canManageCloudFolders && <button className="pop-item" role="menuitem" aria-label={t("Manage access for {profile}", { profile: p.name })} onClick={() => openAccess({ kind: "profile", id: p.id, name: p.name, folder: p.group })}><Icon name="user" className="sm" />{t("Manage access")}</button>}
+                              {canEditRow && !appMode?.legacyRemote && (
+                                <button
+                                  className="pop-item danger"
+                                  role="menuitem"
+                                  aria-label={t("Start a new identity for {profile}", { profile: p.name })}
+                                  disabled={busy[p.id]}
+                                  onClick={() => startNewIdentity(p)}
+                                ><Icon name="refresh" className="sm" />{t("New identity")}</button>
+                              )}
+                              {canEditRow && (
+                                <button
+                                  className="pop-item"
+                                  role="menuitem"
+                                  aria-label={t("Add cookies to {profile}", { profile: p.name })}
+                                  onClick={() => openCookie([p])}
+                                ><Icon name="cookie" className="sm" />{t("Add cookies")}</button>
+                              )}
+                              {p.running && (
+                                <button
+                                  className="pop-item"
+                                  role="menuitem"
+                                  aria-label={t("Open the fingerprint test in {profile}", { profile: p.name })}
+                                  disabled={busy[p.id]}
+                                  onClick={() => act(p.id, (id) => checkFingerprint(id, fingerprintPage))}
+                                ><Icon name="fingerprint" className="sm" />{t("Check fingerprint")}</button>
+                              )}
+                            </span>}
+                          </span>
                         )}
                         {p.running ? (
                           <>
-                            <button
-                              className="iconbtn tip"
-                              data-tip={t("Bring to front")}
-                              aria-label={t("Bring this browser window to the front")}
-                              disabled={busy[p.id]}
-                              onClick={() => act(p.id, bringToFront)}
-                            ><Icon name="raise" className="sm" /></button>
-                            <button
-                              className="iconbtn tip"
-                              data-tip={t("Check fingerprint")}
-                              aria-label={t("Open the fingerprint test in {profile}", { profile: p.name })}
-                              disabled={busy[p.id]}
-                              onClick={() => act(p.id, (id) => checkFingerprint(id, fingerprintPage))}
-                            ><Icon name="fingerprint" className="sm" /></button>
                             <button className="btn sm solid-danger" aria-label={`Close ${p.name}`} disabled={busy[p.id]} onClick={() => act(p.id, closeProfile)}>
                               <Icon name="power" className="sm" />{t("Close")}
                             </button>

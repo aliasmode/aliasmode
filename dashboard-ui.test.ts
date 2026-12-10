@@ -374,16 +374,17 @@ test("running profile rows expose Bring to front in Local and Cloud mode", () =>
   expect(app).toContain('onClick={() => act(p.id, bringToFront)}');
   // The running-row branch must stay mode-agnostic: raising a window is a local
   // action on a browser this machine already opened, in Cloud mode too.
-  const runningBranch = app.slice(app.indexOf("{p.running ? ("), app.indexOf(") : p.mobilePersona ? ("));
-  expect(runningBranch).toContain("Bring to front");
-  expect(runningBranch).not.toContain("isCloudMode");
+  const bringToFrontButton = app.slice(app.indexOf("{p.running && (\n                          <button\n                            className=\"iconbtn tip\"\n                            data-tip={t(\"Bring to front\")}"), app.indexOf('{(canManageCloudFolders && isCloudMode'));
+  expect(bringToFrontButton).toContain("Bring to front");
+  expect(bringToFrontButton).not.toContain("isCloudMode");
 });
 
 test("every editable row and the selection bar can add cookies; closed profiles get them at next start", () => {
-  expect(app).toContain('data-tip={t("Add cookies")}');
+  // Row: an item of the "…" menu. Selection bar: an item of the "More" menu.
+  expect(app).toContain('{t("Add cookies")}</button>');
   expect(app).toContain('aria-label={t("Add cookies to {profile}", { profile: p.name })}');
   expect(app).toContain("onClick={() => openCookie([p])}");
-  expect(app).toContain("onClick={() => openCookie(profiles.filter((profile) => selected.has(profile.id)))}");
+  expect(app).toContain("openCookie(profiles.filter((profile) => selected.has(profile.id)))");
   // The row button is not limited to running browsers.
   const runningBranch = app.slice(app.indexOf("{p.running ? ("), app.indexOf(") : p.mobilePersona ? ("));
   expect(runningBranch).not.toContain("openCookie");
@@ -657,7 +658,8 @@ test("folder and search scope selection replaces unrelated hidden selections", (
 
 test("selection controls expose scope selection and clearing without changing export permissions", () => {
   expect(app).not.toContain("allVisibleSelected && !allFilteredSelected");
-  expect(app).toContain("disabled={deleting || allFilteredSelected}");
+  // The strip only appears when the whole page is selected and more matches exist on other pages.
+  expect(app).toContain("allVisibleSelected && filtered.length > visibleProfiles.length");
   expect(app).toContain("onClick={selectAllFiltered}");
   expect(app).toContain('aria-label={t("Clear selection")} onClick={() => setSelected(new Set())}');
   expect(app).toContain('q ? t("matching profiles") : t("profiles")');
@@ -710,7 +712,8 @@ test("export progress banner renders counts, the build phase, and disables compe
   expect(app).toContain('"Building export file…"');
   expect(app).toContain("`Preparing export: ${exportProgress.completed.toLocaleString()} / ${exportProgress.total.toLocaleString()} profiles`");
   expect(app).toContain('disabled={!selected.size || !!exportProgress}'); // export menu + file-update dialog
-  expect(app).toContain("{exportOpen && selected.size > 0 && !exportProgress && (");
+  // Export formats live in the selection bar's More menu and stay disabled while an export runs.
+  expect(app).toContain('disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("csv"); }}');
 });
 
 test("header controls stay reachable and dismissable", () => {
@@ -849,7 +852,7 @@ test("the roster keeps only the columns that matter and stays compact", () => {
     expect(app).not.toContain(`key: "${key}"`);
   }
   expect(app).toContain('{ key: "proxy", label: "Proxy", sort: true, width: 160 }');
-  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 230 }');
+  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 190 }');
   expect(app).not.toContain("healthFilter");
 });
 
@@ -873,7 +876,7 @@ test("the Action column stays reachable while the roster scrolls sideways", () =
   // Hover labels must paint above the next row's sticky Action cell.
   expect(styles).toContain(".profile-table tbody tr:hover td.col-action { background: var(--surface-sunken); z-index: 2; }");
   // The edge shadow only appears once there is content underneath it.
-  expect(app).toContain("onScroll={(event) => setTableScrolled(event.currentTarget.scrollLeft > 0)}");
+  expect(app).toContain("setTableScrolled(event.currentTarget.scrollLeft > 0);");
   expect(styles).toContain(".tablewrap.scrolled td.col-action::before");
 });
 
@@ -1027,7 +1030,7 @@ test("editable Cloud selections expose exports and Edit from file", () => {
   // Export and file edits use Cloud; mobile conversion remains Local-only.
   expect(toolbar).not.toContain("{!isCloudMode && <>");
   expect(toolbar).toContain("!isCloudMode && selectedMobileCount > 0");
-  expect(toolbar).toContain("onClick={openUpdate}");
+  expect(toolbar).toContain("openUpdate();");
   expect(toolbar).not.toMatch(/\{!isCloudMode && \(\s*<button[^>]*onClick=\{openUpdate\}/);
   for (const format of ["csv", "txt", "xlsx"]) expect(toolbar).toContain(`exportSelected("${format}")`);
 });
@@ -1130,7 +1133,7 @@ test("Agent page sits under All profiles, takes selected profiles, and tops up t
   expect(app).toContain('<button type="button" className={`navitem${view === "agent" ? " active" : ""}`} data-tip={t("Agent")} title={t("Agent")} onClick={() => setView("agent")}>');
   expect(app).toContain('active={view === "agent"}');
   expect(app).toContain("wallet={storeSnapshot?.wallet ?? null} draft={agentDraft}");
-  expect(app).toContain("onClick={() => askAgent(profiles.filter((profile) => selected.has(profile.id)))}");
+  expect(app).toContain("askAgent(profiles.filter((profile) => selected.has(profile.id)))");
   expect(app).toContain("text: `Profiles: ${picked.map((profile) => `${profile.name} (${profile.id})`).join(\", \")}\\n\\n`");
   // Ask agent opens the side panel in place; the panel can expand to the full page with the same chat.
   expect(app).toContain('onOpenPage={() => setView("agent")}');

@@ -778,10 +778,14 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 .toolbar .vsep { width: 1px; height: 20px; flex: 0 0 auto; margin: 0 3px; background: var(--line); }
 .toolbar.active .vsep { background: var(--accent-line); }
 .toolbar .movewrap { display: inline-flex; align-items: center; gap: 6px; }
-.toolbar .movewrap .select, .toolbar .movewrap .input { width: 152px; height: 28px; }
+.toolbar .movewrap .select, .toolbar .movewrap .input { width: 120px; height: 28px; }
 .toolbar .btn, .toolbar .iconbtn { height: 28px; }
 .toolbar .iconbtn { width: 28px; }
 .menuwrap { position: relative; display: inline-flex; }
+.toolbar .btn.on { background: var(--surface-active); }
+.moremenu { min-width: 280px; }
+.moremenu .more-row { display: flex; align-items: center; gap: 6px; padding: 2px 6px 6px; }
+.moremenu .more-row .select { flex: 1; min-width: 0; height: 26px; }
 
 /* Settings page ------------------------------------------------------------ */
 
@@ -911,8 +915,9 @@ td.col-no .no-text.custom { color: var(--accent-2-ink); }
   color: var(--warn-ink); font-family: var(--font); font-size: 11px; font-weight: 550; white-space: nowrap;
 }
 
-/* Every row action sits together at the row's end: quiet icon buttons for
-   2FA copy, Edit and Bring to front, then the filled Open/Close verb. Right-
+/* The row's everyday actions sit together at its end: quiet icon buttons for
+   2FA copy, Edit and Bring to front, a fixed "…" menu for the rest, then the
+   filled Open/Close verb. Right-
    aligned so Open/Close hugs the same edge on every row.
    The cell pins to the right edge so Open stays reachable however far a small
    window scrolls the roster sideways. A sticky cell has no row behind it, so
@@ -932,9 +937,13 @@ th.col-action, td.col-action {
   pointer-events: none;
   background: linear-gradient(to right, rgba(var(--shadow-rgb), 0), rgba(var(--shadow-rgb), .09));
 }
-/* Six tools plus the verb must fit the column's declared 230px, or a small
+/* Four icon buttons plus the verb must fit the column's declared 190px, or a small
    window clips Open/Close at the pinned edge. */
 .profile-table tbody td.col-action { padding: 0 10px 0 4px; }
+.profile-table tbody td.col-action.menu-open { z-index: 5; }
+/* The row menu is position: fixed from the button's rect, so the scrolling table cannot clip it. */
+.rowactions .row-menu { position: fixed; min-width: 200px; text-align: left; }
+.rowactions .row-menu button.pop-item { width: 100%; height: auto; margin: 0; padding: 8px 9px; justify-content: flex-start; min-width: 0; }
 .rowactions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0; }
 /* Row tools are always present but quiet: borderless glyphs that pick up a
    fill on hover, so fifty rows do not read as a wall of boxed buttons. */
