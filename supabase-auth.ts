@@ -166,7 +166,6 @@ export class SupabaseAuthClient {
         controller.abort(error);
         reject(error);
       }, this.requestTimeoutMs);
-      if (timer && typeof timer === "object" && "unref" in timer) timer.unref();
     });
     try {
       const request = Promise.resolve().then(async () => {

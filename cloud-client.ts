@@ -209,7 +209,6 @@ export class CloudClient {
         controller.abort(error);
         rejectTimeout(error);
       }, ms);
-      if (timer && typeof timer === "object" && "unref" in timer) timer.unref();
     };
     restartTimeout(uploadTimeoutMs ?? responseOptions.timeoutMs);
 
