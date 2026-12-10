@@ -1181,5 +1181,20 @@
   "skipped: profile closed": "已略過：設定檔已關閉",
   "Official": "官方",
   "Ask AI to fix this script": "請 AI 修復此腳本",
-  "Less safe on strict sites like Amazon, Nike and Google.": "在 Amazon、Nike 與 Google 等嚴格網站上較不安全。"
+  "Less safe on strict sites like Amazon, Nike and Google.": "在 Amazon、Nike 與 Google 等嚴格網站上較不安全。",
+  "Replace the preset “{name}” with these settings?": "要用這些設定取代預設「{name}」嗎？",
+  "Delete the preset “{name}”? Profiles that used it keep their settings.": "刪除預設「{name}」？使用過它的環境會保留各自的設定。",
+  "Fingerprint preset": "指紋預設",
+  "No preset": "不使用預設",
+  "No presets saved yet": "尚未儲存任何預設",
+  "default": "預設",
+  "Preset name": "預設名稱",
+  "Default for new profiles": "新建環境的預設選項",
+  "Save as preset": "儲存為預設",
+  "A preset stores screen, operating system, timezone, language, CPU and save proxy traffic. Blank settings stay automatic. Each profile keeps its own fingerprint seed.": "預設會儲存螢幕、作業系統、時區、語言、CPU 和節省代理流量設定。留空的設定保持自動。每個環境仍保有自己的指紋種子。",
+  "Apply the fingerprint preset “{name}” to {count} selected profiles? Open browsers keep their current fingerprint until they restart. Changing fingerprint settings can make a profile easier to detect or trigger account verification.": "要將指紋預設「{name}」套用到所選的 {count} 個環境嗎？已開啟的瀏覽器在重新啟動前會保持目前的指紋。變更指紋設定可能使環境更容易被識別，或觸發帳號驗證。",
+  "Preset applied to {count} profiles. Open browsers use it after they restart.": "預設已套用到 {count} 個環境。已開啟的瀏覽器重新啟動後生效。",
+  "Preset": "預設",
+  "Fingerprint preset for the selected profiles": "所選環境的指紋預設",
+  "Apply": "套用"
 }

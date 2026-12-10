@@ -25,6 +25,14 @@ test("every zh-CN and zh-TW key is an English string used in the web source", as
   }
 });
 
+test("zh-TW has every zh-CN key and the same placeholders", () => {
+  const placeholders = (text: string) => (text.match(/\{\{?\w+\}\}?/g) ?? []).sort().join();
+  const missing = Object.keys(tables["zh-CN"]).filter((key) => !(key in tables["zh-TW"]));
+  expect(missing).toEqual([]);
+  const mismatched = Object.entries(tables["zh-TW"]).filter(([key, value]) => !key.startsWith("language.") && placeholders(key) !== placeholders(value));
+  expect(mismatched).toEqual([]);
+});
+
 test("t() returns the translation for the active language", () => {
   expect(translate(tables, "zh-CN", "Appearance")).toBe(tables["zh-CN"]!["Appearance"]!);
   expect(translate(tables, "zh-TW", "Appearance")).toBe(tables["zh-TW"]!["Appearance"]!);
