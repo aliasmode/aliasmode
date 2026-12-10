@@ -352,17 +352,19 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
   const detailsChanged = !!script && (script.name !== savedScript?.name || script.description !== savedScript?.description);
   return (
     <div className="workspace scripts-page">
-      <div className="scripts-head">
-        <div><h2 className="sect-title">{t("Scripts")}</h2><p className="formnote">{t("Private scripts sync with your account in Cloud mode. Runs and logs stay on this computer.")}</p></div>
-        {tab === "mine" && <button className="btn primary" type="button" disabled={busy} onClick={() => importRef.current?.click()}>{t("Import script")}</button>}
+      {/* The page header already says "Scripts": the tabs sit right under it, as in Settings. */}
+      <div className="scripts-bar">
+        <div className="tabs" role="tablist" aria-label={t("Script library")}>
+          <button className={`tab${tab === "mine" ? " active" : ""}`} role="tab" aria-selected={tab === "mine"} type="button" onClick={() => setTab("mine")}>{t("My scripts")}</button>
+          <button className={`tab${tab === "schedules" ? " active" : ""}`} role="tab" aria-selected={tab === "schedules"} type="button" onClick={() => setTab("schedules")}>{t("Schedules")}</button>
+          <button className={`tab${tab === "library" ? " active" : ""}`} role="tab" aria-selected={tab === "library"} type="button" onClick={() => setTab("library")}>{t("Public library")}</button>
+        </div>
+        {tab === "mine" && <button className="btn primary sm" type="button" disabled={busy} onClick={() => importRef.current?.click()}>{t("Import script")}</button>}
       </div>
-      <div className="tabs scripts-tabs" role="tablist" aria-label={t("Script library")}>
-        <button className={`tab${tab === "mine" ? " active" : ""}`} role="tab" aria-selected={tab === "mine"} type="button" onClick={() => setTab("mine")}>{t("My scripts")}</button>
-        <button className={`tab${tab === "schedules" ? " active" : ""}`} role="tab" aria-selected={tab === "schedules"} type="button" onClick={() => setTab("schedules")}>{t("Schedules")}</button>
-        <button className={`tab${tab === "library" ? " active" : ""}`} role="tab" aria-selected={tab === "library"} type="button" onClick={() => setTab("library")}>{t("Public library")}</button>
-      </div>
+      <div className="scripts-body">
       {error && <div className="modal-err" role="alert">{error}</div>}
       {tab === "schedules" ? <SchedulesPanel scripts={scripts} profiles={profiles} onAskAgent={onAskAgent} /> : tab === "library" ? <PublicLibrary mine={scripts} onImported={imported} onAskAgent={onAskAgent} /> : <>
+        <p className="scripts-lede">{t("Private scripts sync with your account in Cloud mode. Runs and logs stay on this computer.")}</p>
         {currentRun && <button className="scripts-run-note" type="button" onClick={onViewRun}>{t("{scriptName}: {status}. View run", { scriptName: currentRun.scriptName, status: currentRun.status })}</button>}
         <PythonRuntimeNote status={python} onDownload={downloadPython} />
         <div className="scripts-layout">
@@ -404,6 +406,7 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
           ) : <div className="emptystate"><b>{t("Select a script")}</b><p>{t("Import a .js, .mjs, or .py file to begin.")}</p></div>}
         </div>
       </>}
+      </div>
       <input ref={importRef} type="file" accept=".js,.mjs,.py,text/javascript,text/x-python" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ""; }} />
       <input ref={replaceRef} type="file" accept=".js,.mjs,.py,text/javascript,text/x-python" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void replaceFile(file); event.target.value = ""; }} />
     </div>
@@ -636,16 +639,16 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
         </div>
       </form>
     </section>}
-    <div className="scripts-list" aria-label={t("Schedules")}>
+    <div className="scripts-list schedule-list" aria-label={t("Schedules")}>
       {state.jobs.length === 0 ? <p className="formnote">{t("No schedules yet.")}</p> : state.jobs.map((job) => (
         <div className="script-row" key={job.id}>
           <b>{job.name || scriptName(job.scriptId)}</b>
           <span>{scriptName(job.scriptId)} · {t("{n} profiles", { n: String(job.profileIds.length) })} · {cadence(job)}</span>
           <small>{job.enabled ? t("Next run: {time}", { time: new Date(job.nextRun).toLocaleString() }) : t("Off")}{job.lastRun ? ` · ${t("Last run: {status}", { status: statusText(job.lastRun.status) })} ${new Date(job.lastRun.at).toLocaleString()}` : ""}</small>
           <div className="script-actions">
-            <button className="btn" type="button" disabled={busy} onClick={() => edit(job)}>{t("Edit")}</button>
-            <button className="btn" type="button" disabled={busy} onClick={() => void run(() => saveSchedule({ ...job, enabled: !job.enabled }, job.id))}>{job.enabled ? t("Turn off") : t("Turn on")}</button>
-            <button className="btn danger" type="button" disabled={busy} onClick={async () => { if (await confirm({ title: t("Delete schedule"), message: t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }), confirmLabel: t("Delete"), danger: true })) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
+            <button className="btn sm" type="button" disabled={busy} onClick={() => edit(job)}>{t("Edit")}</button>
+            <button className="btn sm" type="button" disabled={busy} onClick={() => void run(() => saveSchedule({ ...job, enabled: !job.enabled }, job.id))}>{job.enabled ? t("Turn off") : t("Turn on")}</button>
+            <button className="btn sm danger" type="button" disabled={busy} onClick={async () => { if (await confirm({ title: t("Delete schedule"), message: t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }), confirmLabel: t("Delete"), danger: true })) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
           </div>
         </div>
       ))}
@@ -788,7 +791,7 @@ export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent }: 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal script-run-modal" role="dialog" aria-modal="true" aria-labelledby="script-run-title" onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head" id="script-run-title">{t("Run script")}<button type="button" className="modal-close" aria-label={t("Close")} onClick={onClose}>×</button></div>
+        <div className="modal-head" id="script-run-title">{t("Run script")}<button type="button" className="modal-close" aria-label={t("Close")} onClick={onClose}><Glyph name="close" /></button></div>
         <div className="modal-body">
           {!desktop ? <div className="modal-err">{t("Scripts require the desktop app.")}</div> : <>
             <p className="formnote">{t("Scripts run locally with your computer permissions.")}</p>

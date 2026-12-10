@@ -872,7 +872,7 @@ test("the Action column stays reachable while the roster scrolls sideways", () =
   expect(styles).toContain("position: sticky; right: 0;");
   // A sticky cell has no row behind it, so every row state repaints its own.
   expect(styles).toContain(".profile-table tbody tr.selected td.col-action { background: var(--accent-soft); }");
-  expect(styles).toContain(".profile-table thead th.col-action { z-index: 3; background: var(--surface-sunken); }");
+  expect(styles).toContain(".profile-table thead th.col-action { z-index: 3; background: var(--surface); }");
   // Hover labels must paint above the next row's sticky Action cell.
   expect(styles).toContain(".profile-table tbody tr:hover td.col-action { background: var(--surface-sunken); z-index: 2; }");
   // The edge shadow only appears once there is content underneath it.

@@ -8,6 +8,7 @@ import {
   ProxiesPage,
   failedProxyProfileIds,
   mergeProxyCheckResult,
+  proxyFolderRows,
   proxyResultPage,
   proxyScope,
   readProxyProgress,
@@ -43,6 +44,36 @@ test("proxy scope selects complete folders, including ungrouped, independently o
   expect(proxyScope(true, groups)).toEqual({ all: true });
   expect(proxyScope(false, groups, ["p1", "p1", "p2"])).toEqual({ groups: ["Sales", "", "Support"], ids: ["p1", "p2"] });
   expect(groups).toEqual(["Sales", "", "Support", "Sales"]);
+});
+
+test("the folder chooser lists folders in tree order, and a search lists full paths", () => {
+  const folders = [
+    { name: "Zenith", parentName: null },
+    { name: "Acme", parentName: null },
+    { name: "Acme/X", parentName: "Acme", label: "X" },
+    { name: "Acme/X/Warm", parentName: "Acme/X", label: "Warm" },
+    { name: "Zenith/X", parentName: "Zenith", label: "X" },
+  ];
+  const names = ["Zenith/X", "Zenith", "", "Acme/X/Warm", "Acme", "Acme/X"];
+  // Profiles without a folder come first; folders follow the sidebar order with their level.
+  expect(proxyFolderRows(names, folders, "", "Ungrouped")).toEqual([
+    { name: "", label: "Ungrouped", depth: 0 },
+    { name: "Acme", label: "Acme", depth: 0 },
+    { name: "Acme/X", label: "X", depth: 1 },
+    { name: "Acme/X/Warm", label: "Warm", depth: 2 },
+    { name: "Zenith", label: "Zenith", depth: 0 },
+    { name: "Zenith/X", label: "X", depth: 1 },
+  ]);
+  // Two folders are named "X": a search tells them apart by path and drops the indent.
+  expect(proxyFolderRows(names, folders, " x ", "Ungrouped")).toEqual([
+    { name: "Acme/X", label: "Acme/X", depth: 0 },
+    { name: "Acme/X/Warm", label: "Acme/X/Warm", depth: 0 },
+    { name: "Zenith/X", label: "Zenith/X", depth: 0 },
+  ]);
+  expect(proxyFolderRows(names, folders, "ungrouped", "Ungrouped").map((row) => row.name)).toEqual([""]);
+  // Local groups have no tree: they keep the given order.
+  expect(proxyFolderRows(["Sales", "Support"], [], "", "Ungrouped").map((row) => [row.name, row.depth])).toEqual([["Sales", 0], ["Support", 0]]);
+  expect(proxyFolderRows(names, folders, "nothing", "Ungrouped")).toEqual([]);
 });
 
 test("proxy result paging renders 50 of 8000 rows and clamps a stale page", () => {

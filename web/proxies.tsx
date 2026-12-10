@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "./i18n.tsx";
-import { folderScope, type FolderInfo } from "../folders.ts";
+import { folderScope, folderTree, type FolderInfo } from "../folders.ts";
 import { ProxyProviderOffer } from "./proxy-offer.tsx";
 import type {
   ProxyCheckView,
@@ -46,6 +46,18 @@ function getReasonLabel(t: (key: string) => string, reason: string): string {
 
 export function proxyScope(all: boolean, groups: string[], ids?: string[]): ProxyScope {
   return { ...(all ? { all: true } : { groups: [...new Set(groups)] }), ...(ids ? { ids: [...new Set(ids)] } : {}) };
+}
+
+/** Rows of the folder chooser: tree order with a level, as the sidebar shows them.
+ *  A search lists full paths instead, so the same "LinkedIn" under two clients stays distinct. */
+export function proxyFolderRows(folderNames: string[], folders: readonly FolderInfo[], query: string, ungrouped: string): Array<{ name: string; label: string; depth: number }> {
+  const tree = new Map(folderTree(folders).map((folder, index) => [folder.name, { index, depth: folder.depth, label: folder.label ?? folder.name }]));
+  const needle = query.trim().toLowerCase();
+  return folderNames
+    .map((name) => ({ name, order: tree.get(name)?.index ?? -1, depth: tree.get(name)?.depth ?? 0, label: name === "" ? ungrouped : tree.get(name)?.label ?? name }))
+    .sort((a, b) => a.order - b.order)
+    .filter((row) => !needle || (row.name || row.label).toLowerCase().includes(needle))
+    .map((row) => needle ? { name: row.name, label: row.name || row.label, depth: 0 } : { name: row.name, label: row.label, depth: row.depth });
 }
 
 export function proxyResultPage<T>(rows: T[], requestedPage: number) {
@@ -214,6 +226,13 @@ export function ProxiesPage({ groups, folders = [], onChanged, active, profilesW
   const scope = proxyScope(all, selectedGroups);
   const scopeReady = all || selectedGroups.length > 0;
   const folderNames = [...new Set(groups)];
+  const [folderQuery, setFolderQuery] = useState("");
+  const folderRows = proxyFolderRows(folderNames, folders, folderQuery, t("Ungrouped"));
+  const chooseFolders = (names: string[], on: boolean) => {
+    const branch = new Set(names.flatMap((name) => [name, ...folderScope(folders, name)]));
+    setSelectedGroups((current) => on ? [...new Set([...current, ...branch])] : current.filter((group) => !branch.has(group)));
+    invalidateScope();
+  };
   const retries = retryProxyProfileIds(preview?.rows ?? []);
   const failedChecks = failedProxyProfileIds(checks);
   const replacements = proxyResultPage((preview?.rows ?? []).filter((row) => !replacementFailures || ["failed", "skipped", "missing"].includes(row.status)), replacementPage);
@@ -322,18 +341,34 @@ export function ProxiesPage({ groups, folders = [], onChanged, active, profilesW
       <button className={task === "replace" ? "selected" : ""} aria-pressed={task === "replace"} onClick={() => setTask("replace")}>{t("Replace proxies")} <small>{t("Assign new connections")}</small></button>
     </div>
     <section className="tools-panel proxy-scope">
-      <div className="tools-panel-head"><div><h3>{task === "replace" && <span className="tools-step">1</span>}{t("Choose folders")}</h3><p>{t("Includes every profile in these folders, across all pages.")}</p></div><span className="tools-folder-tag">{all ? t("All folders") : t("{count} selected", { count: selectedGroups.length })}</span></div>
-      <div className="proxy-folder-list">
-        <label className={`folder-chip${all ? " selected" : ""}`}><input type="checkbox" checked={all} disabled={!!busy} onChange={(event) => { setAll(event.target.checked); setSelectedGroups([]); invalidateScope(); }} />{t("All folders")}</label>
-        {folderNames.map((name) => <label className={`folder-chip${!all && selectedGroups.includes(name) ? " selected" : ""}`} key={name}>
-          <input type="checkbox" checked={all || selectedGroups.includes(name)} disabled={!!busy} onChange={(event) => {
-            const branch = new Set([name, ...folderScope(folders, name)]);
-            const current = all ? folderNames : selectedGroups;
-            setSelectedGroups(event.target.checked ? [...new Set([...current, ...branch])] : current.filter((group) => !branch.has(group)));
-            setAll(false); invalidateScope();
-          }} />{name || t("Ungrouped")}
-        </label>)}
+      <div className="tools-panel-head">
+        <div><h3>{task === "replace" && <span className="tools-step">1</span>}{t("Choose folders")}</h3><p>{t("Includes every profile in these folders, across all pages.")}</p></div>
+        <div className="segmented" role="radiogroup" aria-label={t("Choose folders")}>
+          <button type="button" role="radio" aria-checked={all} className={all ? "active" : ""} disabled={!!busy} onClick={() => { setAll(true); setSelectedGroups([]); invalidateScope(); }}>{t("All folders")}</button>
+          <button type="button" role="radio" aria-checked={!all} className={all ? "" : "active"} disabled={!!busy} onClick={() => { setAll(false); invalidateScope(); }}>{t("Selected folders")}</button>
+        </div>
       </div>
+      {!all && <div className="proxy-folder-pick">
+        <div className="proxy-folder-tools">
+          <label className="searchfield">
+            <svg className="icon sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>
+            <input className="input" type="search" placeholder={t("Search folders…")} aria-label={t("Search folders…")} value={folderQuery} onChange={(event) => setFolderQuery(event.target.value)} />
+          </label>
+          <span className="tools-folder-tag">{t("{count} selected", { count: selectedGroups.length })}</span>
+          <button type="button" className="btn ghost sm" disabled={!!busy || !folderRows.length} onClick={() => chooseFolders(folderRows.map((row) => row.name), true)}>{t("Select all shown")}</button>
+          <button type="button" className="btn ghost sm" disabled={!!busy || !selectedGroups.length} onClick={() => { setSelectedGroups([]); invalidateScope(); }}>{t("Clear selection")}</button>
+        </div>
+        <div className="proxy-folder-list" role="group" aria-label={t("Selected folders")}>
+          {folderRows.map((row) => {
+            const checked = selectedGroups.includes(row.name);
+            return <label className={`folder-row${checked ? " selected" : ""}`} key={row.name} style={{ paddingLeft: 10 + row.depth * 20 }}>
+              <input type="checkbox" checked={checked} disabled={!!busy} onChange={(event) => chooseFolders([row.name], event.target.checked)} />
+              <span>{row.label}</span>
+            </label>;
+          })}
+          {!folderRows.length && <p className="tools-hint">{t("No folders match.")}</p>}
+        </div>
+      </div>}
       {!scopeReady && <p className="tools-hint">{t("Select at least one folder to continue.")}</p>}
     </section>
     {error && <div className="tools-alert" role="alert">{error}</div>}

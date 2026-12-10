@@ -324,26 +324,20 @@
 }
 .agent-launcher .icon { width: 18px; height: 18px; stroke-width: 1.7; }
 /* Scrolling pages without a bottom bar: the last row of controls scrolls clear above the launcher. */
-.app:has(.agent-launcher):not(:has(.statusbar, .pagefoot)) :is(.workspace.proxy-page, .scripts-page, .settingspage) { padding-bottom: 72px; }
+.app:has(.agent-launcher):not(:has(.statusbar)) :is(.workspace.proxy-page, .scripts-page, .settingspage) { padding-bottom: 72px; }
 .agent-launcher:hover { background: var(--accent-fill-hover); }
 .agent-launcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 /* Pages with a bottom bar give the launcher a labelled slot in it, so it never
    covers the pager or a footer button. */
 .agent-launcher-label { display: none; }
-.app:has(.statusbar) .agent-launcher,
-.app:has(.pagefoot) .agent-launcher {
-  right: 14px; bottom: 6px; display: inline-flex; align-items: center; gap: 6px; width: auto; height: 28px; padding: 0 11px 0 9px;
+.app:has(.statusbar) .agent-launcher {
+  right: 23px; bottom: 15px; display: inline-flex; align-items: center; gap: 6px; width: auto; height: 28px; padding: 0 11px 0 9px;
   border-radius: var(--r-md); box-shadow: var(--glow); font-size: 12.5px; font-weight: 600; white-space: nowrap;
 }
-.app:has(.pagefoot) .agent-launcher { bottom: 11px; }
-.app:has(.statusbar) .agent-launcher .icon,
-.app:has(.pagefoot) .agent-launcher .icon { width: 15px; height: 15px; }
-.app:has(.statusbar) .agent-launcher-label,
-.app:has(.pagefoot) .agent-launcher-label { display: inline; }
-.app:has(.statusbar) .agent-launcher::after,
-.app:has(.pagefoot) .agent-launcher::after { display: none; }
-.app:has(.agent-launcher) .statusbar,
-.app:has(.agent-launcher) .pagefoot { padding-right: 108px; }
+.app:has(.statusbar) .agent-launcher .icon { width: 15px; height: 15px; }
+.app:has(.statusbar) .agent-launcher-label { display: inline; }
+.app:has(.statusbar) .agent-launcher::after { display: none; }
+.app:has(.agent-launcher) .statusbar { padding-right: 108px; }
 .agent-launcher::after {
   content: attr(data-tip); position: absolute; right: calc(100% + 10px); top: 50%; transform: translate(4px, -50%);
   padding: 4px 8px; border-radius: var(--r-sm); background: var(--ink); color: var(--surface);

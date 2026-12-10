@@ -26,10 +26,20 @@
 .tools-tabs button.selected { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--sh-xs); }
 .tools-tabs button:hover { color: var(--ink); }
 .tools-tabs button:focus-visible, .folder-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.proxy-folder-list, .proxy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.proxy-folder-list { padding: 0 18px 18px; gap: 6px; }
-.folder-chip { display: inline-flex; gap: 7px; align-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 9px; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
-.folder-chip.selected { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
+.proxy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+/* Folder scope: "All folders" needs no list. A chosen set is a searchable tree
+   in a fixed box, so sixty folders cost the page no more room than six. */
+.proxy-scope .tools-panel-head .segmented { flex: 0 0 auto; }
+.proxy-folder-pick { display: flex; flex-direction: column; gap: 10px; padding: 0 18px 18px; }
+.proxy-folder-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.proxy-folder-tools .searchfield { flex: 1 1 220px; max-width: 320px; }
+.proxy-folder-tools .tools-folder-tag { margin-left: auto; }
+.proxy-folder-list { max-height: 264px; overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.proxy-folder-list > .tools-hint { margin: 0; padding: 10px; }
+.folder-row { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 4px 10px; border-radius: var(--r-sm); color: var(--ink-soft); font-size: 12.5px; cursor: pointer; }
+.folder-row:hover { background: var(--surface-hover); color: var(--ink); }
+.folder-row.selected { color: var(--ink); font-weight: 550; }
+.folder-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-page input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; flex-shrink: 0; cursor: pointer; }
 .proxy-choice { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 12px; }
 .proxy-page .tools-hint { color: var(--muted); font-size: 12px; line-height: 1.6; }

@@ -1,5 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./proxies.css";
@@ -199,9 +199,9 @@ const MAX_CUSTOM_NO = 12;
  * Only the checkbox column is fixed; everything else can be hidden.
  */
 const COLUMNS = [
-  { key: "no", label: "No.", sort: true, width: 96 },
+  { key: "no", label: "No.", sort: true, width: 84 },
   { key: "name", label: "Name", sort: true, width: 220 },
-  { key: "group", label: "Group", sort: true, width: 120 },
+  { key: "group", label: "Group", sort: true, width: 168 },
   { key: "platform", label: "Platform", sort: true, width: 128 },
   { key: "tags", label: "Tags", sort: false, width: 140 },
   { key: "proxy", label: "Proxy", sort: true, width: 160 },
@@ -802,6 +802,31 @@ const FINGERPRINT_EDIT_WARNING = `These settings work together. Changing them ca
 Save fingerprint changes?`;
 
 const CLOAKBROWSER_NOTE = "CloakBrowser profiles on one computer can be linked to each other. Use AliasMode Chromium or AliasMode Firefox for separate identities.";
+
+/** "Client/Platform" as a quiet parent path and a readable last part. */
+function FolderPath({ name }: { name: string }) {
+  const cut = name.lastIndexOf("/");
+  return <span className="folder-path">
+    {cut > 0 && <span className="anc">{name.slice(0, cut).split("/").join(" / ")}</span>}
+    {cut > 0 && <span className="sep" aria-hidden="true">/</span>}
+    <span className="leaf">{cut > 0 ? name.slice(cut + 1) : name}</span>
+  </span>;
+}
+
+/** host:port with the port set back, so a column of proxies scans by host. */
+function ProxyText({ value }: { value: string }) {
+  const cut = value.lastIndexOf(":");
+  const port = cut > 0 ? value.slice(cut + 1) : "";
+  return /^\d{1,5}$/.test(port)
+    ? <span className="proxy-cell">{value.slice(0, cut)}<span className="port">:{port}</span></span>
+    : <span className="proxy-cell">{value}</span>;
+}
+
+/** Browser marks (Simple Icons paths, 24px box) for the browser choice and the roster. */
+const ENGINE_MARKS = {
+  chromium: "M12 0C8.21 0 4.831 1.757 2.632 4.501l3.953 6.848A5.454 5.454 0 0 1 12 6.545h10.691A12 12 0 0 0 12 0zM1.931 5.47A11.943 11.943 0 0 0 0 12c0 6.012 4.42 10.991 10.189 11.864l3.953-6.847a5.45 5.45 0 0 1-6.865-2.29zm13.342 2.166a5.446 5.446 0 0 1 1.45 7.09l.002.001h-.002l-5.344 9.257c.206.01.413.016.621.016 6.627 0 12-5.373 12-12 0-1.54-.29-3.011-.818-4.364zM12 16.364a4.364 4.364 0 1 1 0-8.728 4.364 4.364 0 0 1 0 8.728Z",
+  firefox: "M8.824 7.287c.008 0 .004 0 0 0zm-2.8-1.4c.006 0 .003 0 0 0zm16.754 2.161c-.505-1.215-1.53-2.528-2.333-2.943.654 1.283 1.033 2.57 1.177 3.53l.002.02c-1.314-3.278-3.544-4.6-5.366-7.477-.091-.147-.184-.292-.273-.446a3.545 3.545 0 01-.13-.24 2.118 2.118 0 01-.172-.46.03.03 0 00-.027-.03.038.038 0 00-.021 0l-.006.001a.037.037 0 00-.01.005L15.624 0c-2.585 1.515-3.657 4.168-3.932 5.856a6.197 6.197 0 00-2.305.587.297.297 0 00-.147.37c.057.162.24.24.396.17a5.622 5.622 0 012.008-.523l.067-.005a5.847 5.847 0 011.957.222l.095.03a5.816 5.816 0 01.616.228c.08.036.16.073.238.112l.107.055a5.835 5.835 0 01.368.211 5.953 5.953 0 012.034 2.104c-.62-.437-1.733-.868-2.803-.681 4.183 2.09 3.06 9.292-2.737 9.02a5.164 5.164 0 01-1.513-.292 4.42 4.42 0 01-.538-.232c-1.42-.735-2.593-2.121-2.74-3.806 0 0 .537-2 3.845-2 .357 0 1.38-.998 1.398-1.287-.005-.095-2.029-.9-2.817-1.677-.422-.416-.622-.616-.8-.767a3.47 3.47 0 00-.301-.227 5.388 5.388 0 01-.032-2.842c-1.195.544-2.124 1.403-2.8 2.163h-.006c-.46-.584-.428-2.51-.402-2.913-.006-.025-.343.176-.389.206-.406.29-.787.616-1.136.974-.397.403-.76.839-1.085 1.303a9.816 9.816 0 00-1.562 3.52c-.003.013-.11.487-.19 1.073-.013.09-.026.181-.037.272a7.8 7.8 0 00-.069.667l-.002.034-.023.387-.001.06C.386 18.795 5.593 24 12.016 24c5.752 0 10.527-4.176 11.463-9.661.02-.149.035-.298.052-.448.232-1.994-.025-4.09-.753-5.844z",
+} as const;
 
 function browserLabel(engine: "chromium" | "firefox", chromiumRuntime?: string): string {
   if (engine === "firefox") return "AliasMode Firefox";
@@ -1643,6 +1668,21 @@ function App() {
     const apply = () => setRailForced(media.matches);
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
+  }, []);
+
+  // "/" jumps to the profile search, as in most desktop tools. Typing in a field or an open dialog keeps the key.
+  const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || !searchRef.current) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable]") || document.querySelector(".modal-backdrop")) return;
+      event.preventDefault();
+      searchRef.current.focus();
+      searchRef.current.select();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, []);
 
   // Escape closes whatever dialog is open, topmost first — standard desktop
@@ -3614,6 +3654,7 @@ function App() {
               </>
             ) : savedSessionPhase === "restoring" ? (
               <>
+                <span className="onboarding-progress" aria-hidden="true" />
                 <h1 id="onboarding-title">{t("Restoring saved session")}</h1>
                 <p role="status">{t("Checking the saved Cloud session on this device…")}</p>
               </>
@@ -3704,6 +3745,7 @@ function App() {
             </>
           ) : (
             <>
+              {!connErr && <span className="onboarding-progress" aria-hidden="true" />}
               <h1 id="onboarding-title">{t("Starting AliasMode")}</h1>
               <p>{connErr ?? t("Loading your configuration…")}</p>
               {connErr && <button className="mode-primary" type="button" onClick={() => window.location.reload()}>{t("Try again")}</button>}
@@ -3895,7 +3937,7 @@ function App() {
             {visibleTree.map(({ name: g, label, depth }) => (
               <div
                 key={g}
-                style={{ paddingLeft: 10 + depth * 16 }}
+                style={{ paddingLeft: 10 + depth * 16, "--depth": depth } as CSSProperties}
                 className={`folder${view === "profiles" && !sharedOnly && group === g ? " active" : ""}`}
                 onClick={() => { if (renaming !== g) selectFolder(g); }}
               >
@@ -3925,9 +3967,12 @@ function App() {
                           </>}
                           {(!isCloudMode || canManageCloudFolders) && <>
                             <button className="pop-item" onClick={() => { setMovingFolder(g); setFolderParent(folders.find((folder) => folder.name === g)?.parentName ?? ""); setFolderMoveErr(null); }}><Icon name="move" className="sm" />{t("Move to…")}</button>
-                            <button className="pop-item danger" disabled={folders.some((folder) => folder.parentName === g)} onClick={() => void removeGroup(g)}><Icon name="trash" className="sm" />{t("Delete")}</button>
                           </>}
                           {isCloudMode && canManageCloudFolders && <button className="pop-item" onClick={() => openAccess({ kind: "folder", id: g, name: g, folder: g })}><Icon name="user" className="sm" />{t("Manage access")}</button>}
+                          {(!isCloudMode || canManageCloudFolders) && <>
+                            <span className="pop-sep" />
+                            <button className="pop-item danger" disabled={folders.some((folder) => folder.parentName === g)} onClick={() => void removeGroup(g)}><Icon name="trash" className="sm" />{t("Delete")}</button>
+                          </>}
                         </span>}
                       </span>
                     )}
@@ -4010,13 +4055,56 @@ function App() {
 
       <div className="main">
       <header className="pagehead">
-        <h1>{t(PAGE_TITLES[view])}</h1>
-        {view === "profiles" && (
+        {/* Inside a folder the path is the title: one line says where you are and takes you back up. */}
+        {view === "profiles" && (breadcrumb || sharedOnly) ? (
+          <nav className="crumbs" aria-label={t("Folder path")}>
+            <button type="button" className="crumb" onClick={() => selectFolder("all")}>{t(PAGE_TITLES.profiles)}</button>
+            {sharedOnly
+              ? <><span className="crumb-sep" aria-hidden="true">/</span><h1>{t("Shared with me")}</h1></>
+              : [...(breadcrumb?.ancestors ?? []), group].map((name, index, path) => (
+                <Fragment key={name}>
+                  <span className="crumb-sep" aria-hidden="true">/</span>
+                  {index === path.length - 1
+                    ? <h1 title={name}>{folderLabel(name)}</h1>
+                    : <button type="button" className="crumb" onClick={() => selectFolder(name)}>{folderLabel(name)}</button>}
+                </Fragment>
+              ))}
+          </nav>
+        ) : <h1>{t(PAGE_TITLES[view])}</h1>}
+        {view === "profiles" && loaded && (
           <span className="pagesub">
             {filtered.length === profiles.length ? t("{count} total", { count: profiles.length }) : t("{filtered} of {total}", { filtered: filtered.length, total: profiles.length })}
           </span>
         )}
+        {view === "profiles" && runtimeDownloads.length > 0 && <RuntimeDownloadProgressView downloads={runtimeDownloads} />}
         <span className="spacer" />
+        {view === "profiles" && <>
+          {(sidebarCollapsed || railForced) && <select
+            className="select group-filter"
+            aria-label={isCloudMode ? "Folder filter" : "Group filter"}
+            value={group}
+            onChange={(e) => selectFolder(e.target.value)}
+          >
+            <option value="all">All {isCloudMode ? "folders" : "groups"}</option>
+            {existingGroups.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>}
+          <div className="searchfield">
+            <Icon name="search" className="sm" />
+            <input
+              ref={searchRef}
+              className="input search"
+              placeholder={t("Search by No., id, name or tag…")}
+              aria-label={t("Search profiles")}
+              aria-keyshortcuts="/"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") { if (q) setQ(""); else e.currentTarget.blur(); } }}
+            />
+            {q
+              ? <button type="button" className="clear" aria-label={t("Clear search")} onClick={() => setQ("")}><Icon name="close" className="sm" /></button>
+              : <kbd className="kbd" aria-hidden="true">/</kbd>}
+          </div>
+        </>}
         <div className="headactions">
           {view === "profiles" && <>
           {/* Health snapshots are pushed by automation workers through the hub, so
@@ -4181,34 +4269,6 @@ function App() {
         onSupport={() => { supportPrompt.hide(); setSupportSource("prompt-card"); }} onSnooze={supportPrompt.snooze} />}
       {view === "profiles" ? (
       <div className="workspace">
-        {(breadcrumb || sharedOnly) && <nav className="folder-breadcrumb" aria-label={t("Folder path")}>
-          <button className="btn ghost xs" onClick={() => selectFolder("all")}>{t("All profiles")}</button>
-          {sharedOnly ? <span>{t("Shared with me")}</span> : [...(breadcrumb?.ancestors ?? []), group].map((name) => <span key={name}> / <button className="btn ghost xs" onClick={() => selectFolder(name)}>{folderLabel(name)}</button></span>)}
-        </nav>}
-        <div className="filterbar">
-          {(sidebarCollapsed || railForced) && <select
-            className="select group-filter"
-            aria-label={isCloudMode ? "Folder filter" : "Group filter"}
-            value={group}
-            onChange={(e) => selectFolder(e.target.value)}
-          >
-            <option value="all">All {isCloudMode ? "folders" : "groups"}</option>
-            {existingGroups.map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>}
-          <div className="searchfield">
-            <Icon name="search" className="sm" />
-            <input
-              className="input search"
-              placeholder={t("Search by No., id, name or tag…")}
-              aria-label={t("Search profiles")}
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-            {q && <button type="button" className="clear" aria-label={t("Clear search")} onClick={() => setQ("")}><Icon name="close" className="sm" /></button>}
-          </div>
-          {runtimeDownloads.length > 0 && <RuntimeDownloadProgressView downloads={runtimeDownloads} />}
-        </div>
-
         {showImportOffer && profilesWithoutProxy > 0 && (
           <div className="import-offer">
             <ProxyProviderOffer placement="import-no-proxy" missing={profilesWithoutProxy} />
@@ -4368,6 +4428,14 @@ function App() {
               </tr>
             </thead>
             <tbody>
+              {!loaded && Array.from({ length: 12 }, (_, row) => (
+                <tr key={`skeleton-${row}`} className="skeleton-row" aria-hidden="true">
+                  <td className="chk" />
+                  {shownColumns.map((column, index) => (
+                    <td key={column.key}>{column.key !== "action" && <span className="skeleton" style={{ width: `${38 + ((row * 7 + index * 13) % 5) * 11}%` }} />}</td>
+                  ))}
+                </tr>
+              ))}
               {visibleProfiles.map((p) => {
                 // The numbering memo covers every roster profile, so this
                 // lookup cannot miss; a silent fallback here would renumber
@@ -4392,10 +4460,12 @@ function App() {
                       <span className="name-cell">
                         <span className="n">{p.name}<FingerprintBadge p={p} /></span>
                         <span className="sub">
-                          {p.id}
-                          <span title={p.engine === "firefox" ? "Native Firefox profile · Playwright, MCP, and Firefox add-ons" : `${browserLabel(p.engine, p.chromiumRuntime)} · CDP, PDF, and Chrome extensions`}>
-                            {browserLabel(p.engine, p.chromiumRuntime)}
+                          <span className="engine" title={p.engine === "firefox" ? "Native Firefox profile · Playwright, MCP, and Firefox add-ons" : `${browserLabel(p.engine, p.chromiumRuntime)} · CDP, PDF, and Chrome extensions`}>
+                            <svg className="engine-mark" viewBox="0 0 24 24" role="img" aria-label={browserLabel(p.engine, p.chromiumRuntime)}><path d={ENGINE_MARKS[p.engine]} /></svg>
+                            {/* Only the optional third-party runtime needs its name spelled out. */}
+                            {p.engine === "chromium" && !p.chromiumRuntime && "CloakBrowser"}
                           </span>
+                          {p.id}
                           {p.running && <span className="live"><StatusDot running />running</span>}
                           {p.lockedBy && (
                             <span className="lockedby" title={`in use by ${p.lockedBy}`}>
@@ -4437,7 +4507,7 @@ function App() {
                   )}
                   {columnVisible("group") && (
                     <td className="col-group" title={p.group}>
-                      {p.group ? <span className="chip">{p.group}</span> : <span className="muted">—</span>}
+                      {p.group ? <FolderPath name={p.group} /> : <span className="muted">—</span>}
                     </td>
                   )}
                   {columnVisible("platform") && <td className="col-platform"><PlatformPill platform={p.platform} /></td>}
@@ -4451,7 +4521,7 @@ function App() {
                       {p.proxyError
                         ? <span className="proxy-cell bad"><Icon name="warning" className="sm" />invalid — edit</span>
                         : p.proxy
-                          ? <span className="proxy-cell">{p.proxy}</span>
+                          ? <ProxyText value={p.proxy} />
                           : <span className="muted">—</span>}
                     </td>
                   )}
@@ -4652,7 +4722,6 @@ function App() {
       ) : view === "extensions" ? (
       <div className="workspace">
         <div className="settingspage">
-          <h2 className="sect-title">{t("Extensions")}</h2>
           {extErr && <div className="modal-err"><Icon name="alert" className="sm" />{extErr}</div>}
           <section className="settings-card">
             <header><Icon name="puzzle" className="sm" /><h2>{t("Install from a store")}</h2></header>
@@ -4671,14 +4740,40 @@ function App() {
                   <Icon name="plus" className="sm" />{extInstallBusy ? t("Installing…") : t("Install")}
                 </button>
               </form>
+              <button className="btn" type="button" disabled={extBusy || extInstallBusy} onClick={() => extFileRef.current?.click()}>
+                <Icon name="import" className="sm" />{extBusy ? t("Uploading…") : t("Upload ZIP/CRX/XPI")}
+              </button>
+              <p className="formnote">{t("Store buttons inside the browser do not install for all profiles. Paste the store link above, or upload a ZIP/CRX archive or a signed XPI file. Chrome extensions load in Chromium profiles, Firefox add-ons in Firefox profiles.")}</p>
+              <ol className="steps">
+                <li>{t("Install the extension here. New installs stay unassigned.")}</li>
+                <li>{t("Use")} <b>{t("Edit > Extensions")}</b> {isCloudMode ? t("to assign it to a profile.") : t("to assign it to a profile, or assign many at once from the roster toolbar.")}</li>
+                <li>{t("Reopen the profile. AliasMode loads the extension when the browser starts.")}</li>
+              </ol>
             </div>
           </section>
-          <p className="formnote">{t("Store buttons inside the browser do not install for all profiles. Paste the store link above, or upload a ZIP/CRX archive or a signed XPI file. Chrome extensions load in Chromium profiles, Firefox add-ons in Firefox profiles.")}</p>
-          <ol className="steps">
-            <li>{t("Install the extension here. New installs stay unassigned.")}</li>
-            <li>{t("Use")} <b>{t("Edit > Extensions")}</b> {isCloudMode ? t("to assign it to a profile.") : t("to assign it to a profile, or assign many at once from the roster toolbar.")}</li>
-            <li>{t("Reopen the profile. AliasMode loads the extension when the browser starts.")}</li>
-          </ol>
+          <section className="settings-card">
+            <header><Icon name="puzzle" className="sm" /><h2>{t("Installed")}</h2>{extensions.length > 0 && <span className="chip">{extensions.length}</span>}</header>
+            <div className="card-body">
+              {extensions.length === 0 ? (
+                <div className="emptystate inline">
+                  <b>{t("No extensions yet")}</b>
+                  <p>{t("Uploaded extensions appear here, ready to assign to any profile.")}</p>
+                </div>
+              ) : (
+                <div className="extlist">
+                  {extensions.map((x) => (
+                    <div key={x.id} className="extrow">
+                      <Icon name="puzzle" className="sm" />
+                      <span className="extname">{x.name}</span>
+                      <span className="muted">{x.engine === "firefox" ? "Firefox" : "Chrome"}</span>
+                      <span className="spacer" />
+                      <button className="btn xs danger" onClick={() => doRemoveExtension(x.id, x.name)}>{t("Remove")}</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
           <section className="settings-card">
             <header><Icon name="folder" className="sm" /><h2>{t("Group defaults")}</h2></header>
             <div className="card-body">
@@ -4718,7 +4813,7 @@ function App() {
                     <p className="formnote">{t("No extensions are installed. Apply an empty selection to clear this default.")}</p>
                   )}
                   <p className="formnote">
-                    {t("Applying replaces assignments on {count} current profile(s). New and moved profiles inherit it.", { count: groupDefaultProfileCount })}
+                    {t("Applying replaces assignments on {count} current profile(s). New and moved profiles inherit it.", { count: groupDefaultProfileCount })}{" "}
                     {t("Individual profiles can differ later. Reopen browsers to apply changes.")}
                   </p>
                   <button
@@ -4733,28 +4828,6 @@ function App() {
               )}
             </div>
           </section>
-          {extensions.length === 0 ? (
-            <div className="emptystate">
-              <span className="glyph"><Icon name="puzzle" /></span>
-              <b>{t("No extensions yet")}</b>
-              <p>{t("Uploaded extensions appear here, ready to assign to any profile.")}</p>
-              <button className="btn primary" disabled={extBusy || extInstallBusy} onClick={() => extFileRef.current?.click()}>
-                <Icon name="plus" className="sm" />{extBusy ? t("Uploading…") : t("Upload ZIP/CRX/XPI")}
-              </button>
-            </div>
-          ) : (
-            <div className="extlist">
-              {extensions.map((x) => (
-                <div key={x.id} className="extrow">
-                  <Icon name="puzzle" className="sm" />
-                  <span className="extname">{x.name}</span>
-                  <span className="muted">{x.engine === "firefox" ? "Firefox" : "Chrome"}</span>
-                  <span className="spacer" />
-                  <button className="btn xs danger" onClick={() => doRemoveExtension(x.id, x.name)}>{t("Remove")}</button>
-                </div>
-              ))}
-            </div>
-          )}
           <input
             ref={extFileRef}
             type="file"
@@ -4764,14 +4837,6 @@ function App() {
             onChange={(e) => { if (e.target.files) doUploadExtensions(e.target.files); e.target.value = ""; }}
           />
         </div>
-        <footer className="pagefoot">
-          <span className="spacer" />
-          {extensions.length > 0 && (
-            <button className="btn primary" type="button" disabled={extBusy || extInstallBusy} onClick={() => extFileRef.current?.click()}>
-              <Icon name="plus" className="sm" />{extBusy ? t("Uploading…") : t("Upload ZIP/CRX/XPI")}
-            </button>
-          )}
-        </footer>
       </div>
       ) : view === "settings" ? (
       <div className="workspace">
@@ -4792,7 +4857,6 @@ function App() {
         <div className="settingspage">
           {settingsTab === "general" && (
             <>
-              <h2 className="sect-title">{t("General")}</h2>
 <section className="settings-card">
             <header><Icon name="sun" className="sm" /><h2>{t("Appearance")}</h2></header>
             <div className="card-body">
@@ -4954,7 +5018,6 @@ function App() {
           )}
           {settingsTab === "developer" && (
             <>
-              <h2 className="sect-title">{t("Developer")}</h2>
           {isCloudMode && cloudAuth?.authenticated && (
             <section className="settings-card remote-mcp-settings">
               <header>
@@ -5062,7 +5125,7 @@ function App() {
       </div>
       ) : null}
       {/* Every page has a bottom bar: the Agent button gets a fixed slot there and never covers a page control. */}
-      {(view === "proxies" || view === "scripts" || view === "services" || view === "trash" || view === "settings") && (
+      {(view === "proxies" || view === "scripts" || view === "extensions" || view === "services" || view === "trash" || view === "settings") && (
         <footer className="statusbar">
           <span className="stat"><b>{profiles.length}</b> {t("profiles")}</span>
           <span className="stat"><StatusDot running={runningCount > 0} /><b>{runningCount}</b> {t("running")}</span>
@@ -5242,11 +5305,11 @@ function App() {
                 {([
                   {
                     engine: "chromium", label: "Chrome",
-                    path: "M12 0C8.21 0 4.831 1.757 2.632 4.501l3.953 6.848A5.454 5.454 0 0 1 12 6.545h10.691A12 12 0 0 0 12 0zM1.931 5.47A11.943 11.943 0 0 0 0 12c0 6.012 4.42 10.991 10.189 11.864l3.953-6.847a5.45 5.45 0 0 1-6.865-2.29zm13.342 2.166a5.446 5.446 0 0 1 1.45 7.09l.002.001h-.002l-5.344 9.257c.206.01.413.016.621.016 6.627 0 12-5.373 12-12 0-1.54-.29-3.011-.818-4.364zM12 16.364a4.364 4.364 0 1 1 0-8.728 4.364 4.364 0 0 1 0 8.728Z",
+                    path: ENGINE_MARKS.chromium,
                   },
                   {
                     engine: "firefox", label: "Firefox",
-                    path: "M8.824 7.287c.008 0 .004 0 0 0zm-2.8-1.4c.006 0 .003 0 0 0zm16.754 2.161c-.505-1.215-1.53-2.528-2.333-2.943.654 1.283 1.033 2.57 1.177 3.53l.002.02c-1.314-3.278-3.544-4.6-5.366-7.477-.091-.147-.184-.292-.273-.446a3.545 3.545 0 01-.13-.24 2.118 2.118 0 01-.172-.46.03.03 0 00-.027-.03.038.038 0 00-.021 0l-.006.001a.037.037 0 00-.01.005L15.624 0c-2.585 1.515-3.657 4.168-3.932 5.856a6.197 6.197 0 00-2.305.587.297.297 0 00-.147.37c.057.162.24.24.396.17a5.622 5.622 0 012.008-.523l.067-.005a5.847 5.847 0 011.957.222l.095.03a5.816 5.816 0 01.616.228c.08.036.16.073.238.112l.107.055a5.835 5.835 0 01.368.211 5.953 5.953 0 012.034 2.104c-.62-.437-1.733-.868-2.803-.681 4.183 2.09 3.06 9.292-2.737 9.02a5.164 5.164 0 01-1.513-.292 4.42 4.42 0 01-.538-.232c-1.42-.735-2.593-2.121-2.74-3.806 0 0 .537-2 3.845-2 .357 0 1.38-.998 1.398-1.287-.005-.095-2.029-.9-2.817-1.677-.422-.416-.622-.616-.8-.767a3.47 3.47 0 00-.301-.227 5.388 5.388 0 01-.032-2.842c-1.195.544-2.124 1.403-2.8 2.163h-.006c-.46-.584-.428-2.51-.402-2.913-.006-.025-.343.176-.389.206-.406.29-.787.616-1.136.974-.397.403-.76.839-1.085 1.303a9.816 9.816 0 00-1.562 3.52c-.003.013-.11.487-.19 1.073-.013.09-.026.181-.037.272a7.8 7.8 0 00-.069.667l-.002.034-.023.387-.001.06C.386 18.795 5.593 24 12.016 24c5.752 0 10.527-4.176 11.463-9.661.02-.149.035-.298.052-.448.232-1.994-.025-4.09-.753-5.844z",
+                    path: ENGINE_MARKS.firefox,
                   },
                 ] as const).map(({ engine, label, path }) => {
                   // The help text names the engine that this computer and this form create.
