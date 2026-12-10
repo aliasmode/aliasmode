@@ -181,9 +181,10 @@ const PAGE_TITLES: Record<"profiles" | "scripts" | "settings" | "extensions" | "
 };
 
 const SETTINGS_TABS = [
+  { key: "general", label: "General" },
   { key: "account", label: "Account" },
   { key: "team", label: "Workspace" },
-  { key: "advanced", label: "Advanced" },
+  { key: "developer", label: "Developer" },
 ] as const;
 
 type SettingsTab = (typeof SETTINGS_TABS)[number]["key"];
@@ -1397,7 +1398,8 @@ function App() {
   const [scriptRunProfiles, setScriptRunProfiles] = useState<UiProfile[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [createProxyOpen, setCreateProxyOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("account");
+  const [editCredsOpen, setEditCredsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [remoteMcp, setRemoteMcp] = useState<RemoteMcpSettings>({ state: "idle" });
   const [remoteMcpTokenVisible, setRemoteMcpTokenVisible] = useState(false);
   const [remoteMcpCopied, setRemoteMcpCopied] = useState<"url" | "token" | null>(null);
@@ -1905,8 +1907,9 @@ function App() {
     }
   };
 
-  const openAccountSettings = () => {
+  const openAccountSettings = (tab: SettingsTab = "general") => {
     setModeErr(null);
+    setSettingsTab(tab);
     setView("settings");
     setRemoteMcpTokenVisible(false);
     void loadRemoteMcp();
@@ -3038,6 +3041,7 @@ function App() {
           fingerprintSeed: p.fingerprintSeed ?? "",
           blockMedia: p.blockMedia ? "1" : "",
         });
+        setEditCredsOpen([p.username, p.password, p.email, p.emailPassword, p.twofa].some((v) => !!v));
         setEditInitialProxy({ proxy: p.proxy, proxyType: p.proxyType || "http" });
         setEditInitialFingerprint({
           resolution: p.resolution, platformOs: p.platformOs ?? "", timezone: p.timezone ?? "",
@@ -3927,7 +3931,7 @@ function App() {
           >
             <Icon name="help" /><span className="navlabel">{t("Support")}</span>
           </a>
-          <button type="button" className={`navitem${view === "settings" ? " active" : ""}`} data-tip={t("Settings")} title={t("Settings")} onClick={openAccountSettings}>
+          <button type="button" className={`navitem${view === "settings" ? " active" : ""}`} data-tip={t("Settings")} title={t("Settings")} onClick={() => openAccountSettings()}>
             <Icon name="settings" /><span className="navlabel">{t("Settings")}</span>
           </button>
           <div className="sidecredit">
@@ -4025,7 +4029,7 @@ function App() {
             type="button"
             aria-label={t("Open Account and Settings")}
             title={t("Account & Settings")}
-            onClick={openAccountSettings}
+            onClick={() => openAccountSettings("account")}
           >
             <span className="avatar"><Icon name="user" /></span>
             <span className="who">
@@ -4706,6 +4710,93 @@ function App() {
           ))}
         </div>
         <div className="settingspage">
+          {settingsTab === "general" && (
+            <>
+              <h2 className="sect-title">{t("General")}</h2>
+<section className="settings-card">
+            <header><Icon name="sun" className="sm" /><h2>{t("Appearance")}</h2></header>
+            <div className="card-body">
+              <p>{t("Choose how AliasMode looks. System follows your operating system setting.")}</p>
+              <label className="fld"><span>{t("language.label")}</span>
+                <select className="select" value={language} onChange={(event) => setLanguage(event.target.value)}>
+                  {availableLanguages().map((lang) => (
+                    <option key={lang} value={lang}>{languageNativeName(lang)}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="segmented" role="radiogroup" aria-label={t("Theme")}>
+                {THEMES.map((option) => (
+                  <button
+                    key={option.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={theme === option.key}
+                    className={theme === option.key ? "active" : ""}
+                    onClick={() => chooseTheme(option.key)}
+                  >
+                    <Icon name={option.icon} className="sm" />{t(option.label)}
+                  </button>
+                ))}
+              </div>
+              {appMode && <label className="extchk">
+                <input type="checkbox" checked={!appMode.servicesHidden} onChange={(event) => void showServices(event.target.checked)} />
+                <span>{t("Show Services in the sidebar")}</span>
+              </label>}
+              {servicesSettingErr && <p className="modal-err" role="alert">{t(servicesSettingErr)}</p>}
+            </div>
+          </section>
+<section className="settings-card update-settings">
+            <header><Icon name="import" className="sm" /><h2>{t("Updates")}</h2></header>
+            <div className="card-body">
+            <div className="settings-row"><span>{t("Installed version")}</span><strong className="mono">{appVersion || desktopUpdate?.currentVersion || "—"}</strong></div>
+            {desktopUpdateResultSummary && (
+              <div
+                className={`update-last-result ${desktopUpdateResultSummary.tone}`}
+                role={desktopUpdateResultSummary.tone === "success" ? "status" : "alert"}
+              >
+                <strong>{t(desktopUpdateResultSummary.title)}</strong>
+                <span>{t(desktopUpdateResultSummary.detail)}</span>
+              </div>
+            )}
+            {desktopUpdate?.state === "upToDate" && <p role="status">{t("AliasMode is up to date.")}</p>}
+            {desktopUpdate?.state === "available" && (
+              <>
+                <p role="status">{t("Version {version} is ready. Active browsers will be saved and closed.", { version: desktopUpdate.version })}</p>
+                <UpdateHighlights version={desktopUpdate.version} highlights={desktopUpdate.highlights} />
+              </>
+            )}
+            {!desktopUpdate && !desktopUpdateChecking && <p>{t("AliasMode checks for updates when it starts.")}</p>}
+            {desktopUpdateProgress && <DesktopUpdateProgressView progress={desktopUpdateProgress} />}
+            {desktopUpdateErr && <div className="modal-err" role="alert">{t(desktopUpdateErr)}</div>}
+            <div className="update-actions">
+              <button className="btn" type="button" disabled={desktopUpdateChecking || desktopUpdateInstalling} onClick={() => void checkDesktopUpdate(true)}>
+                <Icon name="refresh" className="sm" />{desktopUpdateChecking ? t("Checking…") : t("Check for updates")}
+              </button>
+              {desktopUpdate?.state === "available" && (
+                <button className="btn primary" type="button" disabled={desktopUpdateChecking || desktopUpdateInstalling} onClick={() => void installDesktopUpdate()}>
+                  {desktopUpdateInstalling ? t("Updating…") : t("Update now")}
+                </button>
+              )}
+            </div>
+            </div>
+          </section>
+{closeToTray && (
+            <section className="settings-card">
+              <header><Icon name="settings" className="sm" /><h2>{t("When the window closes")}</h2></header>
+              <div className="card-body">
+                <div className="settings-row">
+                  <span>{t("Keep AliasMode running in the tray so schedules and scripts continue.")}</span>
+                  <select className="select" value={closeToTray} onChange={(e) => void changeCloseToTray(e.target.value as "ask" | "tray" | "quit")}>
+                    <option value="ask">{t("Ask me")}</option>
+                    <option value="tray">{t("Keep running in the tray")}</option>
+                    <option value="quit">{t("Quit")}</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+          )}
+            </>
+          )}
           {settingsTab === "account" && (
             <>
               <h2 className="sect-title">{t("Account information")}</h2>
@@ -4745,6 +4836,45 @@ function App() {
             </div>
           </section>
 
+          <section className="settings-card">
+            <header><Icon name={isCloudMode ? "laptop" : "cloud"} className="sm" /><h2>{t("Switch mode")}</h2></header>
+            <div className="card-body settings-mode">
+              <p>{isCloudMode ? t("Local mode keeps this installation offline from AliasMode Cloud.") : t("Cloud mode requires an account and does not upload Local profiles automatically.")}</p>
+              <button className="btn" type="button" disabled={modeBusy || desktopUpdateInstalling} onClick={() => requestModeSwitch(isCloudMode ? "local" : "cloud")}>
+                <Icon name={isCloudMode ? "laptop" : "cloud"} className="sm" />
+                {t("Switch to {target}", { target: isCloudMode ? t("Local") : t("Cloud") })}
+              </button>
+            </div>
+          </section>
+            </>
+          )}
+          {settingsTab === "team" && (
+            <>
+              <h2 className="sect-title">{isCloudMode ? t("Team and folder access") : t("Workspace")}</h2>
+{isCloudMode && <TeamSettings team={team} setTeam={setTeam} reload={loadTeam} loading={teamBusy} loadError={teamErr} flash={flash}
+            viewer={{ accountId: cloudAuth?.user?.id, role: cloudAuth?.workspace?.role ?? "member", workspaceName: cloudAuth?.workspace?.name ?? t("Cloud workspace") }} />}
+<section className="settings-card">
+            <header><Icon name="folders" className="sm" /><h2>{isCloudMode ? t("Join another workspace") : t("Workspace")}</h2></header>
+            <div className="card-body">
+            {isCloudMode ? (
+              <>
+                <form className="team-code" onSubmit={(event) => { event.preventDefault(); void acceptInvitation(); }}>
+                  <input className="input" aria-label={t("Invitation code")} placeholder={t("Paste invitation code")} value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} />
+                  <button className="btn primary" type="submit" disabled={authBusy || !invitationCode.trim()}>{t("Accept")}</button>
+                </form>
+                <p className="hint">{t("Paste the code from your invitation email. It works only for the email you signed in with.")}</p>
+                {authNotice && <p className="hint" role="status">{t(authNotice)}</p>}
+                {authErr && <p className="modal-err" role="alert">{t(authErr)}</p>}
+              </>
+            ) : <p>{t("Local mode has no Cloud workspace.")}</p>}
+            </div>
+          </section>
+          
+            </>
+          )}
+          {settingsTab === "developer" && (
+            <>
+              <h2 className="sect-title">{t("Developer")}</h2>
           {isCloudMode && cloudAuth?.authenticated && (
             <section className="settings-card remote-mcp-settings">
               <header>
@@ -4804,129 +4934,6 @@ function App() {
             </section>
           )}
 
-<section className="settings-card">
-            <header><Icon name="sun" className="sm" /><h2>{t("Appearance")}</h2></header>
-            <div className="card-body">
-              <p>{t("Choose how AliasMode looks. System follows your operating system setting.")}</p>
-              <label className="fld"><span>{t("language.label")}</span>
-                <select className="select" value={language} onChange={(event) => setLanguage(event.target.value)}>
-                  {availableLanguages().map((lang) => (
-                    <option key={lang} value={lang}>{languageNativeName(lang)}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="segmented" role="radiogroup" aria-label={t("Theme")}>
-                {THEMES.map((option) => (
-                  <button
-                    key={option.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={theme === option.key}
-                    className={theme === option.key ? "active" : ""}
-                    onClick={() => chooseTheme(option.key)}
-                  >
-                    <Icon name={option.icon} className="sm" />{t(option.label)}
-                  </button>
-                ))}
-              </div>
-              {appMode && <label className="extchk">
-                <input type="checkbox" checked={!appMode.servicesHidden} onChange={(event) => void showServices(event.target.checked)} />
-                <span>{t("Show Services in the sidebar")}</span>
-              </label>}
-              {servicesSettingErr && <p className="modal-err" role="alert">{t(servicesSettingErr)}</p>}
-            </div>
-          </section>
-          <section className="settings-card">
-            <header><Icon name={isCloudMode ? "laptop" : "cloud"} className="sm" /><h2>{t("Switch mode")}</h2></header>
-            <div className="card-body settings-mode">
-              <p>{isCloudMode ? t("Local mode keeps this installation offline from AliasMode Cloud.") : t("Cloud mode requires an account and does not upload Local profiles automatically.")}</p>
-              <button className="btn" type="button" disabled={modeBusy || desktopUpdateInstalling} onClick={() => requestModeSwitch(isCloudMode ? "local" : "cloud")}>
-                <Icon name={isCloudMode ? "laptop" : "cloud"} className="sm" />
-                {t("Switch to {target}", { target: isCloudMode ? t("Local") : t("Cloud") })}
-              </button>
-            </div>
-          </section>
-          
-            </>
-          )}
-          {settingsTab === "team" && (
-            <>
-              <h2 className="sect-title">{isCloudMode ? t("Team and folder access") : t("Workspace")}</h2>
-{isCloudMode && <TeamSettings team={team} setTeam={setTeam} reload={loadTeam} loading={teamBusy} loadError={teamErr} flash={flash}
-            viewer={{ accountId: cloudAuth?.user?.id, role: cloudAuth?.workspace?.role ?? "member", workspaceName: cloudAuth?.workspace?.name ?? t("Cloud workspace") }} />}
-<section className="settings-card">
-            <header><Icon name="folders" className="sm" /><h2>{isCloudMode ? t("Join another workspace") : t("Workspace")}</h2></header>
-            <div className="card-body">
-            {isCloudMode ? (
-              <>
-                <form className="team-code" onSubmit={(event) => { event.preventDefault(); void acceptInvitation(); }}>
-                  <input className="input" aria-label={t("Invitation code")} placeholder={t("Paste invitation code")} value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} />
-                  <button className="btn primary" type="submit" disabled={authBusy || !invitationCode.trim()}>{t("Accept")}</button>
-                </form>
-                <p className="hint">{t("Paste the code from your invitation email. It works only for the email you signed in with.")}</p>
-                {authNotice && <p className="hint" role="status">{t(authNotice)}</p>}
-                {authErr && <p className="modal-err" role="alert">{t(authErr)}</p>}
-              </>
-            ) : <p>{t("Local mode has no Cloud workspace.")}</p>}
-            </div>
-          </section>
-          
-            </>
-          )}
-          {settingsTab === "advanced" && (
-            <>
-              <h2 className="sect-title">{t("Updates and diagnostics")}</h2>
-{closeToTray && (
-            <section className="settings-card">
-              <header><Icon name="settings" className="sm" /><h2>{t("When the window closes")}</h2></header>
-              <div className="card-body">
-                <div className="settings-row">
-                  <span>{t("Keep AliasMode running in the tray so schedules and scripts continue.")}</span>
-                  <select className="select" value={closeToTray} onChange={(e) => void changeCloseToTray(e.target.value as "ask" | "tray" | "quit")}>
-                    <option value="ask">{t("Ask me")}</option>
-                    <option value="tray">{t("Keep running in the tray")}</option>
-                    <option value="quit">{t("Quit")}</option>
-                  </select>
-                </div>
-              </div>
-            </section>
-          )}
-<section className="settings-card update-settings">
-            <header><Icon name="import" className="sm" /><h2>{t("Updates")}</h2></header>
-            <div className="card-body">
-            <div className="settings-row"><span>{t("Installed version")}</span><strong className="mono">{appVersion || desktopUpdate?.currentVersion || "—"}</strong></div>
-            {desktopUpdateResultSummary && (
-              <div
-                className={`update-last-result ${desktopUpdateResultSummary.tone}`}
-                role={desktopUpdateResultSummary.tone === "success" ? "status" : "alert"}
-              >
-                <strong>{t(desktopUpdateResultSummary.title)}</strong>
-                <span>{t(desktopUpdateResultSummary.detail)}</span>
-              </div>
-            )}
-            {desktopUpdate?.state === "upToDate" && <p role="status">{t("AliasMode is up to date.")}</p>}
-            {desktopUpdate?.state === "available" && (
-              <>
-                <p role="status">{t("Version {version} is ready. Active browsers will be saved and closed.", { version: desktopUpdate.version })}</p>
-                <UpdateHighlights version={desktopUpdate.version} highlights={desktopUpdate.highlights} />
-              </>
-            )}
-            {!desktopUpdate && !desktopUpdateChecking && <p>{t("AliasMode checks for updates when it starts.")}</p>}
-            {desktopUpdateProgress && <DesktopUpdateProgressView progress={desktopUpdateProgress} />}
-            {desktopUpdateErr && <div className="modal-err" role="alert">{t(desktopUpdateErr)}</div>}
-            <div className="update-actions">
-              <button className="btn" type="button" disabled={desktopUpdateChecking || desktopUpdateInstalling} onClick={() => void checkDesktopUpdate(true)}>
-                <Icon name="refresh" className="sm" />{desktopUpdateChecking ? t("Checking…") : t("Check for updates")}
-              </button>
-              {desktopUpdate?.state === "available" && (
-                <button className="btn primary" type="button" disabled={desktopUpdateChecking || desktopUpdateInstalling} onClick={() => void installDesktopUpdate()}>
-                  {desktopUpdateInstalling ? t("Updating…") : t("Update now")}
-                </button>
-              )}
-            </div>
-            </div>
-          </section>
-          
 {isCloudMode && (
             <section className="settings-card diagnostics-section">
               <header>
@@ -4968,15 +4975,10 @@ function App() {
               {logDir && <p className="cardnote">{t("File")}: {logDir}</p>}
             </div>
           </section>
-          
             </>
           )}
           {modeErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{t(modeErr)}</div>}
         </div>
-        <footer className="pagefoot">
-          <span className="spacer" />
-          <button className="btn primary" type="button" onClick={() => setView("profiles")}>{t("Done")}</button>
-        </footer>
       </div>
       ) : null}
       </div>
@@ -5425,25 +5427,33 @@ function App() {
                   {editForm.locale && localeTimezoneMismatch(editForm.locale, editForm.timezone ?? "") && (
                     <p className="hint">{t("This language does not match the timezone's country. Use “Set timezone and language from proxy” to match them.")}</p>
                   )}
-                  <div className="fld-row">
-                    <CopyField label={t("Username")} value={editForm.username ?? ""} onChange={(value) => setEF("username", value)} />
-                    <CopyField label={t("Password")} value={editForm.password ?? ""} onChange={(value) => setEF("password", value)} />
-                  </div>
-                  <div className="fld-row">
-                    <CopyField label={t("Email")} value={editForm.email ?? ""} onChange={(value) => setEF("email", value)} />
-                    <CopyField label={t("Email password")} value={editForm.emailPassword ?? ""} onChange={(value) => setEF("emailPassword", value)} />
-                  </div>
-                  <CopyField label={t("2FA secret")} value={editForm.twofa ?? ""} onChange={(value) => setEF("twofa", value)} />
-                  {!isCloudMode && editTotp && (
-                    <div className="authrow">
-                      <span className="authlabel">{t("Authenticator")}</span>
-                      <span className="authcode">{editTotp.code.slice(0, 3)} {editTotp.code.slice(3)}</span>
-                      <span className="authsecs" title={t("seconds until it refreshes")}>{editTotp.secs}s</span>
-                      <button className="btn xs" onClick={() => navigator.clipboard?.writeText(editTotp.code)}>
-                        <Icon name="copy" className="sm" />Copy
-                      </button>
+                  <details className="fingerprint-settings" open={editCredsOpen} onToggle={(event) => setEditCredsOpen(event.currentTarget.open)}>
+                    <summary>
+                      <span>{t("Account credentials")}</span>
+                      <span className="automatic-badge">{t("Optional")}</span>
+                    </summary>
+                    <div className="proxy-settings">
+                    <div className="fld-row">
+                      <CopyField label={t("Username")} value={editForm.username ?? ""} onChange={(value) => setEF("username", value)} />
+                      <CopyField label={t("Password")} value={editForm.password ?? ""} onChange={(value) => setEF("password", value)} />
                     </div>
-                  )}
+                    <div className="fld-row">
+                      <CopyField label={t("Email")} value={editForm.email ?? ""} onChange={(value) => setEF("email", value)} />
+                      <CopyField label={t("Email password")} value={editForm.emailPassword ?? ""} onChange={(value) => setEF("emailPassword", value)} />
+                    </div>
+                    <CopyField label={t("2FA secret")} value={editForm.twofa ?? ""} onChange={(value) => setEF("twofa", value)} />
+                    {!isCloudMode && editTotp && (
+                      <div className="authrow">
+                        <span className="authlabel">{t("Authenticator")}</span>
+                        <span className="authcode">{editTotp.code.slice(0, 3)} {editTotp.code.slice(3)}</span>
+                        <span className="authsecs" title={t("seconds until it refreshes")}>{editTotp.secs}s</span>
+                        <button className="btn xs" onClick={() => navigator.clipboard?.writeText(editTotp.code)}>
+                          <Icon name="copy" className="sm" />Copy
+                        </button>
+                      </div>
+                    )}
+                    </div>
+                  </details>
                   {editEngine && !appMode?.legacyRemote && (
                     <FingerprintPresetPicker
                       key={editId}

@@ -913,8 +913,8 @@ test("the sidebar has one Proxies item and no Wallet or Logs item; logs open fro
   expect(sidebar).not.toContain("fetchLogs");
   expect(app).not.toContain('"store"');
   expect(app).toContain('setView("proxies");\n    void cloudStore.reload();');
-  // Settings → Advanced keeps the detailed log, in Local and Cloud mode.
-  const advanced = app.slice(app.indexOf('settingsTab === "advanced"'));
+  // Settings → Developer keeps the detailed log, in Local and Cloud mode.
+  const advanced = app.slice(app.indexOf('settingsTab === "developer"'));
   expect(advanced).toContain('{t("View detailed logs")}</button>');
   expect(advanced).toContain("fetchLogs().then(setLogView)");
 });
