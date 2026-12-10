@@ -838,6 +838,7 @@ function FingerprintPresetPicker({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const [selected, setSelected] = useState(initialSelected);
   const [name, setName] = useState(initialSelected);
   const [makeDefault, setMakeDefault] = useState(presets.find((preset) => preset.name === initialSelected)?.isDefault ?? false);
@@ -868,11 +869,21 @@ function FingerprintPresetPicker({
   const save = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    if (presets.some((preset) => preset.name === trimmed) && !confirm(t("Replace the preset “{name}” with these settings?", { name: trimmed }))) return;
+    if (presets.some((preset) => preset.name === trimmed) && !await confirm({
+      title: t("Replace this preset?"),
+      message: t("Replace the preset “{name}” with these settings?", { name: trimmed }),
+      confirmLabel: t("Replace"),
+      danger: true,
+    })) return;
     if (await run(() => saveFingerprintPreset({ name: trimmed, settings: currentSettings(), isDefault: makeDefault }))) setSelected(trimmed);
   };
   const remove = async () => {
-    if (!selected || !confirm(t("Delete the preset “{name}”? Profiles that used it keep their settings.", { name: selected }))) return;
+    if (!selected || !await confirm({
+      title: t("Delete this preset?"),
+      message: t("Delete the preset “{name}”? Profiles that used it keep their settings.", { name: selected }),
+      confirmLabel: t("Delete"),
+      danger: true,
+    })) return;
     if (await run(() => deleteFingerprintPreset(selected))) {
       setSelected("");
       setName("");
@@ -1360,6 +1371,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
 
 function App() {
   const { t, language, setLanguage } = useTranslation();
+  const confirm = useConfirm();
   const [profiles, setProfiles] = useState<UiProfile[]>([]);
   const [registeredGroups, setRegisteredGroups] = useState<string[]>([]);
   const [localFolders, setLocalFolders] = useState<FolderInfo[]>([]);
@@ -1827,7 +1839,12 @@ function App() {
 
   const disableRemoteMcp = async () => {
     if (remoteMcp.state !== "active" || !remoteMcp.connectorId) return;
-    if (!window.confirm("Disable this Remote MCP connection? Connected clients will stop working.")) return;
+    if (!await confirm({
+      title: t("Disable Remote MCP?"),
+      message: t("Disable this Remote MCP connection? Connected clients will stop working."),
+      confirmLabel: t("Disable"),
+      danger: true,
+    })) return;
     await runRemoteMcpTask(async () => {
       setRemoteMcp({ state: "loading" });
       setRemoteMcpTokenVisible(false);
@@ -1843,7 +1860,12 @@ function App() {
 
   const regenerateRemoteMcp = async () => {
     if (remoteMcp.state !== "active" || !remoteMcp.connectorId) return;
-    if (!window.confirm("Generate a new Remote MCP access key? Existing clients will disconnect.")) return;
+    if (!await confirm({
+      title: t("Generate a new access key?"),
+      message: t("Generate a new Remote MCP access key? Existing clients will disconnect."),
+      confirmLabel: t("Generate key"),
+      danger: true,
+    })) return;
     await runRemoteMcpTask(async () => {
       setRemoteMcp({ state: "loading" });
       setRemoteMcpTokenVisible(false);
@@ -2632,9 +2654,15 @@ function App() {
   const deleteSelected = async () => {
     const ids = [...selected];
     if (ids.length === 0 || deleteInFlight.current) return;
-    if (!confirm(appMode?.legacyRemote
-      ? `Delete ${ids.length} profile(s)? This removes them from the roster (and any saved session). This can't be undone.`
-      : `Move all ${ids.length.toLocaleString()} selected profiles to Trash? This includes every selected page. You can restore them with their saved data.`)) return;
+    if (!await confirm({
+      title: appMode?.legacyRemote ? t("Delete profiles?") : t("Move profiles to Trash?"),
+      message: appMode?.legacyRemote
+        ? `Delete ${ids.length} profile(s)? This removes them from the roster (and any saved session). This can't be undone.`
+        : `Move all ${ids.length.toLocaleString()} selected profiles to Trash? This includes every selected page. You can restore them with their saved data.`,
+      confirmLabel: appMode?.legacyRemote ? t("Delete") : t("Move to Trash"),
+      danger: true,
+    })) return;
+    if (deleteInFlight.current) return;
     deleteInFlight.current = true;
     setDeleting(true);
     setActionErr(null);
@@ -2696,20 +2724,28 @@ function App() {
    * A session Cloud refused is kept encrypted here. Restoring writes it back as
    * the profile's current session, replacing the logins Cloud holds now.
    */
-  const restoreSession = (profile: UiProfile) => {
+  const restoreSession = async (profile: UiProfile) => {
     const savedAt = profile.parkedSession
       ? new Date(profile.parkedSession.savedAt).toLocaleString()
       : "";
-    if (!confirm(
-      `Restore the session saved on this device for ${profile.name} (${savedAt})?\n\n` +
-      "Its cookies and logins replace the ones Cloud has for this profile. " +
-      "Everything else keeps its current Cloud values.",
-    )) return;
+    if (!await confirm({
+      title: t("Restore the saved session?"),
+      message: `Restore the session saved on this device for ${profile.name} (${savedAt})?\n\n` +
+        "Its cookies and logins replace the ones Cloud has for this profile. " +
+        "Everything else keeps its current Cloud values.",
+      confirmLabel: t("Restore session"),
+      danger: true,
+    })) return;
     void act(profile.id, restoreParkedSession);
   };
 
-  const startNewIdentity = (profile: UiProfile) => {
-    if (!confirm(t("Start a new identity? This deletes this profile's cookies, logins, history, bookmarks, saved passwords and add-ons installed inside the browser, and gives it a new fingerprint. A Cloud profile is reset on every computer: other computers finish the reset when they next open it. Extensions assigned in AliasMode stay."))) return;
+  const startNewIdentity = async (profile: UiProfile) => {
+    if (!await confirm({
+      title: t("Start a new identity?"),
+      message: t("Start a new identity? This deletes this profile's cookies, logins, history, bookmarks, saved passwords and add-ons installed inside the browser, and gives it a new fingerprint. A Cloud profile is reset on every computer: other computers finish the reset when they next open it. Extensions assigned in AliasMode stay."),
+      confirmLabel: t("Start new identity"),
+      danger: true,
+    })) return;
     void act(profile.id, newProfileIdentity);
   };
 
@@ -3073,7 +3109,12 @@ function App() {
     }
   };
   const refreshEditedTimezone = async () => {
-    if (!editId || editProxyChanged || timezoneBusy || editSaving || editForm.proxyError || editLive || !confirm(t(FINGERPRINT_EDIT_WARNING))) return;
+    if (!editId || editProxyChanged || timezoneBusy || editSaving || editForm.proxyError || editLive) return;
+    if (!await confirm({
+      title: t("Save fingerprint changes?"),
+      message: t(FINGERPRINT_EDIT_WARNING),
+      confirmLabel: t("Save changes"),
+    })) return;
     const id = editId;
     const generation = editProxyCheckGeneration.current;
     setTimezoneBusy(true);
@@ -3095,7 +3136,11 @@ function App() {
     const fingerprintEdits = Object.fromEntries(Object.entries(editInitialFingerprint)
       .filter(([key, value]) => editForm[key] !== value)
       .map(([key]) => [key, editForm[key] ?? ""]));
-    if (Object.keys(fingerprintEdits).length && !confirm(t(FINGERPRINT_EDIT_WARNING))) return;
+    if (Object.keys(fingerprintEdits).length && !await confirm({
+      title: t("Save fingerprint changes?"),
+      message: t(FINGERPRINT_EDIT_WARNING),
+      confirmLabel: t("Save changes"),
+    })) return;
     setEditSaving(true);
     setEditErr(null);
     try {
@@ -3129,11 +3174,13 @@ function App() {
     if (!editId || !editMobile) return;
     const platform = editMobile.platform === "macos" ? "macOS" : "Windows";
     const screenNote = editMobile.screenChanged ? ` Its mobile-sized screen will become ${editMobile.resolution}.` : " Its existing desktop-sized screen will be kept.";
-    if (!confirm(
-      `Convert this imported mobile persona to a stable ${platform} desktop persona?\n\n` +
-      `Cookies, login/session, credentials, proxy, timezone, fingerprint seed, tags and extensions are preserved.${screenNote}\n\n` +
-      "The website may treat the first launch as a new desktop device and request verification. Other unsaved edits in this dialog are not included.",
-    )) return;
+    if (!await confirm({
+      title: t("Convert to a desktop persona?"),
+      message: `Convert this imported mobile persona to a stable ${platform} desktop persona?\n\n` +
+        `Cookies, login/session, credentials, proxy, timezone, fingerprint seed, tags and extensions are preserved.${screenNote}\n\n` +
+        "The website may treat the first launch as a new desktop device and request verification. Other unsaved edits in this dialog are not included.",
+      confirmLabel: t("Convert"),
+    })) return;
     setEditSaving(true);
     setEditErr(null);
     try {
@@ -3155,12 +3202,15 @@ function App() {
     setGroupDefaultExts((ids) => (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]));
   const applyGroupExtensionDefault = async () => {
     if (!groupDefaultName) return;
-    if (!confirm(
-      `Apply this extension default to “${groupDefaultName}”?\n\n` +
-      `This replaces extension assignments on ${groupDefaultProfileCount} current profile(s). ` +
-      "New and moved profiles inherit this selection. Individual profile edits can differ later. " +
-      "Reopen browsers to apply the change.",
-    )) return;
+    if (!await confirm({
+      title: t("Apply this extension default?"),
+      message: `Apply this extension default to “${groupDefaultName}”?\n\n` +
+        `This replaces extension assignments on ${groupDefaultProfileCount} current profile(s). ` +
+        "New and moved profiles inherit this selection. Individual profile edits can differ later. " +
+        "Reopen browsers to apply the change.",
+      confirmLabel: t("Apply"),
+      danger: true,
+    })) return;
     setGroupDefaultBusy(true);
     setExtErr(null);
     try {
@@ -3210,7 +3260,12 @@ function App() {
     const message = isCloudMode
       ? `Remove extension "${name}" from this device? Cloud assignments remain and will show as not installed here.`
       : `Remove extension "${name}"? It will be unassigned from all profiles.`;
-    if (!confirm(message)) return;
+    if (!await confirm({
+      title: t("Remove this extension?"),
+      message,
+      confirmLabel: t("Remove"),
+      danger: true,
+    })) return;
     setExtErr(null);
     try {
       const r = await removeExtension(id);
@@ -3281,7 +3336,11 @@ function App() {
       .map((id) => profiles.find((p) => p.id === id))
       .filter((p): p is UiProfile => !!p && !p.mobilePersona);
     if (!preset || !targets.length) return;
-    if (!confirm(t("Apply the fingerprint preset “{name}” to {count} selected profiles? Open browsers keep their current fingerprint until they restart. Changing fingerprint settings can make a profile easier to detect or trigger account verification.", { name: preset.name, count: targets.length }))) return;
+    if (!await confirm({
+      title: t("Apply this fingerprint preset?"),
+      message: t("Apply the fingerprint preset “{name}” to {count} selected profiles? Open browsers keep their current fingerprint until they restart. Changing fingerprint settings can make a profile easier to detect or trigger account verification.", { name: preset.name, count: targets.length }),
+      confirmLabel: t("Apply"),
+    })) return;
     setActionErr(null);
     setBusy((b) => { const n = { ...b }; targets.forEach((p) => (n[p.id] = true)); return n; });
     const issues: string[] = [];
@@ -3307,10 +3366,12 @@ function App() {
   const convertSelectedMobile = async () => {
     const ids = [...selected].filter((id) => profiles.find((p) => p.id === id)?.mobilePersona);
     if (!ids.length) return;
-    if (!confirm(
-      `Convert ${ids.length} selected mobile persona(s) to stable desktop personas?\n\n` +
-      "Account data, sessions, proxies, timezones and fingerprint seeds are preserved. Android keeps the Windows desktop family used by older AliasMode; iPhone/iPad keeps macOS. A website may request device verification on first launch.",
-    )) return;
+    if (!await confirm({
+      title: t("Convert to desktop personas?"),
+      message: `Convert ${ids.length} selected mobile persona(s) to stable desktop personas?\n\n` +
+        "Account data, sessions, proxies, timezones and fingerprint seeds are preserved. Android keeps the Windows desktop family used by older AliasMode; iPhone/iPad keeps macOS. A website may request device verification on first launch.",
+      confirmLabel: t("Convert"),
+    })) return;
     setActionErr(null);
     setBusy((b) => { const n = { ...b }; ids.forEach((id) => (n[id] = true)); return n; });
     const failed: string[] = [];
@@ -3444,7 +3505,12 @@ function App() {
     const prompt = isCloudMode
       ? `Permanently delete folder "${g}"? Only an empty folder can be deleted.`
       : `Delete group "${g}"?${n ? ` Its ${n} profile(s) move to Ungrouped (not deleted).` : ""}`;
-    if (!confirm(prompt)) return;
+    if (!await confirm({
+      title: isCloudMode ? t("Delete this folder?") : t("Delete this group?"),
+      message: prompt,
+      confirmLabel: t("Delete"),
+      danger: true,
+    })) return;
     setActionErr(null);
     try {
       const r = isCloudMode

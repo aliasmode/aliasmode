@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "./i18n.tsx";
+import { useConfirm } from "./confirm.tsx";
 import { Markdown } from "./markdown.tsx";
 import { WalletPanel, formatUsd } from "./store.tsx";
 import {
@@ -215,6 +216,8 @@ export const AGENT_FINISHED_EVENT = "aliasmode-agent-finished";
 
 /** Agent state shared by the full page and the side panel, so both show the same chat and draft. */
 function useAgentController(visible: boolean) {
+  const { t } = useTranslation();
+  const confirm = useConfirm();
   const [settings, setSettings] = useState<AgentSettingsView | null>(null);
   const [conversations, setConversations] = useState<AgentConversationSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -292,8 +295,8 @@ function useAgentController(visible: boolean) {
   return {
     settings, setSettings, conversations, selectedId, conversation, usage, loadUsage, composer, setComposer, busy, error,
     focusKey, focus, running, anyRunning, open, newChat,
-    remove: (id: string, question: string) => {
-      if (!confirm(question)) return;
+    remove: async (id: string, question: string) => {
+      if (!await confirm({ title: t("Delete this chat?"), message: question, confirmLabel: t("Delete"), danger: true })) return;
       void act(async () => {
         await deleteAgentConversation(id);
         setConversations((list) => list.filter((item) => item.id !== id));

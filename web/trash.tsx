@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "./i18n.tsx";
+import { useConfirm } from "./confirm.tsx";
 import { folderScope, type FolderInfo } from "../folders.ts";
 import type { TrashMutationResult, TrashProfileView } from "../proxy-tools-types.ts";
 import { proxyResultPage } from "./proxies.tsx";
@@ -19,6 +20,7 @@ async function trashJson(response: Response): Promise<any> {
 
 export function TrashPage({ active, onChanged, folderTree = [] }: { active: boolean; onChanged: () => Promise<void>; folderTree?: FolderInfo[] }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const [profiles, setProfiles] = useState<TrashProfileView[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -66,7 +68,15 @@ export function TrashPage({ active, onChanged, folderTree = [] }: { active: bool
 
   const mutate = async (action: "restore" | "purge", targets = chosen) => {
     if (controller.current || !targets.length) return;
-    if (action === "purge" && !confirm(t("Permanently delete {count} profiles and their saved data? This cannot be undone.", { count: targets.length }))) return;
+    if (action === "purge") {
+      const confirmed = await confirm({
+        title: t("Delete permanently?"),
+        message: t("Permanently delete {count} profiles and their saved data? This cannot be undone.", { count: targets.length }),
+        confirmLabel: t("Delete permanently"),
+        danger: true,
+      });
+      if (!confirmed || controller.current) return;
+    }
     const current = new AbortController(); controller.current = current;
     setBusy(action); setError("");
     setNotice(t(action === "restore" ? "Restoring {count} profiles…" : "Permanently deleting {count} profiles…", { count: targets.length.toLocaleString() }));

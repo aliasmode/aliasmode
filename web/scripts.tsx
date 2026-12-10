@@ -10,6 +10,7 @@ import type { ScriptRun } from "../scripts.ts";
 import type { PythonRuntimeStatus } from "../python-runtime.ts";
 import type { ScheduleState, UiProfile } from "./api.ts";
 import { useTranslation } from "./i18n.tsx";
+import { useConfirm } from "./confirm.tsx";
 import { AGENT_FINISHED_EVENT, Glyph } from "./agent.tsx";
 import {
   createScript,
@@ -170,6 +171,7 @@ function PythonRuntimeNote({ status, onDownload }: { status: PythonRuntimeStatus
 
 export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: () => void; onAskAgent: (prompt: string, send?: boolean) => void; profiles: UiProfile[] }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
   const [script, setScript] = useState<ScriptRecord | null>(null);
   const [tab, setTab] = useState<ScriptsTab>("mine");
@@ -282,7 +284,12 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
   const remove = async () => {
     if (!script) return;
     const alsoUnpublishes = script.publishedRevision !== null && script.publishedRevision !== undefined;
-    if (!window.confirm(t("Delete {name}?", { name: script.name }) + (alsoUnpublishes ? t(" This also removes its public listing.") : ""))) return;
+    if (!await confirm({
+      title: t("Delete this script?"),
+      message: t("Delete {name}?", { name: script.name }) + (alsoUnpublishes ? t(" This also removes its public listing.") : ""),
+      confirmLabel: t("Delete"),
+      danger: true,
+    })) return;
     setBusy(true);
     setError(null);
     try {
@@ -538,6 +545,7 @@ const NEW_SCHEDULE: ScheduleForm = { name: "", scriptId: "", profileIds: [], inp
 
 function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSummary[]; profiles: UiProfile[]; onAskAgent: (prompt: string, send?: boolean) => void }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const [state, setState] = useState<ScheduleState>({ jobs: [], history: [], onOpen: {} });
   const [form, setForm] = useState<ScheduleForm | null>(null);
   const [filter, setFilter] = useState("");
@@ -637,7 +645,7 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
           <div className="script-actions">
             <button className="btn" type="button" disabled={busy} onClick={() => edit(job)}>{t("Edit")}</button>
             <button className="btn" type="button" disabled={busy} onClick={() => void run(() => saveSchedule({ ...job, enabled: !job.enabled }, job.id))}>{job.enabled ? t("Turn off") : t("Turn on")}</button>
-            <button className="btn danger" type="button" disabled={busy} onClick={() => { if (window.confirm(t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }))) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
+            <button className="btn danger" type="button" disabled={busy} onClick={async () => { if (await confirm({ title: t("Delete this schedule?"), message: t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }), confirmLabel: t("Delete"), danger: true })) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
           </div>
         </div>
       ))}
