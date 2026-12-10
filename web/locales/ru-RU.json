@@ -906,5 +906,20 @@
   "skipped: profile closed": "пропущено: профиль закрыт",
   "Official": "Официальный",
   "Ask AI to fix this script": "Попросить ИИ исправить этот скрипт",
-  "Less safe on strict sites like Amazon, Nike and Google.": "Менее безопасно на строгих сайтах, таких как Amazon, Nike и Google."
+  "Less safe on strict sites like Amazon, Nike and Google.": "Менее безопасно на строгих сайтах, таких как Amazon, Nike и Google.",
+  "Replace the preset “{name}” with these settings?": "Заменить пресет «{name}» этими настройками?",
+  "Delete the preset “{name}”? Profiles that used it keep their settings.": "Удалить пресет «{name}»? Профили, которые его использовали, сохранят свои настройки.",
+  "Fingerprint preset": "Пресет отпечатка",
+  "No preset": "Без пресета",
+  "No presets saved yet": "Сохранённых пресетов пока нет",
+  "default": "по умолчанию",
+  "Preset name": "Название пресета",
+  "Default for new profiles": "По умолчанию для новых профилей",
+  "Save as preset": "Сохранить как пресет",
+  "A preset stores screen, operating system, timezone, language, CPU and save proxy traffic. Blank settings stay automatic. Each profile keeps its own fingerprint seed.": "Пресет хранит экран, операционную систему, часовой пояс, язык, процессор и экономию трафика прокси. Пустые настройки остаются автоматическими. У каждого профиля остаётся собственное зерно отпечатка.",
+  "Apply the fingerprint preset “{name}” to {count} selected profiles? Open browsers keep their current fingerprint until they restart. Changing fingerprint settings can make a profile easier to detect or trigger account verification.": "Применить пресет отпечатка «{name}» к выбранным профилям ({count})? Открытые браузеры сохранят текущий отпечаток до перезапуска. Смена настроек отпечатка может сделать профиль заметнее или вызвать проверку аккаунта.",
+  "Preset applied to {count} profiles. Open browsers use it after they restart.": "Пресет применён к профилям: {count}. Открытые браузеры используют его после перезапуска.",
+  "Preset": "Пресет",
+  "Fingerprint preset for the selected profiles": "Пресет отпечатка для выбранных профилей",
+  "Apply": "Применить"
 }

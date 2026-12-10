@@ -2,27 +2,40 @@ import { test, expect } from "bun:test";
 import { availableLanguages, detectLanguage, languageNativeName, translate } from "./i18n.tsx";
 import enUS from "./locales/en-US.json";
 import zhCN from "./locales/zh-CN.json";
+import zhTW from "./locales/zh-TW.json";
 
 const tables = {
   "en-US": enUS as Record<string, string>,
   "zh-CN": zhCN as Record<string, string>,
+  "zh-TW": zhTW as Record<string, string>,
 };
 
 // Keys are the English source strings, so en-US only carries the keys whose
 // value differs from the key. Every translated key must still exist in the UI
 // source, or the translation is dead.
-test("every zh-CN key is an English string used in the web source", async () => {
+test("every zh-CN and zh-TW key is an English string used in the web source", async () => {
   const sources = await Promise.all(
     ["app.tsx", "proxies.tsx", "scripts.tsx", "trash.tsx", "proxy-offer.tsx", "store.tsx", "services.tsx", "agent.tsx", "support.tsx", "markdown.tsx", "desktop-update-result.ts"]
       .map((file) => Bun.file(new URL(`./${file}`, import.meta.url)).text()),
   );
   const source = sources.join("\n");
-  const stale = Object.keys(tables["zh-CN"]).filter((key) => !key.startsWith("language.") && !source.includes(key));
-  expect(stale).toEqual([]);
+  for (const locale of ["zh-CN", "zh-TW"] as const) {
+    const stale = Object.keys(tables[locale]).filter((key) => !key.startsWith("language.") && !source.includes(key));
+    expect(stale).toEqual([]);
+  }
+});
+
+test("zh-TW has every zh-CN key and the same placeholders", () => {
+  const placeholders = (text: string) => (text.match(/\{\{?\w+\}\}?/g) ?? []).sort().join();
+  const missing = Object.keys(tables["zh-CN"]).filter((key) => !(key in tables["zh-TW"]));
+  expect(missing).toEqual([]);
+  const mismatched = Object.entries(tables["zh-TW"]).filter(([key, value]) => !key.startsWith("language.") && placeholders(key) !== placeholders(value));
+  expect(mismatched).toEqual([]);
 });
 
 test("t() returns the translation for the active language", () => {
   expect(translate(tables, "zh-CN", "Appearance")).toBe(tables["zh-CN"]!["Appearance"]!);
+  expect(translate(tables, "zh-TW", "Appearance")).toBe(tables["zh-TW"]!["Appearance"]!);
   expect(translate(tables, "en-US", "Appearance")).toBe("Appearance");
 });
 
@@ -49,15 +62,22 @@ test("t() interpolates {name} and {{name}} placeholders", () => {
 test("availableLanguages lists bundled locales with native names", () => {
   expect(availableLanguages()).toContain("en-US");
   expect(availableLanguages()).toContain("zh-CN");
+  expect(availableLanguages()).toContain("zh-TW");
   expect(languageNativeName("en-US")).toBe("English");
   expect(languageNativeName("zh-CN")).toBe("简体中文");
+  expect(languageNativeName("zh-TW")).toBe("繁體中文");
   expect(languageNativeName("xx-YY")).toBe("xx-YY");
 });
 
-test("detectLanguage matches the system language exactly, then by primary tag", () => {
-  const known = ["en-US", "zh-CN", "ru-RU"];
+test("detectLanguage matches the system language exactly, then by Chinese script/region, then by primary tag", () => {
+  const known = ["en-US", "ru-RU", "zh-CN", "zh-TW"];
   expect(detectLanguage(["zh-CN", "en"], known)).toBe("zh-CN");
+  expect(detectLanguage(["zh-TW", "en"], known)).toBe("zh-TW");
+  expect(detectLanguage(["zh-Hant", "en"], known)).toBe("zh-TW");
+  expect(detectLanguage(["zh-Hant-TW", "en"], known)).toBe("zh-TW");
+  expect(detectLanguage(["zh-HK", "en"], known)).toBe("zh-TW");
   expect(detectLanguage(["zh-Hans-CN", "en-GB"], known)).toBe("zh-CN");
+  expect(detectLanguage(["zh"], known)).toBe("zh-CN");
   expect(detectLanguage(["ru"], known)).toBe("ru-RU");
   expect(detectLanguage(["en-GB", "zh"], known)).toBe("en-US");
   expect(detectLanguage(["fr-FR", "de"], known)).toBeNull();

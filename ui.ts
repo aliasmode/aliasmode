@@ -41,6 +41,7 @@ import { buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./c
 import { waitForHostGpu } from "./host-gpu.ts";
 import { firefoxGraphicsRenderer } from "./firefox-config.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation, type FetchLike } from "./geoip.ts";
+import { creationFingerprintEdits, normalizePresetName, normalizePresetSettings } from "./fingerprint-presets.ts";
 import { localeAfterProxyExit, localeForCountry, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { parseUpdateFile, rowsToUpdates, serializeCsv, serializeAdsTxt, serializeXlsxRows, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictTimezone, parseStrictCustomNo, parseStrictCores, parseStrictSeed, decodeText, parseCookieText, cookiesForEngine } from "./parse.ts";
 import type { ProfileExport } from "./parse.ts";
@@ -1492,6 +1493,27 @@ export async function handleUiRequest(
     return handleProxyToolsRequest(req, store, launcher, options);
   }
 
+  // Fingerprint presets are settings of this computer: the same in Local, Cloud and Remote mode.
+  if (pathname === "/ui/api/fingerprint-presets" && req.method === "GET") {
+    return noStoreJson({ ok: true, presets: store.listFingerprintPresets() });
+  }
+  if ((pathname === "/ui/api/fingerprint-presets" || pathname === "/ui/api/fingerprint-presets/delete") && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    try {
+      const body = (await req.json()) as { name?: unknown; settings?: unknown; isDefault?: unknown };
+      const name = normalizePresetName(body.name);
+      if (pathname.endsWith("/delete")) {
+        if (!store.deleteFingerprintPreset(name)) return noStoreJson({ ok: false, error: "no such preset" }, 404);
+      } else {
+        store.saveFingerprintPreset({ name, settings: normalizePresetSettings(body.settings), isDefault: body.isDefault === true });
+      }
+      return noStoreJson({ ok: true, presets: store.listFingerprintPresets() });
+    } catch (error) {
+      return noStoreJson({ ok: false, error: msg(error) }, 400);
+    }
+  }
+
   if (pathname === "/ui/api/trash" || pathname.startsWith("/ui/api/trash/")) {
     if (remote) return noStoreJson({ ok: false, error: "Trash is unavailable in legacy remote mode" }, 400);
     if (req.method !== "GET") {
@@ -1588,12 +1610,17 @@ export async function handleUiRequest(
       await waitForHostGpu();
       const profile = buildNewProfile(input, (id) => !!store.getProfile(id));
       if (!options.cloudBrowser) store.applyGroupExtensionDefaults(profile, null, false);
+      // Timezone, language, CPU and save-traffic typed in the form or taken from a fingerprint preset.
+      // Validate them before the lookup; they are applied after it, so a typed value wins over the proxy's.
+      const fingerprintEdits = creationFingerprintEdits(input);
+      applyEdits(structuredClone(profile), fingerprintEdits);
       // Best-effort: match the browser clock to the proxy's exit location. A
       // failed lookup keeps the host timezone.
-      if (profile.proxy) {
+      if (profile.proxy && !("timezone" in fingerprintEdits && "locale" in fingerprintEdits)) {
         await attachTimezones([profile], options.timezoneFetch, true).catch(() => {});
         syncFirefoxTimezone(profile);
       }
+      applyEdits(profile, fingerprintEdits);
       const created = options.cloudBrowser ? await options.cloudBrowser.create(profile) : undefined;
       if (!created) store.upsertProfile(profile);
       launcher.prefetchFirefoxFontPacks?.([profile]);

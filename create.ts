@@ -43,6 +43,14 @@ export interface NewProfileInput {
   platformOs?: string;
   /** Operator-chosen serial shown in the roster and the browser window title. */
   customNo?: string;
+  /** IANA timezone that stays when the proxy changes. Empty/omitted → the proxy's or this computer's. */
+  timezone?: string;
+  /** BCP-47 language that stays when the proxy changes. Empty/omitted → automatic. */
+  locale?: string;
+  /** Processor count, e.g. "8". Empty/omitted → automatic. */
+  cores?: string;
+  /** Save proxy traffic: no images, no autoplay. */
+  blockMedia?: boolean;
 }
 
 // Realistic desktop resolutions, so each created profile gets a varied screen.

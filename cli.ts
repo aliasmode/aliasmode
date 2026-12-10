@@ -942,6 +942,37 @@ export function createCloudCrossDeviceFixtureHandler(): (request: Request) => Pr
   };
 }
 
+/**
+ * A response that makes the HTTP server drop the connection. Bun before 1.4 closes the socket for
+ * Response.error(). Bun 1.4 refuses to send status 0 and answers with an error page instead; there
+ * a body that fails before its first byte resets the connection.
+ */
+function droppedConnection(): Response {
+  if (Bun.semver.order(Bun.version, "1.4.0") < 0) return Response.error();
+  return new Response(new ReadableStream({
+    pull(controller) {
+      controller.error(new Error("Cloud fixture dropped the connection"));
+    },
+  }));
+}
+
+/**
+ * Serves a fixture handler over HTTP. Its network errors (Response.error()) drop the connection.
+ * Every answer closes its connection: fetch sends a request again once when a reused connection
+ * drops, which would count one dropped request twice.
+ */
+export function serveCloudRestoreFixture(
+  handler: (request: Request) => Promise<Response>,
+): (request: Request) => Promise<Response> {
+  return async (request) => {
+    const response = await handler(request);
+    if (response.type === "error") return droppedConnection();
+    const headers = new Headers(response.headers);
+    headers.set("connection", "close");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  };
+}
+
 export function createCloudRestoreFixtureHandler(
   mode: CloudRestoreFixtureMode,
   initialRefresh: "seeded" | "rotated" = "seeded",
@@ -1045,7 +1076,7 @@ async function runCloudRestoreFixture(args: string[]): Promise<void> {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
-    fetch: createCloudRestoreFixtureHandler(mode, initialRefresh),
+    fetch: serveCloudRestoreFixture(createCloudRestoreFixtureHandler(mode, initialRefresh)),
   });
   if (server.port !== port) {
     server.stop(true);

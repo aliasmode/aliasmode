@@ -135,6 +135,8 @@ function stalledUpstream(): Promise<{
   const accepted = new Promise<net.Socket>((resolve) => { accept = resolve; });
   const server = net.createServer((socket) => {
     socket.on("error", () => socket.destroy());
+    // Read and drop the request: a socket that is never read may not notice the relay closing it.
+    socket.resume();
     accept(socket);
   });
   return new Promise((resolve) => {
