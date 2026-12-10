@@ -353,3 +353,17 @@ test("system proxy keeps environment proxy credentials", () => {
   expect(systemProxyCurlArgs("https://github.com/x.zip", () => ({ ...proxy!, bypass: [] })))
     .toEqual(["--proxy", "http://user%40corp:p%3Ass@proxy.example:3128"]);
 });
+
+test("a missed detection is looked up again after a short pause; a found proxy stays for the session", async () => {
+  const fresh = "./system-proxy.ts?detection-cache"; // own module copy, so the cache starts empty
+  const { detectSystemProxy } = await import(fresh) as typeof import("./system-proxy.ts");
+  const found = { host: "127.0.0.1", port: 10809, bypass: [] };
+  let reads = 0;
+  const read = (result: typeof found | null) => () => { reads++; return result; };
+  expect(detectSystemProxy(read(null), 1_000)).toBeNull();
+  expect(detectSystemProxy(read(found), 2_000)).toBeNull(); // too soon: no second lookup
+  expect(reads).toBe(1);
+  expect(detectSystemProxy(read(found), 7_000)).toEqual(found); // proxy software started later
+  expect(detectSystemProxy(read(null), 60_000)).toEqual(found);
+  expect(reads).toBe(2);
+});
