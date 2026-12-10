@@ -864,8 +864,9 @@ test("small windows keep navigation and dialogs keep typed input", () => {
   expect(styles).not.toContain(".sidebar { display: none; }");
   // On a big monitor the WHOLE shell caps and centers as one frame — sidebar,
   // header and roster together — a six-column app cannot fill 2500px gracefully.
+  // The roster itself fills the content pane, so the cap lives on the shell only.
   expect(styles).toContain("max-width: 1704px; margin: 0 auto;");
-  expect(styles).toContain("width: min(1440px, 100% - 32px);");
+  expect(styles).not.toContain("width: min(1440px");
   // Escape closes the open dialog; a stray backdrop click never discards a form.
   expect(app).toContain('if (event.key !== "Escape") return;');
   expect(app).not.toContain('className="modal-backdrop" onClick={closeCreate}');
