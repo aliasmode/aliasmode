@@ -443,6 +443,9 @@ async def run(*, context, inputs, log, **_kwargs):
     expectedFirefoxBinarySha256: expectedSha256,
     headless: true,
     portRange: { start: 18000, end: 18999 },
+    // The native close cases here reopen a browser with no window; the last-window stop has its own proof
+    // (firefox-last-window-acceptance.ts).
+    windowCheckMs: 2 ** 31 - 1,
     firefoxRuntime: {
       reserve: reserveFirefoxOwner,
       start: (input, callbacks) => { firefoxConfigs.push(input.config); return startFirefoxOwner(input, callbacks); },
