@@ -143,3 +143,19 @@ test("a failed save drops the wanted value, reports it and reads the server agai
   expect(h.server.get("a1:Bluepeak")).toBe("view");
   expect(h.server.has("a1:Acme")).toBe(false);
 });
+
+test("a click made while a failing request is on its way is still sent", async () => {
+  const h = harness();
+  h.queue.apply([h.grant("Acme", "edit")]);
+  await h.tick();
+  h.queue.apply([h.grant("Acme", "view")]);
+  h.gates[0]!.finish(new Error("The connection dropped."));
+  await h.tick();
+  expect(h.errors).toHaveLength(1);
+  expect(h.sent).toEqual(["a1:Acme=edit", "a1:Acme=view"]);
+  h.gates[1]!.finish();
+  await h.queue.whenIdle();
+  expect(h.server.get("a1:Acme")).toBe("view");
+  expect(h.queue.wanted.size).toBe(0);
+  expect(h.resyncs()).toBe(1);
+});

@@ -188,7 +188,9 @@ export class GrantQueue {
       if (this.wanted.get(key) === change) this.wanted.delete(key);
       else this.waiting.push(key);
     } catch (error) {
-      this.wanted.delete(key);
+      // A newer click on the same control still gets its own try.
+      if (this.wanted.get(key) === change) this.wanted.delete(key);
+      else this.waiting.push(key);
       this.failed = true;
       this.io.onError(error);
     } finally {
@@ -244,6 +246,8 @@ export function useAccessSaver(team: Team | null, setTeam: Dispatch<SetStateActi
   return {
     /** Number of changes not yet confirmed by the server. */
     pending: wanted.size,
+    /** A new object each time a wanted value changes: the dependency for anything computed from this saver. */
+    wanted,
     error,
     clearError: () => setError(null),
     apply(changes: readonly GrantChange[]) {
@@ -384,6 +388,8 @@ export function TeamSettings({ team, setTeam, reload, loading, loadError, viewer
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"admin" | "member">("member");
   const [inviteGrants, setInviteGrants] = useState<ReadonlyMap<string, "view" | "edit">>(new Map());
+  // Counts sent invitations: the folder picker starts fresh (ticks, search) for the next person.
+  const [inviteRound, setInviteRound] = useState(0);
 
   const members = useMemo(() => [...(team?.members ?? [])].sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || a.email.localeCompare(b.email)), [team]);
   const invitations = (team?.invitations ?? []).filter((invite) => !invite.acceptedAt && !invite.revokedAt) as Invitation[];
@@ -449,6 +455,7 @@ export function TeamSettings({ team, setTeam, reload, loading, loadError, viewer
         : t("Invitation sent to {email}", { email }));
       setInviteEmail("");
       setInviteGrants(new Map());
+      setInviteRound((round) => round + 1);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -466,7 +473,7 @@ export function TeamSettings({ team, setTeam, reload, loading, loadError, viewer
   const canRemove = (item: Member) => item.role !== "owner" && item.accountId !== viewer.accountId && (viewer.role === "owner" || (viewer.role === "admin" && item.role === "member"));
   const canReset = (item: Member) => item.role !== "owner" && (viewer.role === "owner" || (viewer.role === "admin" && item.role === "member"));
 
-  const memberRows = useMemo(() => member && team ? folderAccessRows(team.folders, saver.folderGrants(member)) : [], [member, team, saver.pending]);
+  const memberRows = useMemo(() => member && team ? folderAccessRows(team.folders, saver.folderGrants(member)) : [], [member, team, saver.wanted]);
   const inviteRows = useMemo(() => team ? folderAccessRows(team.folders, [...inviteGrants].map(([folderName, permission]) => ({ folderName, permission }))) : [], [team, inviteGrants]);
   const startCollapsed = (rows: AccessRow[]) => {
     if (rows.length <= OPEN_TREE_MAX) return [];
@@ -542,7 +549,7 @@ export function TeamSettings({ team, setTeam, reload, loading, loadError, viewer
           ? <p className="team-all-access">{t("Owners and admins have access to all folders and profiles.")}</p>
           : <>
             <p className="hint">{inviteGrants.size ? t("They get access to {count} folders when they accept.", { count: inviteGrants.size }) : t("Choose the folders they get when they accept. With none, they see no folders until you grant access.")}</p>
-            <AccessList key="invite" rows={inviteRows} tree labels={folderLabels} startCollapsed={startCollapsed(inviteRows)}
+            <AccessList key={`invite:${inviteRound}`} rows={inviteRows} tree labels={folderLabels} startCollapsed={startCollapsed(inviteRows)}
               onChange={(ids, permission) => setInviteGrants((grants) => { const next = new Map(grants); for (const id of ids) { if (permission) next.set(id, permission); else next.delete(id); } return next; })} />
           </>}
       </form>}
@@ -617,7 +624,7 @@ export function AccessDialog({ target, team, setTeam, reload, flash, onClose }: 
     }
     const rank = new Map((order.current ?? []).map((id, index) => [id, index]));
     return [...list].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || a.label.localeCompare(b.label));
-  }, [team, saver.pending, target.id, target.folder, profile]);
+  }, [team, saver.wanted, target.id, target.folder, profile]);
 
   return <div className="modal-backdrop" onClick={onClose}>
     <div className="modal access-dialog" role="dialog" aria-modal="true" aria-labelledby="manage-access-title" onClick={(event) => event.stopPropagation()}>

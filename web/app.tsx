@@ -4341,7 +4341,7 @@ function App() {
         )}
 
         {/* Gmail-style: offered only once the whole page is selected and more matches sit on other pages. */}
-        {selected.size > 0 && (deleting || (allVisibleSelected && filtered.length > visibleProfiles.length) || (!allFilteredSelected && selectedOutsideFilter > 0)) && (
+        {selected.size > 0 && (deleting || (allVisibleSelected && filtered.length > visibleProfiles.length)) && (
           <div className="toolbar" role="status">
             {deleting
               ? <span className="muted">{t("Moving selected profiles…")}</span>
@@ -4350,7 +4350,7 @@ function App() {
                 : allVisibleSelected && filtered.length > visibleProfiles.length && (
                   <button type="button" className="btn" onClick={selectAllFiltered}>{t("Select all {scope}", { scope: selectionScope })}</button>
                 )}
-            {!allFilteredSelected && selectedOutsideFilter > 0 && <span className="muted">{t("This replaces your selection, excluding {count} outside this view.", { count: selectedOutsideFilter })}</span>}
+            {!deleting && !allFilteredSelected && selectedOutsideFilter > 0 && <span className="muted">{t("This replaces your selection, excluding {count} outside this view.", { count: selectedOutsideFilter })}</span>}
           </div>
         )}
 
