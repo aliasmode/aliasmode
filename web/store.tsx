@@ -163,7 +163,7 @@ export function catalogSavingPercent(product: CloudProxyProduct | undefined): nu
   return savingPercent(product && [...product.tiers].sort((a, b) => a.minQty - b.minQty)[0]);
 }
 
-/** Purposes in the order NobleProxy sends them, without any Xreacher purpose an older server may still list. */
+/** Purposes in the order the provider sends them, without a purpose that is made for another product. */
 export function shopProducts(catalog: ProxyCatalogResponse): CloudProxyProduct[] {
   return catalog.products.filter((product) => !/xreacher/i.test(product.label));
 }
@@ -423,7 +423,7 @@ function Glyph({ name, className = "" }: { name: keyof typeof GLYPHS; className?
   return <svg className={`store-glyph ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={GLYPHS[name]} /></svg>;
 }
 
-/** NobleProxy's shield mark (from nobleproxy.com, the AliasMode team's own proxy brand), drawn without its glow. */
+/** The shield mark of NobleProxy, the outside proxy provider behind this shop, drawn without its glow. */
 function NobleProxyMark() {
   return <svg className="store-np-mark" viewBox="0 0 32 32" aria-hidden="true">
     <path d="M16 6l8 3v9q0 4.5-8 9-8-4.5-8-9V9z" />
