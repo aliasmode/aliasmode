@@ -6,10 +6,17 @@ import { createElement } from "react";
 import { I18nProvider } from "./i18n.tsx";
 import {
   ProxiesPage,
-  failedProxyProfileIds,
+  PROXY_FILTERS,
+  carryProxyChecks,
+  filterProxyRows,
   mergeProxyCheckResult,
+  proxyAddress,
+  proxyFilterCounts,
   proxyFolderRows,
+  proxyReplaceInput,
   proxyResultPage,
+  proxyRowId,
+  proxyRowProfileIds,
   proxyScope,
   readProxyProgress,
   requestProxyPreview,
@@ -84,19 +91,78 @@ test("proxy result paging renders 50 of 8000 rows and clamps a stale page", () =
   expect(proxyResultPage([], 9)).toMatchObject({ items: [], page: 0, pages: 1, total: 0 });
 });
 
-test("failed check retry uses all affected profiles once, not just the displayed page", () => {
-  const rows = [check("working", ["healthy"]), check("failed", ["p1", "p2"]), check("unstable", ["p2", "p3"]), check("unavailable", ["p4"]), check("missing", ["p5"]), check("invalid", ["p6"]), check("unsupported", ["p7"])];
-  expect(failedProxyProfileIds(rows)).toEqual(["p1", "p2", "p3", "p4"]);
-});
-
 test("retry results preserve profiles whose retry has not finished", () => {
   const original = [check("working", ["healthy"]), check("failed", ["p1", "p2"])];
   const next = mergeProxyCheckResult(original, check("working", ["p1"]));
   expect(next.map((row) => [row.status, row.profiles.map((profile) => profile.id)])).toEqual([
     ["working", ["healthy"]], ["failed", ["p2"]], ["working", ["p1"]],
   ]);
-  expect(failedProxyProfileIds(next)).toEqual(["p2"]);
   expect(original[1]?.profiles.map((profile) => profile.id)).toEqual(["p1", "p2"]);
+});
+
+function listed(proxy: string | null, ids: string[], status: ProxyCheckView["status"] = "unchecked", extra: Partial<ProxyCheckView> = {}): ProxyCheckView {
+  return { key: `k-${ids.join("-")}`, proxy, profiles: ids.map((id) => ({ id, name: `name-${id}`, group: id.startsWith("s") ? "Sales/EU" : "Ops" })), status, checkedAt: 1, ...extra };
+}
+
+test("a proxy row is named by its lowest profile ID, and a selection covers every profile of its rows", () => {
+  const rows = [listed("http://a.example:80", ["p3", "p1", "p2"]), listed("http://b.example:80", ["s1"]), listed(null, ["p9"], "missing")];
+  expect(rows.map(proxyRowId)).toEqual(["p1", "s1", "p9"]);
+  expect(proxyRowProfileIds(rows, new Set(["p1", "p9"]))).toEqual(["p3", "p1", "p2", "p9"]);
+  expect(proxyRowProfileIds(rows, new Set())).toEqual([]);
+});
+
+test("the proxy filters count each row once, and count a refused login as its own filter", () => {
+  const rows = [
+    listed("http://a.example:80", ["p1"], "working"), listed("http://b.example:80", ["p2"], "failed", { reason: "authentication_failed" }),
+    listed("http://c.example:80", ["p3"], "failed", { reason: "timeout" }), listed("http://d.example:80", ["p4"], "unstable"),
+    listed("http://e.example:80", ["p5"], "unavailable"), listed("http://f.example:80", ["p6"], "invalid"),
+    listed("https://g.example:80", ["p7"], "unsupported"), listed("http://h.example:80", ["p8"]), listed(null, ["p9"], "missing"),
+  ];
+  const counts = proxyFilterCounts(rows);
+  expect(counts).toEqual({ all: 9, working: 1, problem: 5, auth: 1, unchecked: 2, missing: 1 });
+  expect(counts.working + counts.problem + counts.unchecked + counts.missing).toBe(counts.all);
+  for (const filter of PROXY_FILTERS) expect(filterProxyRows(rows, filter, "", null)).toHaveLength(counts[filter]);
+  expect(filterProxyRows(rows, "auth", "", null).map(proxyRowId)).toEqual(["p2"]);
+});
+
+test("the proxy list sorts by address, searches address, exit IP and profile, and filters by folder", () => {
+  const rows = [
+    listed(null, ["p9"], "missing"), listed("http://10.0.0.9:80", ["p2"]), listed("socks5://10.0.0.10:80", ["s1"], "working", { ip: "203.0.113.7", country: "DE" }),
+    listed("http://10.0.0.9:80", ["p1"]),
+  ];
+  // Numbers sort as numbers; the same address stays in row order; no proxy comes last.
+  expect(filterProxyRows(rows, "all", "", null).map(proxyRowId)).toEqual(["p1", "p2", "s1", "p9"]);
+  expect(filterProxyRows(rows, "all", "0.0.10", null).map(proxyRowId)).toEqual(["s1"]);
+  expect(filterProxyRows(rows, "all", "203.0.113", null).map(proxyRowId)).toEqual(["s1"]);
+  expect(filterProxyRows(rows, "all", " NAME-P9 ", null).map(proxyRowId)).toEqual(["p9"]);
+  expect(filterProxyRows(rows, "all", "", new Set(["Sales/EU"])).map(proxyRowId)).toEqual(["s1"]);
+  expect(filterProxyRows(rows, "all", "nothing", null)).toEqual([]);
+  expect(proxyAddress("socks5://10.0.0.10:80")).toEqual({ type: "SOCKS5", address: "10.0.0.10:80" });
+  expect(proxyAddress("10.0.0.10:80")).toEqual({ type: "", address: "10.0.0.10:80" });
+});
+
+test("a new listing keeps a check result only for a proxy that did not change", () => {
+  const previous = [
+    listed("http://a.example:80", ["p1", "p2"], "working", { ip: "203.0.113.7", country: "DE", checkedAt: 50 }),
+    listed("http://b.example:80", ["p3"], "failed", { reason: "authentication_failed", checkedAt: 60 }),
+    listed("http://c.example:80", ["p4"], "working", { checkedAt: 70 }), listed("http://d.example:80", ["p5"], "working", { checkedAt: 80 }),
+  ];
+  const next = carryProxyChecks(previous, [
+    listed("http://a.example:80", ["p2", "p1"]),        // same proxy, same profiles
+    listed("http://new.example:80", ["p3"]),            // replaced
+    listed("http://c.example:80", ["p4", "p6"]),        // one more profile uses it
+    listed("http://d.example:80", ["p5"]),              // same address, but the profile was changed (new login)
+    listed(null, ["p7"], "missing"),
+  ], new Set(["p5"]));
+  expect(next.map((row) => [row.status, row.checkedAt])).toEqual([["working", 50], ["unchecked", 1], ["unchecked", 1], ["unchecked", 1], ["missing", 1]]);
+  expect(next[0]).toMatchObject({ ip: "203.0.113.7", country: "DE", key: "k-p2-p1" });
+});
+
+test("Replace sends only the chosen profiles, with the method the user picked", () => {
+  expect(proxyReplaceInput("each", ["p1", "p1", "p2"], "a:1", 3)).toEqual({ scope: { all: true, ids: ["p1", "p2"] }, mode: "list", input: "a:1", keepSharing: true });
+  expect(proxyReplaceInput("spread", ["p1"], "a:1", 3)).toEqual({ scope: { all: true, ids: ["p1"] }, mode: "list", input: "a:1", profilesPerProxy: 3 });
+  expect(proxyReplaceInput("oldProxy", ["p1"], "oldProxy,newProxy", 3)).toEqual({ scope: { all: true, ids: ["p1"] }, mode: "oldProxy", input: "oldProxy,newProxy" });
+  expect(proxyReplaceInput("profileId", ["p1"], "x", 1).mode).toBe("profileId");
 });
 
 test("replacement retry excludes successful, unchanged, and unmatched rows", () => {
@@ -177,9 +243,11 @@ test("cancelling progress cancels the reader and cannot report completion", asyn
 test("the proxy page remains mounted but hidden when navigation changes", () => {
   const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(ProxiesPage, { active: false, groups: ["Sales", ""], onChanged: async () => {} })));
   expect(html).toContain('hidden=""');
-  expect(html).toContain('aria-pressed="true">Check proxies');
-  expect(html).toContain('aria-pressed="false">Replace proxies');
+  // The list and its filters are there; the Replace dialog is not open.
+  expect(html).toContain('class="tools-panel proxy-list"');
+  expect(html).toContain('aria-pressed="true" class="active none">All');
   expect(html).not.toContain('type="file"');
+  expect(html).not.toContain('role="dialog"');
 });
 
 test("the desktop shell accepts every proxy offer link the dashboard can build", async () => {

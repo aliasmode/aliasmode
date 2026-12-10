@@ -71,7 +71,7 @@ export async function handleProxyToolsRequest(
       if (!preview || preview.owner !== owner || preview.id !== body.previewId) throw new ProxyToolsError("Preview expired. Preview the replacements again.", 409);
       return preview;
     };
-    if (state.applying && action !== "check") throw new ProxyToolsError("Replacement is still running", 409);
+    if (state.applying && action !== "check" && action !== "list") throw new ProxyToolsError("Replacement is still running", 409);
     if (action === "preview") {
       const built = buildProxyPreview(await inventory(), body as ProxyPreviewInput);
       assertCurrent();
@@ -95,7 +95,7 @@ export async function handleProxyToolsRequest(
       state.preview = { ...previous, id: crypto.randomUUID(), rows };
       return response(previewView(state.preview));
     }
-    if (action !== "check" && action !== "apply") throw new ProxyToolsError("Unknown proxy operation", 404);
+    if (action !== "check" && action !== "list" && action !== "apply") throw new ProxyToolsError("Unknown proxy operation", 404);
     const preview = action === "apply" ? getPreview() : undefined;
     if (body.ids !== undefined && (!Array.isArray(body.ids) || body.ids.some((id: unknown) => typeof id !== "string"))) throw new ProxyToolsError("Invalid profile selection");
     if (preview) state.applying = true;
@@ -113,7 +113,10 @@ export async function handleProxyToolsRequest(
           send({ type: "progress", phase: "loading", completed: 0, total: 1 });
           const profiles = await inventory();
           send({ type: "progress", phase: "loading", completed: 1, total: 1 });
-          if (action === "check") {
+          if (action === "list") {
+            // The proxy list: the same rows as a check, with no network use.
+            await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled, { listOnly: true });
+          } else if (action === "check") {
             await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled,
               options.proxyCheck ? { check: options.proxyCheck, direct: async () => null } : undefined);
           } else if (preview) {

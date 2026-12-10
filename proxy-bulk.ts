@@ -98,8 +98,20 @@ export function buildProxyPreview(profiles: ProxyInventoryProfile[], input: Prox
       });
       const perProxy = input.profilesPerProxy ?? 1;
       if (!Number.isInteger(perProxy) || perProxy < 1) throw new Error("profilesPerProxy");
-      selected.forEach((profile, index) => add(profile, proxies[Math.floor(index / perProxy)]));
-      unusedProxies = Math.max(0, proxies.length - Math.ceil(selected.length / perProxy));
+      if (input.keepSharing !== undefined && typeof input.keepSharing !== "boolean") throw new Error("keepSharing");
+      if (input.keepSharing) {
+        // One new proxy per current proxy: profiles that share a proxy now share its replacement.
+        const shared = new Map<string, ProxyInventoryProfile[]>();
+        for (const profile of selected) {
+          const key = profile.proxy && !profile.proxyError ? proxyIdentityKey(profile.proxy) : JSON.stringify(["profile", profile.id]);
+          shared.set(key, [...(shared.get(key) ?? []), profile]);
+        }
+        [...shared.values()].forEach((group, index) => { for (const profile of group) add(profile, proxies[index]); });
+        unusedProxies = Math.max(0, proxies.length - shared.size);
+      } else {
+        selected.forEach((profile, index) => add(profile, proxies[Math.floor(index / perProxy)]));
+        unusedProxies = Math.max(0, proxies.length - Math.ceil(selected.length / perProxy));
+      }
     } else throw new Error("mode");
   } catch {
     throw new ProxyToolsError("Invalid proxy input. Check the selected format and proxy settings.");
@@ -119,6 +131,8 @@ export async function checkProfileProxies(
   deps: {
     direct?: () => Promise<EgressInfo | null>;
     check?: (proxy: ProxySpec, options: ProxyCheckOptions) => Promise<ProxyCheckResult>;
+    /** Send the same rows with no check run: the proxy list. */
+    listOnly?: boolean;
   } = {},
 ): Promise<void> {
   const unique = new Map<string, { proxy: ProxySpec; row: ProxyCheckView }>();
@@ -133,11 +147,15 @@ export async function checkProfileProxies(
     const key = proxyIdentityKey(profile.proxy);
     const group = unique.get(key);
     if (group) group.row.profiles.push(ref);
-    else unique.set(key, { proxy: profile.proxy, row: { ...base, status: profile.proxy.type === "https" ? "unsupported" : "unavailable" } });
+    else unique.set(key, { proxy: profile.proxy, row: { ...base, status: profile.proxy.type === "https" ? "unsupported" : deps.listOnly ? "unchecked" : "unavailable" } });
   }
   send({ type: "summary", selectedProfiles: profiles.length, uniqueProxies: unique.size, duplicatesSkipped: profiles.length - excluded.length - unique.size });
   for (const row of excluded) send({ type: "check", row });
   const items = [...unique.values()];
+  if (deps.listOnly) {
+    for (const item of items) send({ type: "check", row: item.row });
+    return;
+  }
   const direct = items.some((item) => item.row.status !== "unsupported") && !cancelled()
     ? await (deps.direct ?? (() => fetchDirectEgress()))().catch(() => null) : null;
   let index = 0, completed = 0;

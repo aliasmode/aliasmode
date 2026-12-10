@@ -2,21 +2,60 @@
    Both views render the same chat (.agent-chat); the panel adds .compact. */
 
 /* Page frame ----------------------------------------------------------------- */
-.workspace.agent-page { flex-direction: row; }
+.workspace.agent-page { flex-direction: row; --agent-history-w: 264px; }
+/* The chat list keeps one width, whatever the titles; hidden, it slides shut and the chat takes the room. */
 .agent-history {
-  flex: 0 0 240px; display: flex; flex-direction: column; gap: 6px; min-height: 0;
-  padding: 10px; background: var(--surface-sunken); border-right: 1px solid var(--line);
+  flex: 0 0 var(--agent-history-w); width: var(--agent-history-w); min-width: 0; min-height: 0; overflow: hidden;
+  border-right: 1px solid var(--line);
+  transition: flex-basis .22s var(--ease), width .22s var(--ease), border-color .22s var(--ease), visibility 0s;
 }
+.agent-page.chats-hidden .agent-history {
+  flex-basis: 0; width: 0; border-right-color: transparent; visibility: hidden;
+  transition: flex-basis .22s var(--ease), width .22s var(--ease), border-color .22s var(--ease), visibility 0s linear .22s;
+}
+.agent-history-inner { display: flex; flex-direction: column; gap: 8px; width: var(--agent-history-w); height: 100%; padding: 12px 10px 10px; }
+.agent-history-head { display: flex; align-items: center; gap: 4px; }
 .agent-newchat {
-  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
-  color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+  color: var(--ink); background: var(--surface-sunken); border: 1px solid var(--line); border-radius: var(--r-md);
   font-size: 12.5px; font-weight: 550; text-align: left;
   transition: background .13s var(--ease), border-color .13s var(--ease);
 }
 .agent-newchat .icon { color: var(--ink-soft); }
 .agent-newchat:hover { background: var(--surface-hover); border-color: var(--line-strong); }
+.agent-chat-search {
+  display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
+  color: var(--faint); border-radius: var(--r-md); background: transparent; border: 1px solid transparent;
+  transition: background .13s var(--ease), border-color .13s var(--ease);
+}
+.agent-chat-search:hover { background: var(--surface-sunken); }
+.agent-chat-search:focus-within { background: var(--surface); border-color: var(--accent); box-shadow: var(--ring); }
+.agent-chat-search input {
+  flex: 1; min-width: 0; height: 100%; padding: 0; color: var(--ink); background: none; border: 0; outline: none; box-shadow: none;
+  font-size: 12.5px;
+}
+.agent-chat-search input::placeholder { color: var(--faint); }
+.agent-chat-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .agent-history .agent-chats { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
-.agent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); }
+.agent-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); container-type: inline-size; }
+/* With the list hidden, two buttons stay in the corner: show the list, start a chat. */
+.agent-rail {
+  position: absolute; top: 10px; left: 10px; z-index: 3; display: flex; gap: 2px; padding: 2px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: var(--sh-xs, 0 1px 2px rgba(var(--shadow-rgb), .05)); animation: fade-in .2s ease-out;
+}
+.agent-rail .agent-iconbtn { width: 28px; height: 28px; }
+/* In a narrow window the chat fills the width, so the buttons get a row of their own. */
+@container (max-width: 900px) { .agent-rail { position: static; align-self: flex-start; margin: 10px 0 0 10px; } }
+
+/* The open chat's title, in the page header after "Agent". */
+.head-slot { display: flex; align-items: center; min-width: 0; margin-left: -10px; }
+.head-slot:empty { display: none; }
+.head-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink); font-size: var(--t-lg); font-weight: 600; letter-spacing: -0.015em;
+}
+.pagehead h1:has(+ .head-slot:not(:empty)) { color: var(--muted); font-weight: 500; }
 
 /* Chat history ---------------------------------------------------------------- */
 .agent-chats h4 { margin: 0; padding: 14px 8px 5px; color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
@@ -54,14 +93,26 @@
 
 /* Chat ------------------------------------------------------------------------ */
 .agent-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: 14px; line-height: 1.65; }
-.agent-bar { display: flex; align-items: center; gap: 10px; height: 48px; flex: 0 0 auto; padding: 0 12px; }
 .agent-cost { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px); mask-image: linear-gradient(to bottom, transparent, #000 14px); }
 .agent-column {
   display: flex; flex-direction: column; gap: 28px;
-  width: min(760px, 100%); margin: 0 auto; padding: 12px 24px 40px;
+  width: min(760px, 100%); margin: 0 auto; padding: 28px 24px 40px;
 }
 .agent-column.empty { min-height: 100%; justify-content: center; padding-top: 24px; }
+
+/* Start: the heading, the composer and the examples sit together in the middle of the page. */
+.agent-chat.start { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(24px, 1fr) auto auto auto minmax(24px, 1.5fr); overflow-y: auto; }
+.agent-chat.start .agent-scroll { grid-row: 2; min-height: auto; overflow: visible; scrollbar-gutter: auto; -webkit-mask-image: none; mask-image: none; }
+.agent-chat.start .agent-dock { grid-row: 3; }
+.agent-chat.start .agent-start-more { grid-row: 4; }
+/* height: the shared .empty class sets one. */
+.agent-chat.start .agent-column.empty { height: auto; min-height: 0; padding: 0 24px 26px; }
+.agent-chat.start .agent-dock { width: min(728px, 100%); padding-bottom: 0; }
+.agent-chat.start .agent-composer textarea { min-height: 52px; }
+.agent-start-more { flex: 0 0 auto; width: min(728px, 100%); margin: 0 auto; padding: 22px 24px 0; }
+.agent-start-more .agent-suggestions { margin-top: 0; }
+.agent-start-more .agent-notice { margin: 14px 0 0; }
 
 /* Empty state */
 .agent-empty { display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -69,10 +120,10 @@
   display: grid; place-items: center; flex-shrink: 0; border-radius: 50%;
   color: #fff; background: linear-gradient(150deg, var(--accent-fill), #7b5cf0 62%, var(--accent-2));
 }
-.agent-empty-mark { width: 36px; height: 36px; margin-bottom: 14px; }
-.agent-empty-mark .icon { width: 18px; height: 18px; }
-.agent-empty h2 { margin: 0; color: var(--ink); font-size: 21px; font-weight: 600; line-height: 1.25; letter-spacing: -.025em; }
-.agent-empty > p { max-width: 480px; margin: 8px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+.agent-empty-mark { width: 40px; height: 40px; margin-bottom: 16px; box-shadow: 0 8px 22px rgba(94, 136, 240, .28); }
+.agent-empty-mark .icon { width: 19px; height: 19px; }
+.agent-empty h2 { margin: 0; color: var(--ink); font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -.03em; }
+.agent-empty > p { max-width: 500px; margin: 8px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
 .agent-suggestions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; margin-top: 26px; }
 .agent-suggestions button {
   display: flex; align-items: flex-start; gap: 11px; min-width: 0; padding: 12px 14px;
@@ -81,9 +132,11 @@
   transition: background .14s var(--ease), border-color .14s var(--ease);
 }
 .agent-suggestions button:hover { background: var(--surface-sunken); border-color: var(--line-strong); }
+.agent-suggestions button:hover .agent-suggestion-icon { color: var(--accent); background: var(--accent-soft); }
 .agent-suggestion-icon {
   display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: var(--r-md);
   color: var(--muted); background: var(--surface-hover);
+  transition: background .14s var(--ease), color .14s var(--ease);
 }
 .agent-suggestion-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .agent-suggestion-text strong { font-size: 13px; font-weight: 600; }
@@ -198,18 +251,21 @@
   font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere;
 }
 .agent-error .icon { margin-top: 2px; }
+/* The message on top; under it one row with the model on the left and Send on the right. */
 .agent-composer {
-  display: flex; align-items: flex-end; gap: 10px; padding: 7px 7px 7px 14px; cursor: text;
-  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-xl);
-  box-shadow: 0 6px 22px rgba(var(--shadow-rgb), .05);
+  position: relative; display: flex; flex-direction: column; gap: 4px; padding: 8px; cursor: text;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 16px;
+  box-shadow: 0 8px 26px rgba(var(--shadow-rgb), .06), 0 1px 2px rgba(var(--shadow-rgb), .04);
   transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
 }
-.agent-composer:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
+.agent-composer:focus-within { border-color: var(--accent); box-shadow: var(--ring), 0 8px 26px rgba(var(--shadow-rgb), .06); }
 .agent-composer textarea {
-  flex: 1; min-width: 0; max-height: 200px; margin: 0; padding: 6px 0; overflow-y: auto; resize: none;
+  width: 100%; min-width: 0; max-height: 200px; margin: 0; padding: 4px 8px 2px; overflow-y: auto; resize: none;
   color: var(--ink); background: transparent; border: 0; outline: none; box-shadow: none;
   font-size: 14px; line-height: 22px;
 }
+.agent-composer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.agent-composer-bar .spacer { flex: 1; align-self: stretch; }
 .agent-composer textarea::placeholder { color: var(--faint); }
 .agent-send {
   display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; padding: 0;
@@ -228,21 +284,22 @@
   min-height: 26px; padding-top: 7px; color: var(--muted); font-size: 11.5px; line-height: 1.4; font-variant-numeric: tabular-nums;
 }
 .agent-footnote-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; min-height: 18px; }
-.agent-footnote-row > :not(:first-child):not(.spacer):not(.spacer + *)::before { content: "·"; margin: 0 7px; color: var(--faint); }
+.agent-footnote-row > :not(:first-child)::before { content: "·"; margin: 0 7px; color: var(--faint); }
 .agent-link { padding: 0; color: var(--accent); background: none; border: 0; font-size: inherit; font-weight: 600; }
 .agent-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
 
 /* Model menu */
-.agent-model { position: relative; display: inline-flex; }
+/* The menu is placed against the composer, not the chip, so it never covers the message. */
+.agent-model { display: inline-flex; min-width: 0; }
 .agent-model-chip {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 30px; padding: 0 8px;
-  color: var(--ink); background: none; border: 0; border-radius: var(--r-md); font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 30px; padding: 0 8px;
+  color: var(--ink-soft); background: none; border: 0; border-radius: var(--r-md); font-size: 12.5px; font-weight: 600;
 }
 .agent-model-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-model-chip .icon:first-child { color: var(--accent); }
 .agent-model-chip .icon:last-child { color: var(--faint); }
-.agent-model-chip:hover:not(:disabled), .agent-model-chip[aria-expanded="true"] { background: var(--surface-hover); }
-.agent-model-pop { top: calc(100% + 6px); left: 0; width: 360px; padding: 14px; line-height: 1.5; text-align: left; }
+.agent-model-chip:hover:not(:disabled), .agent-model-chip[aria-expanded="true"] { color: var(--ink); background: var(--surface-hover); }
+.agent-model-pop { top: calc(100% + 8px); left: 0; width: 360px; overflow-y: auto; padding: 14px; line-height: 1.5; text-align: left; cursor: default; }
 .agent-model-pop.up { top: auto; bottom: calc(100% + 8px); transform-origin: bottom left; }
 .agent-settings { display: flex; flex-direction: column; gap: 12px; }
 .agent-sources { display: flex; flex-direction: column; gap: 8px; }
@@ -395,11 +452,8 @@
 .agent-chat.compact .agent-suggestion-text span { -webkit-line-clamp: 1; }
 .agent-chat.compact .agent-empty .agent-notice { margin-left: 0; }
 .agent-chat.compact .agent-dock { padding: 0 12px 10px; }
-.agent-chat.compact .agent-composer { padding-left: 12px; }
 .agent-chat.compact .agent-composer textarea { font-size: 14px; }
-.agent-chat.compact .agent-footnote { padding-left: 2px; }
-.agent-chat.compact .agent-footnote-row { justify-content: flex-start; }
-.agent-chat.compact .agent-model-chip { height: 24px; padding: 0 6px; margin-left: -6px; color: var(--ink-soft); font-size: 11.5px; font-weight: 600; }
+.agent-chat.compact .agent-model-chip { max-width: 190px; }
 .agent-chat.compact .agent-model-pop { width: min(356px, calc(100vw - 32px)); }
 .agent-chat.compact .md table { font-size: 13px; }
 .agent-chat.compact .md th, .agent-chat.compact .md td { padding: 7px 10px; }
@@ -417,12 +471,13 @@
 :root[data-theme="dark"] .agent-panel { box-shadow: -18px 0 48px rgba(0, 0, 0, .5); }
 
 @media (max-width: 980px) {
-  .agent-history { flex-basis: 210px; }
-  .agent-suggestions { grid-template-columns: 1fr; }
+  .workspace.agent-page { --agent-history-w: 220px; }
 }
+@container (max-width: 620px) { .agent-suggestions { grid-template-columns: 1fr; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-panel, .agent-launcher, .agent-launcher-dot, .agent-avatar.live, .agent-jump { animation: none; }
+  .agent-panel, .agent-launcher, .agent-launcher-dot, .agent-avatar.live, .agent-jump, .agent-rail { animation: none; }
+  .agent-history, .agent-page.chats-hidden .agent-history { transition: none; }
   .agent-shimmer { animation: none; color: var(--muted); background: none; }
   .agent-suggestions button:hover { transform: none; }
 }

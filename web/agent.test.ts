@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentTurns, clip, describeStep, formatMicroUsd, groupConversations, toolLabel } from "./agent.tsx";
+import { agentTurns, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, toolLabel } from "./agent.tsx";
 import { translate } from "./i18n.tsx";
 import { parseInline, parseMarkdown, safeHref, type MdBlock } from "./markdown.tsx";
 
@@ -57,6 +57,14 @@ test("chats group into Today, Previous 7 days and Older", () => {
     ["Today", ["a"]], ["Previous 7 days", ["b", "c"]], ["Older", ["d"]],
   ]);
   expect(groupConversations([], now)).toEqual([]);
+});
+
+test("the chat search matches a part of the title in any case, and an empty search keeps every chat", () => {
+  const chats = [{ title: "Check failing proxies" }, { title: "Draft 3 posts on X" }, { title: "" }];
+  expect(filterConversations(chats, "  PROX ")).toEqual([chats[0]!]);
+  expect(filterConversations(chats, "posts on")).toEqual([chats[1]!]);
+  expect(filterConversations(chats, "   ")).toEqual(chats);
+  expect(filterConversations(chats, "gmail")).toEqual([]);
 });
 
 test("markdown: paragraphs, headings, emphasis, inline code and line breaks", () => {

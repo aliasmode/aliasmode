@@ -13,6 +13,8 @@ export interface ProxyPreviewInput {
   mode: ProxyReplacementMode;
   input: string;
   profilesPerProxy?: number;
+  /** List mode: each pasted proxy takes the place of one current proxy, on every profile that shares it. */
+  keepSharing?: boolean;
 }
 
 export interface ProxyReplacementView {
@@ -37,7 +39,8 @@ export interface ProxyCheckView {
   key: string;
   proxy: string | null;
   profiles: Array<{ id: string; name: string; group: string }>;
-  status: ProxyCheckResult["status"] | "missing" | "invalid" | "unsupported";
+  /** "unchecked": listed, with no check run yet. */
+  status: ProxyCheckResult["status"] | "missing" | "invalid" | "unsupported" | "unchecked";
   reason?: string;
   ip?: string;
   country?: string;

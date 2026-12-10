@@ -111,6 +111,18 @@ test("bulk checks stream redacted deduplicated results without opening a browser
   expect(JSON.stringify(output)).not.toContain("test-private-proxy");
 });
 
+test("the proxy list streams unchecked rows and runs no check", async () => {
+  const { request, options } = setup();
+  let calls = 0;
+  options.proxyCheck = async () => { calls++; return { status: "working", attempts: 3, successes: 3 }; };
+  const output = await events(await request("list", { scope: { all: true } }));
+  expect(calls).toBe(0);
+  const rows = output.flatMap((event) => event.type === "check" ? [event.row] : []);
+  expect(rows.map((row) => [row.status, row.proxy, row.profiles.map((item) => item.id)])).toEqual([["unchecked", "http://old.example:8080", ["p1", "p2"]]]);
+  expect(output.at(-1)).toEqual({ type: "done" });
+  expect(JSON.stringify(output)).not.toContain("test-private-proxy");
+});
+
 test("bulk routes enforce JSON origin checks and never use a remote launch cache", async () => {
   const { request, launcher, store } = setup();
   expect((await request("preview", {}, {}, { "Content-Type": "application/json", Origin: "https://other.example" } as any)).status).toBe(403);

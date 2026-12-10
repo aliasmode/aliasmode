@@ -1125,7 +1125,7 @@ export function StorePage({ state, role, selectedProfileIds, requestedQuantity =
   /** The placement that opened the store, and a number that changes with each opening. */
   src?: ProxySrc;
   entryKey?: number;
-  /** The Check and Replace proxy tools. */
+  /** The proxy list, with its checks and replacements. */
   tools?: ReactNode;
   initialTab?: StoreTab;
   onReload: () => Promise<void>;
@@ -1144,7 +1144,7 @@ export function StorePage({ state, role, selectedProfileIds, requestedQuantity =
   const shopShown = active && tab === "buy" && owner && !!state.catalog;
   useEffect(() => { if (shopShown) trackStoreEvent("store_view", src); }, [shopShown, src, entryKey]);
   const owned = state.proxies.orders.reduce((total, order) => total + order.quantity, 0);
-  const tabs: Array<[StoreTab, string]> = [["buy", t("Buy proxies")], ["owned", owned ? t("My proxies ({count})", { count: owned }) : t("My proxies")], ["tools", t("Tools")]];
+  const tabs: Array<[StoreTab, string]> = [["buy", t("Buy proxies")], ["owned", owned ? t("My proxies ({count})", { count: owned }) : t("My proxies")], ["tools", t("Check and replace")]];
   return <div className="store-page">
     <div className="store-bar">
       <div className="store-tabs" role="tablist" aria-label={t("Proxies")}>

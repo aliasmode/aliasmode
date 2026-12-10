@@ -555,7 +555,6 @@
   "More proxies": "Больше прокси",
   "Purpose": "Назначение",
   "Paid from your balance.": "Оплата с вашего баланса.",
-  "Proxy tools": "Инструменты прокси",
   "Pay {amount} in crypto": "Оплатить {amount} криптовалютой",
   "View my proxies": "Мои прокси",
   "Buy more": "Купить ещё",
@@ -1003,5 +1002,17 @@
   "Resend invitation to {email}": "Отправить приглашение повторно на {email}",
   "Role for {email}": "Роль для {email}",
   "Send password reset to {email}": "Отправить сброс пароля на {email}",
-  "Version {version} is ready. Active browsers will be saved and closed.": "Версия {version} готова. Активные браузеры будут сохранены и закрыты."
+  "Version {version} is ready. Active browsers will be saved and closed.": "Версия {version} готова. Активные браузеры будут сохранены и закрыты.",
+  "Hide chats": "Скрыть чаты",
+  "Search chats…": "Поиск чатов…",
+  "Search chats": "Поиск чатов",
+  "Show chats": "Показать чаты",
+  "No chats match.": "Чаты не найдены.",
+  "Check and replace": "Проверка и замена",
+  "Join the AliasMode group on Telegram": "Вступайте в группу AliasMode в Telegram",
+  "Talk to the team and to other AliasMode users.": "Общайтесь с командой и другими пользователями AliasMode.",
+  "Get answers from the team and other users": "Получайте ответы от команды и других пользователей",
+  "See new versions and fixes first": "Узнавайте о новых версиях и исправлениях первыми",
+  "Tell us what to build next": "Подскажите, что нам сделать дальше",
+  "Join on Telegram": "Вступить в группу"
 }

@@ -1,0 +1,78 @@
+/* The invitation to the Telegram group: a blue hero with the mark, three reasons, one button. */
+.tg-backdrop { z-index: 80; }
+.tg-card {
+  position: relative; width: min(420px, 100%); max-height: calc(100vh - 48px); overflow: hidden auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--sh-modal);
+  animation: tg-in .32s cubic-bezier(.2, .9, .25, 1);
+}
+@keyframes tg-in { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+
+.tg-hero {
+  position: relative; display: grid; place-items: center; height: 156px; overflow: hidden;
+  background:
+    radial-gradient(120% 150% at 0% 0%, rgba(126, 214, 255, .85) 0%, transparent 56%),
+    radial-gradient(110% 140% at 100% 100%, rgba(20, 112, 190, .9) 0%, transparent 60%),
+    linear-gradient(135deg, #37aee2, #1c93d2);
+}
+/* Rings that fade outward from the mark. */
+.tg-hero::before {
+  content: ""; position: absolute; inset: -40px;
+  background: repeating-radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .2) 0 1px, transparent 1px 30px);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 18%, transparent 62%); mask-image: radial-gradient(circle at 50% 50%, #000 18%, transparent 62%);
+}
+.tg-mark {
+  position: relative; display: grid; place-items: center; width: 68px; height: 68px; border-radius: 22px; background: #fff;
+  box-shadow: 0 16px 34px rgba(8, 62, 104, .34), 0 2px 6px rgba(8, 62, 104, .18), 0 0 0 7px rgba(255, 255, 255, .16);
+}
+.tg-mark svg { width: 34px; height: 34px; margin-right: 3px; fill: #229ed9; }
+.tg-bubble {
+  position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 0 11px;
+  background: rgba(255, 255, 255, .2); border: 1px solid rgba(255, 255, 255, .28); backdrop-filter: blur(2px);
+  animation: tg-float 6s ease-in-out infinite;
+}
+.tg-bubble i { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .75); }
+.tg-bubble i + i { width: 62%; background: rgba(255, 255, 255, .45); }
+.tg-bubble.one { top: 26px; left: 30px; width: 88px; height: 34px; border-radius: 14px 14px 14px 4px; }
+.tg-bubble.two { right: 28px; bottom: 28px; width: 100px; height: 34px; border-radius: 14px 14px 4px 14px; animation-delay: -2s; }
+.tg-bubble.three { top: 34px; right: 54px; width: 54px; height: 24px; border-radius: 12px 12px 4px 12px; opacity: .75; animation-delay: -4s; }
+@keyframes tg-float { 50% { transform: translateY(-5px); } }
+
+.tg-close {
+  position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  color: #fff; background: rgba(9, 60, 100, .22); border: 0; border-radius: 50%;
+  transition: background .13s var(--ease);
+}
+.tg-close:hover { background: rgba(9, 60, 100, .4); }
+.tg-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.tg-close .icon { width: 14px; height: 14px; stroke-width: 2.2; }
+
+.tg-body { display: flex; flex-direction: column; padding: 22px 24px 18px; text-align: center; }
+.tg-body h2 { margin: 0; color: var(--ink); font-size: 19px; font-weight: 650; line-height: 1.3; letter-spacing: -.025em; }
+.tg-body > p { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.tg-points { display: flex; flex-direction: column; gap: 9px; margin: 18px 0 0; padding: 14px 16px; list-style: none; text-align: left; background: var(--surface-sunken); border: 1px solid var(--line-soft); border-radius: var(--r-lg); }
+.tg-points li { display: flex; align-items: flex-start; gap: 10px; color: var(--ink); font-size: 13px; line-height: 1.45; }
+.tg-points .icon { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; padding: 3px; color: #fff; background: #2aa3de; border-radius: 50%; stroke-width: 3; }
+.tg-join {
+  display: flex; align-items: center; justify-content: center; gap: 9px; height: 42px; margin-top: 20px;
+  color: #fff; background: linear-gradient(180deg, #2eaee6, #1f97d6); border-radius: var(--r-lg); text-decoration: none;
+  font-size: 14px; font-weight: 600; letter-spacing: -.005em;
+  box-shadow: 0 8px 20px rgba(34, 158, 217, .32), inset 0 1px 0 rgba(255, 255, 255, .22);
+  transition: filter .13s var(--ease), transform .08s var(--ease), box-shadow .13s var(--ease);
+}
+.tg-join svg { width: 17px; height: 17px; fill: currentColor; }
+.tg-join:hover { filter: brightness(1.06); box-shadow: 0 10px 24px rgba(34, 158, 217, .4), inset 0 1px 0 rgba(255, 255, 255, .22); }
+.tg-join:active { transform: scale(.985); }
+.tg-join:focus-visible { outline: 2px solid #229ed9; outline-offset: 3px; }
+.tg-later {
+  align-self: center; height: 32px; margin-top: 6px; padding: 0 14px;
+  color: var(--muted); background: none; border: 0; border-radius: var(--r-md); font-size: 12.5px; font-weight: 550;
+  transition: color .13s var(--ease), background .13s var(--ease);
+}
+.tg-later:hover { color: var(--ink); background: var(--surface-hover); }
+
+:root[data-theme="dark"] .tg-card { background: var(--raised, var(--surface)); border-color: var(--line-strong); }
+:root[data-theme="dark"] .tg-points { background: rgba(255, 255, 255, .04); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tg-card, .tg-bubble { animation: none; }
+}

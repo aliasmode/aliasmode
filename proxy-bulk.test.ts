@@ -121,6 +121,39 @@ test("list assignment reuses each proxy for profilesPerProxy profiles", () => {
   expect(() => buildProxyPreview([profile("a")], { scope: { all: true }, mode: "list", input: "a.example:80", profilesPerProxy: 0 })).toThrow("Invalid proxy input");
 });
 
+test("keepSharing gives one new proxy to each current proxy, and to each profile with no usable proxy", () => {
+  const other = { ...proxy, user: "second" };
+  const profiles = [
+    profile("d", "one", { proxy: other }), profile("a"), profile("c", "one", { proxy: null }),
+    profile("b"), profile("e", "one", { proxy: other }), profile("f", "one", { proxyError: "bad port" }),
+  ];
+  const result = buildProxyPreview(profiles, {
+    scope: { all: true }, mode: "list", keepSharing: true, input: "one.example:8000\ntwo.example:8000\nthree.example:8000",
+  });
+  // Proxies are taken in profile-ID order of the first profile that uses each one: a+b, c, d+e, then f gets none.
+  expect(result.rows.map((r) => [r.view.profileId, r.view.proxy])).toEqual([
+    ["a", "http://one.example:8000"], ["b", "http://one.example:8000"], ["c", "http://two.example:8000"],
+    ["d", "http://three.example:8000"], ["e", "http://three.example:8000"], ["f", null],
+  ]);
+  expect(result.rows.at(-1)!.view).toMatchObject({ status: "skipped", code: "no_replacement" });
+  expect(result.unusedProxies).toBe(0);
+  expect(buildProxyPreview([profile("a"), profile("b")], { scope: { all: true }, mode: "list", keepSharing: true, input: "a.example:80\nb.example:80" }).unusedProxies).toBe(1);
+  expect(() => buildProxyPreview([profile("a")], { scope: { all: true }, mode: "list", input: "a.example:80", keepSharing: "yes" as unknown as boolean })).toThrow("Invalid proxy input");
+});
+
+test("the proxy list sends every row once with no check run", async () => {
+  const events: ProxyProgressEvent[] = [];
+  let calls = 0;
+  await checkProfileProxies([
+    profile("a"), profile("b"), profile("c", "one", { proxy: null }), profile("d", "one", { proxy: { ...proxy, type: "https" } }),
+  ], (event) => events.push(event), () => false, { listOnly: true, direct: async () => { calls++; return null; }, check: async () => { calls++; return { status: "working", attempts: 3, successes: 3 }; } });
+  expect(calls).toBe(0);
+  expect(events[0]).toEqual({ type: "summary", selectedProfiles: 4, uniqueProxies: 2, duplicatesSkipped: 1 });
+  const rows = events.flatMap((event) => event.type === "check" ? [event.row] : []);
+  expect(rows.map((row) => [row.status, row.profiles.map((item) => item.id).join("+")])).toEqual([["missing", "c"], ["unchecked", "a+b"], ["unsupported", "d"]]);
+  expect(JSON.stringify(rows)).not.toContain("private-value");
+});
+
 test("invalid input errors do not expose pasted credentials", () => {
   expect(() => buildProxyPreview([profile("a")], { scope: { all: true }, mode: "list", input: "bad://sensitive-user:sensitive-pass@host:90" })).toThrow("Invalid proxy input");
 });

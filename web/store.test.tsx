@@ -757,7 +757,7 @@ test("every wallet and store string has Russian and Chinese text", async () => {
     ...[...source.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]!),
     ...[...source.matchAll(/StoreError\("([^"]+)"/g)].map((match) => match[1]!),
     ...[...source.slice(source.indexOf("const ENTRY_LABELS"), source.indexOf("};", source.indexOf("const ENTRY_LABELS"))).matchAll(/: "([^"]+)"/g)].map((match) => match[1]!),
-    "Proxy tools", "Buy proxies", "Buy static residential proxies in the app and give each profile its own IP.",
+    "Buy proxies", "Buy static residential proxies in the app and give each profile its own IP.",
   ]);
   expect(keys.size).toBeGreaterThan(60);
   for (const catalog of [ruRU, zhCN] as Array<Record<string, string>>) {
@@ -836,23 +836,23 @@ test("purposes keep the server order and never show an Xreacher purpose", () => 
   expect(render(<ProxyShop {...shopProps} catalog={only} balanceCents={5000} />)).toContain("Store temporarily unavailable.");
 });
 
-test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N) and Tools; the balance sits in the corner", async () => {
+test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N) and Check and replace; the balance sits in the corner", async () => {
   liveCloud();
   const state = await loadStoreState() as StoreSnapshot;
   const page = (role: string) => render(<ProxiesPage active groups={["", "Team"]} onChanged={noop}
     store={(tools) => <StorePage state={state} role={role} tools={tools} selectedProfileIds={[]} onReload={noop} onProfilesChanged={noop} />} />);
   const tabsOf = (html: string) => [...html.matchAll(/role="tab"[^>]*aria-selected="(true|false)"[^>]*>([^<]+)</g)].map((match) => [match[2], match[1]]);
   const owner = page("owner");
-  expect(tabsOf(owner)).toEqual([["Buy proxies", "true"], ["My proxies (2)", "false"], ["Tools", "false"]]);
+  expect(tabsOf(owner)).toEqual([["Buy proxies", "true"], ["My proxies (2)", "false"], ["Check and replace", "false"]]);
   expect(owner).toContain('class="store-balance">$12.50</strong>');
   expect(owner).toContain(">Add funds</button>");
   expect(owner).toContain('id="store-panel-buy" aria-labelledby="store-tab-buy" class="store-panel">');
   expect(owner).toContain('id="store-panel-owned" aria-labelledby="store-tab-owned" class="store-panel" hidden=""');
-  // The tools live, unchanged, in the hidden Tools panel, after the shop and the owned proxies.
+  // The proxy list lives in the hidden third panel, after the shop and the owned proxies.
   const tools = owner.indexOf('id="store-panel-tools"');
   expect(owner.slice(tools, tools + 120)).toContain('hidden=""');
-  expect(owner.indexOf("Check proxies")).toBeGreaterThan(tools);
-  expect(owner.indexOf("Replace proxies")).toBeGreaterThan(tools);
+  expect(owner.indexOf('class="tools-panel proxy-list"')).toBeGreaterThan(tools);
+  expect(owner.indexOf("Check all")).toBeGreaterThan(tools);
   expect(owner.indexOf("store-shop")).toBeLessThan(owner.indexOf("store-orders"));
   // One purchase card and one primary purchase button: no balance card, no extra buy cards, no outside link.
   expect(owner).not.toContain("store-funds");
@@ -866,12 +866,12 @@ test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N
   expect(offered).toContain('aria-valuetext="7"');
 
   const member = page("member");
-  expect(tabsOf(member)).toEqual([["Buy proxies", "false"], ["My proxies (2)", "true"], ["Tools", "false"]]);
+  expect(tabsOf(member)).toEqual([["Buy proxies", "false"], ["My proxies (2)", "true"], ["Check and replace", "false"]]);
   expect(member).toContain('class="store-balance">$12.50</strong>');
   expect(member).toContain(">History</button>");
   expect(member).toContain("Only the workspace owner can add funds and buy proxies.");
   expect(member).toContain("1.2.3.4:8000:u:p");
-  expect(member).toContain("Check proxies");
+  expect(member).toContain("Check all");
   expect(member).not.toContain(">Add funds</button>");
   expect(member).not.toContain("store-shop");
   expect(member).not.toContain("Powered by NobleProxy");
@@ -888,10 +888,9 @@ test("My proxies without any order shows one calm empty state; owners get a Buy 
   expect(member).not.toContain('class="btn primary">Buy proxies</button>');
 });
 
-test("Local mode keeps the Proxies page as before: the tools and the NobleProxy link", () => {
+test("Local mode shows the proxy list under the NobleProxy link", () => {
   const local = render(<ProxiesPage active groups={["", "Team"]} onChanged={noop} profilesWithoutProxy={3} />);
-  expect(local).toContain("PROXY TOOLS");
-  expect(local).toContain("Keep your profiles connected.");
+  expect(local.indexOf('class="tools-panel proxy-list"')).toBeGreaterThan(local.indexOf('class="proxy-referral"'));
   expect(local).toContain('href="https://nobleproxy.com/t/aliasmode?src=proxies-no-proxy&amp;qty=3"');
   expect(local).toContain("3 profiles have no proxy");
   expect(local).not.toContain("store-page");
