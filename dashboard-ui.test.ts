@@ -256,7 +256,9 @@ test("New and Edit profile dialogs check proxies and show only relevant provider
   // Local mode shows one offer above both Proxies tools: it names how many
   // profiles have no proxy, or offers proxies (replacements after failed checks).
   const proxiesPage = readFileSync(join(import.meta.dir, "web", "proxies.tsx"), "utf8");
-  expect(proxiesPage.match(/<ProxyProviderOffer /g)).toHaveLength(2);
+  // Two cards on the page (only one shows at a time) and one in Replace proxies, for the proxies that replacement still needs.
+  expect(proxiesPage.match(/<ProxyProviderOffer /g)).toHaveLength(3);
+  expect(proxiesPage).toContain('<ProxyProviderOffer placement="proxies-check-failed" replacement quantity={needed - (fromSaved ? spare : pasted)} />');
   expect(proxiesPage).toContain('<ProxyProviderOffer placement="proxies-no-proxy" missing={profilesWithoutProxy} />');
   expect(app).toContain("const profilesWithoutProxy = isCloudMode ? 0 : profiles.filter((p) => !p.proxy?.trim()).length;");
   expect(app).toContain('<ProxyProviderOffer placement="import-no-proxy" missing={profilesWithoutProxy} />');

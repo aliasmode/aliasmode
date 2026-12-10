@@ -10,10 +10,12 @@ import "./community.css";
 import { AgentHost } from "./agent.tsx";
 import { TelegramPrompt, useTelegramPrompt } from "./community.tsx";
 import { HeartIcon, SupportPanel, SupportPromptCard, SupporterBadge, DEFAULT_SUPPORT_CENTS, isActiveSupporter, supportBonusCents, supporterOf, tiersOf, useSupportPrompt, useSupportStatus, type SupportSource } from "./support.tsx";
-import { ProxiesPage } from "./proxies.tsx";
+import { ProxiesPage, proxyProblemCount, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
+import type { ProxyHealth, SavedProxyView } from "../proxy-tools-types.ts";
+import { readPref, writePref } from "./shell-prefs.ts";
 import { ServicesPage } from "./services.tsx";
 import { CartIcon, ProxyProviderOffer, ProxyStoreContext, proxyOfferUrl, type ProxySrc } from "./proxy-offer.tsx";
-import { StorePage, useCloudStore } from "./store.tsx";
+import { ReplacementBuy, StorePage, useCloudStore } from "./store.tsx";
 import { trackStoreEvent, useStoreEvents } from "./store-events.ts";
 import { TrashPage } from "./trash.tsx";
 import { parsePastedProxy } from "./proxy-input.ts";
@@ -262,7 +264,7 @@ const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags"];
 /** Roster layout preferences are a convenience: a hostile/empty store must not break the view. */
 function readHiddenColumns(): Set<ColumnKey> {
   try {
-    const stored = localStorage.getItem(HIDDEN_COLUMNS_KEY);
+    const stored = readSetting(HIDDEN_COLUMNS_KEY);
     if (stored === null) return new Set(DEFAULT_HIDDEN_COLUMNS);
     const raw = JSON.parse(stored);
     const known = new Set(COLUMNS.map((column) => column.key as string));
@@ -270,19 +272,29 @@ function readHiddenColumns(): Set<ColumnKey> {
   } catch { return new Set(DEFAULT_HIDDEN_COLUMNS); }
 }
 
+/** The desktop app gets a new address at each start, which empties localStorage. These choices are also kept in a cookie, which stays. */
+const LASTING_SETTINGS: ReadonlySet<string> = new Set([SIDEBAR_KEY, HIDDEN_COLUMNS_KEY, PAGE_SIZE_KEY]);
+
+function readSetting(key: string): string | null {
+  const kept = LASTING_SETTINGS.has(key) ? readPref(key) : null;
+  if (kept !== null) return kept;
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
 function readSidebarCollapsed(): boolean {
-  try { return localStorage.getItem(SIDEBAR_KEY) === "1"; } catch { return false; }
+  return readSetting(SIDEBAR_KEY) === "1";
 }
 
 function readPageSize(): number {
   try {
-    const stored = Number(localStorage.getItem(PAGE_SIZE_KEY));
+    const stored = Number(readSetting(PAGE_SIZE_KEY));
     return PAGE_SIZES.includes(stored) ? stored : PROFILE_PAGE_SIZE;
   } catch { return PROFILE_PAGE_SIZE; }
 }
 
 function writeSetting(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch { /* private mode / disabled storage */ }
+  if (LASTING_SETTINGS.has(key)) writePref(key, value);
 }
 
 const CLOUD_DIAGNOSTIC_LABELS: Record<CloudDiagnosticEvent["type"], string> = {
@@ -1438,6 +1450,9 @@ function App() {
   const [scriptRunProfiles, setScriptRunProfiles] = useState<UiProfile[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [createProxyOpen, setCreateProxyOpen] = useState(false);
+  /** Saved proxies that no profile uses, for the New profile form, and the one the form took. */
+  const [savedProxies, setSavedProxies] = useState<SavedProxyView[]>([]);
+  const [pickedSavedProxy, setPickedSavedProxy] = useState("");
   const [editCredsOpen, setEditCredsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [remoteMcp, setRemoteMcp] = useState<RemoteMcpSettings>({ state: "idle" });
@@ -1651,6 +1666,28 @@ function App() {
     setView("proxies");
     void cloudStore.reload();
   }, [cloudStore.reload, enterStore]);
+
+  // Proxies that failed their last check: a number on the Proxies item and a mark on the profile rows.
+  const [proxyHealth, setProxyHealth] = useState<ProxyHealth["profiles"]>({});
+  const [savedProxyCount, setSavedProxyCount] = useState(0);
+  const [proxyRefresh, setProxyRefresh] = useState(0);
+  const [proxyAsk, setProxyAsk] = useState<{ filter: ProxyFilter; key: number }>({ filter: "all", key: 0 });
+  const proxyToolsReady = !!appMode && !appMode.legacyRemote && workspaceReady && !restartRequired && loaded;
+  const proxyAccount = `${appMode?.mode}:${cloudAuth?.user?.id ?? ""}:${cloudAuth?.workspace?.id ?? ""}`;
+  const loadProxyHealth = useCallback(async () => {
+    try {
+      const response = await fetch("/ui/api/proxy-health");
+      const body = response.ok ? await response.json() as ProxyHealth : null;
+      if (body?.ok) { setProxyHealth(body.profiles ?? {}); setSavedProxyCount(body.saved ?? 0); }
+    } catch { /* the marks keep their last state */ }
+  }, []);
+  useEffect(() => {
+    if (proxyToolsReady) void loadProxyHealth();
+    else { setProxyHealth({}); setSavedProxyCount(0); }
+  }, [proxyToolsReady, proxyAccount, loadProxyHealth]);
+  useProxyAutoCheck(proxyToolsReady, proxyAccount, () => { void loadProxyHealth(); setProxyRefresh((key) => key + 1); });
+  const proxyProblems = useMemo(() => proxyProblemCount(profiles, proxyHealth), [profiles, proxyHealth]);
+  const showProxyProblems = () => { setProxyAsk((current) => ({ filter: "problem", key: current.key + 1 })); setView("proxies"); };
 
   // The app resolves "system" itself and stamps the result on <html>, so the
   // stylesheet carries exactly one dark palette instead of a duplicated media query.
@@ -2958,8 +2995,34 @@ function App() {
   const setF = (k: keyof typeof BLANK_FORM, v: string) => {
     if (k === "proxyType" || k === "host" || k === "port" || k === "user" || k === "pass") {
       resetCreateProxyCheck();
+      // A changed field is no longer the saved proxy, so that one stays saved.
+      setPickedSavedProxy("");
     }
     setForm((f) => ({ ...f, [k]: v }));
+  };
+  const loadSavedProxies = async () => {
+    try {
+      const response = await proxyRequest("pool-list", {});
+      const body = response.ok ? await response.json() as { proxies?: SavedProxyView[] } : null;
+      setSavedProxies(Array.isArray(body?.proxies) ? body.proxies : []);
+    } catch { setSavedProxies([]); }
+  };
+  /** Fills the proxy fields from one saved proxy. It leaves the saved list when the profile is created. */
+  const pickSavedProxy = async (key: string) => {
+    setPickedSavedProxy(key);
+    if (!key) return;
+    try {
+      const response = await proxyRequest("pool-take", { key });
+      const body = response.ok ? await response.json() as { proxy?: { type: string; host: string; port: string | number; user?: string; pass?: string } } : null;
+      if (!body?.proxy) throw new Error("gone");
+      const proxy = body.proxy;
+      resetCreateProxyCheck();
+      setForm((current) => ({ ...current, proxyType: proxy.type, host: proxy.host, port: String(proxy.port), user: proxy.user ?? "", pass: proxy.pass ?? "" }));
+      setProxyPaste(""); setProxyPasteOk(null); setCreateErr(null);
+    } catch {
+      setPickedSavedProxy("");
+      void loadSavedProxies();
+    }
   };
   // Open prefilled with the folder you're browsing; close always resets so a
   // cancelled draft never leaks into the next open.
@@ -2971,7 +3034,9 @@ function App() {
     setProxyPasteOk(null);
     setCreateErr(null);
     // A first profile needs no proxy, so the section starts closed until profiles use one.
-    setCreateProxyOpen(profiles.some((profile) => !!profile.proxy));
+    setCreateProxyOpen(profiles.some((profile) => !!profile.proxy) || savedProxyCount > 0);
+    setPickedSavedProxy(""); setSavedProxies([]);
+    if (savedProxyCount > 0 && !appMode?.legacyRemote) void loadSavedProxies();
     setShowCreate(true);
   };
   const closeCreate = () => {
@@ -3056,6 +3121,8 @@ function App() {
         proxy: form.host.trim() ? { type: form.proxyType, host: form.host, port: form.port, user: form.user, pass: form.pass } : null,
       });
       if (r.ok) {
+        // The saved proxy now belongs to this profile.
+        if (pickedSavedProxy && form.host.trim()) await proxyRequest("pool-remove", { keys: [pickedSavedProxy] }).then(() => loadProxyHealth(), () => {});
         closeCreate();
         await load();
       } else {
@@ -3875,6 +3942,7 @@ function App() {
             <div className="navrow">
               <button type="button" className={`navitem${view === "proxies" ? " active" : ""}`} data-tip={t("Proxies")} title={t("Proxies")} onClick={() => { setView("proxies"); if (storeSnapshot) { enterStore("proxies-tab"); void cloudStore.reload(); } }}>
                 <Icon name="activity" /><span className="navlabel">{t("Proxies")}</span>
+                {proxyProblems > 0 && <span className="cnt problems" title={t("Proxies with a problem")}>{proxyProblems.toLocaleString()}</span>}
               </button>
               {storeSnapshot ? (
                 <button type="button" className="navbuy" title={t("Buy proxies")} aria-label={t("Buy proxies")} onClick={() => openStore(0, "sidebar-cart")}><CartIcon /></button>
@@ -4255,7 +4323,11 @@ function App() {
       {!appMode?.legacyRemote && <>
         <ProxiesPage profilesWithoutProxy={profilesWithoutProxy} key={`proxies:${appMode?.mode}:${cloudAuth?.user?.id ?? ""}:${cloudAuth?.workspace?.id ?? ""}`}
           active={view === "proxies"} groups={[...(isCloudMode ? [] : [""]), ...groups.slice(1)]} folders={folders} onChanged={load}
-          store={storeSnapshot ? (tools) => <StorePage state={storeSnapshot} role={cloudAuth?.workspace?.role} tools={tools}
+          onChecked={() => void loadProxyHealth()} refreshKey={proxyRefresh} request={proxyAsk}
+          replacementOffer={storeSnapshot?.catalog && cloudAuth?.workspace?.role === "owner" ? (quantity, onProxies, onLeave) => <ReplacementBuy catalog={storeSnapshot.catalog!}
+            balanceCents={storeSnapshot.wallet.balanceCents} quantity={quantity} pending={storeSnapshot.proxies.pendingPurchases.reduce((total, purchase) => total + purchase.quantity, 0)}
+            onProxies={onProxies} onReload={cloudStore.reload} onShop={(amount) => { onLeave(); openStore(amount, "proxies-check-failed"); }} /> : undefined}
+          store={storeSnapshot ? (tools) => <StorePage state={storeSnapshot} role={cloudAuth?.workspace?.role} tools={tools} toolsKey={proxyAsk.key} problems={proxyProblems}
             selectedProfileIds={profiles.filter((profile) => selected.has(profile.id)).map((profile) => profile.id)}
             requestedQuantity={storeRequest.quantity} focusKey={storeRequest.key} active={view === "proxies"} src={storeEntry.src} entryKey={storeEntry.key}
             onEnter={enterStore} onReload={cloudStore.reload} onProfilesChanged={load} onSupport={() => setSupportSource("wallet")} /> : undefined} />
@@ -4528,7 +4600,9 @@ function App() {
                       {p.proxyError
                         ? <span className="proxy-cell bad"><Icon name="warning" className="sm" />invalid — edit</span>
                         : p.proxy
-                          ? <ProxyText value={p.proxy} />
+                          ? <>{proxyHealth[p.id] && <button type="button" className={`proxy-flag ${proxyHealth[p.id]!.status}`}
+                            title={t("This proxy failed its last check. Open the proxy list.")} onClick={(event) => { event.stopPropagation(); showProxyProblems(); }}>
+                            {proxyHealth[p.id]!.status === "failed" ? t("Dead") : t("Unstable")}</button>}<ProxyText value={p.proxy} /></>
                           : <span className="muted">—</span>}
                     </td>
                   )}
@@ -5353,6 +5427,15 @@ function App() {
                   <span className="automatic-badge">{createHasProxy ? `${form.host}${form.port ? `:${form.port}` : ""}` : t("Optional")}</span>
                 </summary>
                 <div className="proxy-settings">
+                  {savedProxies.length > 0 && <label className="fld">
+                    <span>{t("Saved proxy")} <span className="muted">{t("({count} not in use)", { count: savedProxies.length.toLocaleString() })}</span></span>
+                    <select value={pickedSavedProxy} onChange={(e) => void pickSavedProxy(e.target.value)}>
+                      <option value="">{t("Choose a saved proxy…")}</option>
+                      {savedProxies.map((item) => <option key={item.key} value={item.key}>
+                        {item.proxy.replace("://", " · ")}{item.country ? ` · ${item.country}` : ""}{item.status === "working" ? ` · ${t("Alive")}` : ""}
+                      </option>)}
+                    </select>
+                  </label>}
                   <div className="proxy-paste-row">
                     <label className="fld grow">
                       <span>{t("Paste proxy to autofill")} <span className="muted">{t("(select type first · host:port:username:password)")}</span></span>

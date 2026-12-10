@@ -34,6 +34,7 @@ import type { StatePaths } from "./paths.ts";
 import type { ChromiumRuntime, FingerprintVerdict, Profile, CookieRecord, ProxySpec } from "./types.ts";
 import { checkProxy as runProxyCheck, type ProxyCheckResult } from "./proxy-check.ts";
 import { handleProxyToolsRequest } from "./proxy-tools.ts";
+import { proxyHealth } from "./proxy-pool.ts";
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
@@ -1493,6 +1494,12 @@ export async function handleUiRequest(
       { ok: false, error: "AliasMode Cloud authentication is required" },
       { status: 503 },
     );
+  }
+
+  // Which profiles have a proxy that failed its last check: saved results only, so this is cheap to ask often.
+  if (pathname === "/ui/api/proxy-health" && req.method === "GET") {
+    if (remote) return noStoreJson({ ok: true, profiles: {}, saved: 0 });
+    return noStoreJson(proxyHealth(store, !!options.cloudBrowser));
   }
 
   if (pathname.startsWith("/ui/api/proxies/")) {

@@ -28,6 +28,7 @@ import { assertSafeProfileId } from "./profile-id.ts";
 import { assertValidProfile } from "./profile-validation.ts";
 import { mergeCookies } from "./parse.ts";
 import type { FingerprintPreset } from "./fingerprint-presets.ts";
+import type { SavedProxyCheck } from "./proxy-tools-types.ts";
 
 export class ProfileStore {
   private db: Database;
@@ -185,6 +186,23 @@ export class ProfileStore {
         settings_json TEXT NOT NULL DEFAULT '{}',
         is_default INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS proxy_checks (
+        proxy_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        reason TEXT,
+        ip TEXT,
+        country TEXT,
+        checked_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS proxy_check_profiles (
+        profile_id TEXT PRIMARY KEY,
+        proxy_id TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS proxy_pool (
+        proxy_id TEXT PRIMARY KEY,
+        proxy_json TEXT NOT NULL,
+        added_at INTEGER NOT NULL
       );
     `);
     // Migration for persisted browser-engine identity. Legacy profiles are Chromium.
@@ -948,6 +966,82 @@ export class ProfileStore {
 
   deleteFingerprintPreset(name: string): boolean {
     return this.db.query(`DELETE FROM fingerprint_presets WHERE name = ?`).run(name).changes > 0;
+  }
+
+  // ---- Proxy check results and saved proxies: kept on this computer, in every mode. ----
+  // `proxy_id` is a hash of the proxy (see proxyId), so a check result holds no address and no login.
+
+  saveProxyCheck(id: string, check: SavedProxyCheck): void {
+    this.db
+      .query(
+        `INSERT INTO proxy_checks (proxy_id, status, reason, ip, country, checked_at) VALUES (?,?,?,?,?,?)
+         ON CONFLICT(proxy_id) DO UPDATE SET status=excluded.status, reason=excluded.reason, ip=excluded.ip, country=excluded.country, checked_at=excluded.checked_at`,
+      )
+      .run(id, check.status, check.reason ?? null, check.ip ?? null, check.country ?? null, check.checkedAt);
+  }
+
+  listProxyChecks(): Map<string, SavedProxyCheck> {
+    const rows = this.db
+      .query<{ id: string; status: SavedProxyCheck["status"]; reason: string | null; ip: string | null; country: string | null; checkedAt: number }, []>(
+        `SELECT proxy_id AS id, status, reason, ip, country, checked_at AS checkedAt FROM proxy_checks`,
+      )
+      .all();
+    return new Map(rows.map((row) => [row.id, {
+      status: row.status, checkedAt: row.checkedAt,
+      ...(row.reason ? { reason: row.reason } : {}), ...(row.ip ? { ip: row.ip } : {}), ...(row.country ? { country: row.country } : {}),
+    }]));
+  }
+
+  /** Drops the results of proxies that are gone. */
+  keepProxyChecks(ids: ReadonlySet<string>): void {
+    const gone = this.db.query<{ id: string }, []>(`SELECT proxy_id AS id FROM proxy_checks`).all().filter((row) => !ids.has(row.id));
+    if (!gone.length) return;
+    this.transaction(() => { for (const row of gone) this.db.query(`DELETE FROM proxy_checks WHERE proxy_id = ?`).run(row.id); })();
+  }
+
+  /** Which proxy each Cloud profile had at the last listing. Local profiles need no such record. */
+  setProxyCheckProfiles(proxies: ReadonlyMap<string, string>): void {
+    this.transaction(() => {
+      this.db.query(`DELETE FROM proxy_check_profiles`).run();
+      for (const [profileId, id] of proxies) this.db.query(`INSERT INTO proxy_check_profiles (profile_id, proxy_id) VALUES (?,?)`).run(profileId, id);
+    })();
+  }
+
+  listProxyCheckProfiles(): Map<string, string> {
+    return new Map(this.db.query<{ profileId: string; id: string }, []>(`SELECT profile_id AS profileId, proxy_id AS id FROM proxy_check_profiles`).all().map((row) => [row.profileId, row.id]));
+  }
+
+  /** Saves proxies that no profile uses yet. A proxy that is already saved is not added again. Returns the new ones. */
+  addPoolProxies(entries: ReadonlyArray<{ id: string; proxy: ProxySpec }>): string[] {
+    const added: string[] = [];
+    this.transaction(() => {
+      for (const entry of entries) {
+        const done = this.db.query(`INSERT OR IGNORE INTO proxy_pool (proxy_id, proxy_json, added_at) VALUES (?,?,?)`).run(entry.id, JSON.stringify(entry.proxy), Date.now());
+        if (done.changes > 0) added.push(entry.id);
+      }
+    })();
+    return added;
+  }
+
+  listPoolProxies(): Array<{ id: string; proxy: ProxySpec; addedAt: number }> {
+    return this.db
+      .query<{ id: string; proxy: string; addedAt: number }, []>(`SELECT proxy_id AS id, proxy_json AS proxy, added_at AS addedAt FROM proxy_pool ORDER BY added_at, rowid`)
+      .all()
+      .flatMap((row) => {
+        let proxy: ProxySpec | null = null;
+        try { proxy = normalizeProxySpec(JSON.parse(row.proxy)); } catch { /* a damaged row is not listed */ }
+        return proxy ? [{ id: row.id, proxy, addedAt: row.addedAt }] : [];
+      });
+  }
+
+  removePoolProxies(ids: readonly string[]): number {
+    let removed = 0;
+    this.transaction(() => { for (const id of ids) removed += this.db.query(`DELETE FROM proxy_pool WHERE proxy_id = ?`).run(id).changes; })();
+    return removed;
+  }
+
+  countPoolProxies(): number {
+    return this.db.query<{ total: number }, []>(`SELECT COUNT(*) AS total FROM proxy_pool`).get()?.total ?? 0;
   }
 
   /** Remove an extension id from every profile and group default that contains it. */

@@ -45,26 +45,33 @@ export function CartIcon({ className }: { className?: string }) {
 /**
  * `missing` is the number of profiles without a proxy. When it is set, the
  * card names that number and the link asks for the same quantity.
+ * `quantity` is the number of replacement proxies a replacement still needs.
  */
 export function ProxyProviderOffer({
   placement,
   replacement = false,
   missing = 0,
+  quantity = 0,
 }: {
   placement: ProxySrc;
   replacement?: boolean;
   missing?: number;
+  quantity?: number;
 }) {
   const { t, language } = useTranslation();
   const openStore = useContext(ProxyStoreContext);
-  const title = missing === 1
+  const title = quantity === 1
+    ? t("Buy 1 replacement proxy")
+    : quantity > 1
+      ? t("Buy {count} replacement proxies", { count: quantity })
+      : missing === 1
     ? t("1 profile has no proxy")
     : missing > 1
       ? t("{count} profiles have no proxy", { count: missing })
       : replacement ? t("Buy Replacement Proxy") : t("Buy Static Residential Proxy");
   if (openStore) {
     return (
-      <button type="button" className="proxy-referral" onClick={() => openStore(missing, placement)}>
+      <button type="button" className="proxy-referral" onClick={() => openStore(quantity || missing, placement)}>
         <span className="proxy-referral-icon"><CartIcon /></span>
         <span className="proxy-referral-text">
           <strong>{title}</strong>
@@ -77,7 +84,7 @@ export function ProxyProviderOffer({
   return (
     <a
       className="proxy-referral"
-      href={proxyOfferUrl(placement, language, missing)}
+      href={proxyOfferUrl(placement, language, quantity || missing)}
       target="_blank"
       rel="noreferrer"
       aria-label={t("Buy static residential proxies from NobleProxy at the AliasMode user price (opens externally)")}

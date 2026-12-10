@@ -23,6 +23,8 @@ import {
   quantityStep,
   shopProducts,
   PurchaseResult,
+  ReplacementBuy,
+  formatUsd,
   StorePage,
   assignProxiesToProfiles,
   buyProxies,
@@ -1092,4 +1094,28 @@ test("Local mode sends no store events: without a Cloud connection the route ref
   storeEvents.track("entry_click", "sidebar-cart");
   await storeEvents.flush();
   expect(calls).toEqual([]);
+});
+
+test("Replace proxies buys the missing proxies from the balance, or sends a larger order to the shop", () => {
+  const product = cloudCatalog.products[0]!;
+  const quote = quoteProxyPrice(product, 3)!;
+  const props = { catalog: cloudCatalog, quantity: 3, onProxies: () => {}, onReload: noop, onShop: () => {} };
+  const covered = render(<ReplacementBuy {...props} balanceCents={quote.totalCents} />);
+  expect(covered).toContain("Buy 3 replacement proxies");
+  expect(covered).toContain(`>Buy for ${formatUsd(quote.totalCents)}</button>`);
+  expect(covered).toContain("The new proxies go into the list.");
+  expect(covered).not.toContain("in the shop</button>");
+  const short = render(<ReplacementBuy {...props} balanceCents={quote.totalCents - 1} />);
+  expect(short).toContain(`>Pay ${formatUsd(quote.totalCents)} in the shop</button>`);
+  expect(short).not.toContain(">Buy for ");
+  // An order that is paid and not delivered is named, so it is not bought twice by mistake.
+  expect(render(<ReplacementBuy {...props} balanceCents={quote.totalCents} pending={5} />)).toContain("An order of 5 proxies is being prepared.");
+  // Nothing to sell: no block.
+  expect(render(<ReplacementBuy {...props} catalog={{ ok: true, products: [] }} balanceCents={100000} />)).toBe("");
+});
+
+test("the list tab shows how many proxies have a problem, and another page can ask for it", () => {
+  const page = (problems: number) => render(<StorePage state={snapshot()} role="owner" selectedProfileIds={[]} problems={problems} onReload={noop} onProfilesChanged={noop} tools={<p>list</p>} />);
+  expect(page(4)).toContain('>Check and replace<span class="store-tab-problems" title="Proxies with a problem">4</span></button>');
+  expect(page(0)).not.toContain("store-tab-problems");
 });

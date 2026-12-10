@@ -1014,5 +1014,18 @@
   "Get answers from the team and other users": "Получайте ответы от команды и других пользователей",
   "See new versions and fixes first": "Узнавайте о новых версиях и исправлениях первыми",
   "Tell us what to build next": "Подскажите, что нам сделать дальше",
-  "Join on Telegram": "Вступить в группу"
+  "Join on Telegram": "Вступить в группу",
+  "Buy 1 replacement proxy": "Купить 1 прокси на замену",
+  "Buy {count} replacement proxies": "Купить прокси на замену: {count}",
+  "{percent}% off": "Скидка {percent}%",
+  "An order of {count} proxies is being prepared. It appears under My proxies.": "Заказ на {count} прокси готовится. Он появится в разделе «Мои прокси».",
+  "Paid from your balance of {balance}. The new proxies go into the list.": "Оплата с баланса {balance}. Новые прокси попадут в список.",
+  "Your balance is {balance}. Pay in the shop, then replace the proxies.": "Ваш баланс: {balance}. Оплатите в магазине, затем замените прокси.",
+  "Buy for {amount}": "Купить за {amount}",
+  "Pay {amount} in the shop": "Оплатить {amount} в магазине",
+  "Proxies with a problem": "Прокси с проблемой",
+  "This proxy failed its last check. Open the proxy list.": "Этот прокси не прошёл последнюю проверку. Открыть список прокси.",
+  "({count} not in use)": "(свободных: {count})",
+  "Choose a saved proxy…": "Выберите сохранённый прокси…",
+  "Saved proxy": "Сохранённый прокси"
 }
