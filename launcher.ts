@@ -2758,7 +2758,8 @@ export class Launcher {
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,
-        config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit)),
+        config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit),
+          this.closedLoopbackPorts(launch.relayPort)),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),
@@ -3556,8 +3557,6 @@ export class Launcher {
    */
   private watchLastWindow(profileId: string, opts: LaunchStartOptions, headless: boolean): void {
     if (this.hostPlatform !== "darwin" || headless || opts.keepAliveWithoutWindows || opts.restoreLocalSession === false) return;
-    // Firefox on macOS keeps listing its page after the window closes, so a closed window cannot be seen.
-    if (this.store.getProfile(profileId)?.engine === "firefox") return;
     const launch = this.store.getLaunch(profileId);
     if (!launch) return;
     const generation = { debugPort: launch.debugPort, startedAt: launch.startedAt };

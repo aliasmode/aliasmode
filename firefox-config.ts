@@ -313,9 +313,14 @@ const DROPPED_LAUNCH_KEYS = [
 export function firefoxLaunchConfig(
   profile: Profile, windowLabel?: string, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
   hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
+  closedLoopbackPorts?: string,
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
+  // The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). An engine
+  // without the key ignores it; it is a launch value of this run and never stored.
+  if (closedLoopbackPorts) config["aliasmode:closedLoopbackPorts"] = closedLoopbackPorts;
+  else delete config["aliasmode:closedLoopbackPorts"];
   // The font pack of the profile's OS, when it is not this computer's OS (firefox-fonts.ts).
   if (fontsDir) config["aliasmode:fontsDir"] = fontsDir;
   else delete config["aliasmode:fontsDir"];
@@ -449,6 +454,15 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
 const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
+ * Noto Color Emoji is the first family of Linux's stock emoji list (font.name-list.emoji), and the
+ * engine shows a family only when the font list names it, so a Linux profile on a Linux computer
+ * drew emoji in Twemoji Mozilla while that computer's stock Firefox draws them in Noto Color Emoji.
+ * The Linux font pack has no such font, so on another OS the name stays out: a listed font that
+ * never loads is a tell.
+ */
+const OWN_OS_EMOJI_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Noto Color Emoji"] };
+
+/**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
  * stock families that list lacks on that OS itself (on another OS, the font pack's aliased families),
  * less the optional groups this profile does not draw. A list the user changed is shown as stored.
@@ -459,7 +473,7 @@ function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: 
   const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
   const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
     && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? MISSING_STOCK_FONTS : ALIASED_PACK_FONTS)[os] ?? []])].filter((font) => !inHidden(font));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_EMOJI_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */

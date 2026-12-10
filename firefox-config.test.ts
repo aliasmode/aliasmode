@@ -425,7 +425,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     expect(lists.some((list) => list.length < stock.length)).toBe(true);
     for (const list of lists) {
       for (const font of kept) expect(list).toContain(font);
-      expect(list.every((font) => stock.includes(font))).toBe(true);
+      expect(list.every((font) => stock.includes(font) || (platform === "Linux x86_64" && font === "Noto Color Emoji"))).toBe(true);
     }
     expect(firefoxLaunchConfig(stocked(1, platform)).fonts).toEqual(lists[0]!);
   }
@@ -448,10 +448,14 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   for (let seed = 1; seed <= 12; seed++) {
     const own = firefoxLaunchConfig(stocked(seed, "Linux x86_64")).fonts as string[];
     const other = firefoxLaunchConfig(stocked(seed, "Linux x86_64"), undefined, "/data/runtimes/firefox-fonts/linux-1/fonts").fonts as string[];
-    expect(other).toEqual([...own, ...aliased]);
+    // Noto Color Emoji is Linux's first emoji family: named on a Linux computer, absent from the font pack.
+    expect(own).toContain("Noto Color Emoji");
+    expect(other).toEqual([...own.filter((font) => font !== "Noto Color Emoji"), ...aliased]);
     expect(own.some((font) => aliased.includes(font))).toBe(false);
     expect(other.every((font) => linuxStock.includes(font) || aliased.includes(font))).toBe(true);
   }
+  // Other OSes never name it.
+  for (const platform of ["Win32", "MacIntel"]) expect(firefoxLaunchConfig(stocked(1, platform)).fonts).not.toContain("Noto Color Emoji");
   // The stored list is unchanged, and a list the user changed is shown as stored.
   const one = stocked(5, "Win32");
   const saved = structuredClone(one.firefox!.config.fonts);
@@ -674,4 +678,13 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
   }
   // macOS has no Lithuanian voice, so it gives none for that language.
   expect(defaults("lt-LT", 1)).toEqual([]);
+});
+
+test("a Firefox launch carries the closed loopback ports of that launch and never stores them", () => {
+  const p = profile(1, {});
+  expect(firefoxLaunchConfig(p, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "50400,9333-9999")).toMatchObject({ "aliasmode:closedLoopbackPorts": "50400,9333-9999" });
+  expect(firefoxLaunchConfig(p)).not.toHaveProperty("aliasmode:closedLoopbackPorts");
+  expect(p.firefox!.config).not.toHaveProperty("aliasmode:closedLoopbackPorts");
+  const stored = profile(1, { "aliasmode:closedLoopbackPorts": "1" });
+  expect(firefoxLaunchConfig(stored)).not.toHaveProperty("aliasmode:closedLoopbackPorts");
 });

@@ -94,7 +94,10 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
   };
   return {
     store, profile: store.getProfile(profile.id)!, options, killed, launcher: new Launcher(options),
-    launches: () => launches, config: () => receivedConfig, prefs: () => receivedPrefs,
+    launches: () => launches,
+    // The ports differ at each launch (the relay's), so tests of the rest of the config see it without them.
+    config: () => { const { "aliasmode:closedLoopbackPorts": _ports, ...rest } = receivedConfig as Record<string, unknown>; return rest; },
+    closedPorts: () => (receivedConfig as Record<string, unknown>)["aliasmode:closedLoopbackPorts"], prefs: () => receivedPrefs,
     startupPreferences: () => startupPreferences, navigated, fontPacks,
     failFontPacks: (error?: Error) => { fontPackFailure = error; },
     setProcessPaths: (browser: string, owner: string) => {
@@ -968,4 +971,19 @@ test("tray selects the exact tab in the current Firefox launch", async () => {
   } finally {
     await launcher.stop(f.profile.id);
   }
+});
+
+test("a Firefox launch has the engine answer the app's own loopback ports as closed, as the Chromium switch does", async () => {
+  const ending = "3389,5900-5903,5938-5939,7070";
+  const plain = fixture();
+  await plain.launcher.start(plain.profile.id);
+  expect(plain.closedPorts()).toBe(`50400,9333-9999,${ending}`);
+  await plain.launcher.stop(plain.profile.id);
+  const proxied = fixture();
+  proxied.store.upsertProfile({ ...proxied.profile, proxy: { type: "http", host: "proxy.example", port: "8080", user: "name", pass: "secret" } });
+  await proxied.launcher.start(proxied.profile.id);
+  expect(proxied.closedPorts()).toMatch(new RegExp(`^50400,9333-9999,\\d+,${ending}$`));
+  // Only for this launch: the saved profile never holds it.
+  expect(proxied.store.getProfile(proxied.profile.id)!.firefox!.config).not.toHaveProperty("aliasmode:closedLoopbackPorts");
+  await proxied.launcher.stop(proxied.profile.id);
 });
