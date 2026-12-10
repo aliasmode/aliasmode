@@ -1568,6 +1568,9 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
 .continue-local:hover:not(:disabled) { color: var(--muted); text-decoration: underline; }
 .mode-confirm { max-width: 460px; }
 .mode-confirm .modal-body p { margin: 0; color: var(--ink-soft); line-height: 1.65; }
+/* App confirm dialog (web/confirm.tsx): sits above any dialog that asked. */
+.confirm-backdrop { z-index: 90; }
+.confirm-message { color: var(--ink-soft); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* ============================================================================
    Responsive

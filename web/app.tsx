@@ -17,6 +17,7 @@ import { TrashPage } from "./trash.tsx";
 import { parsePastedProxy } from "./proxy-input.ts";
 import { RunOnOpenField, ScriptRunPanel, ScriptsPage } from "./scripts.tsx";
 import { I18nProvider, availableLanguages, languageNativeName, useTranslation } from "./i18n.tsx";
+import { ConfirmProvider, useConfirm } from "./confirm.tsx";
 import { localeTimezoneMismatch } from "../profile-locale.ts";
 import { folderTree, folderScope, folderGrantPermission, type FolderInfo } from "../folders.ts";
 import { THEME_KEY, readThemeChoice, themeCookie, type ThemeChoice } from "./theme.ts";
@@ -5760,6 +5761,8 @@ rootElement.addEventListener("click", (event) => {
 const root = createRoot(rootElement);
 root.render(
   <I18nProvider>
-    <App />
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>
   </I18nProvider>
 );
