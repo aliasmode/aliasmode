@@ -13,7 +13,7 @@ import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, Profile
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
-import { firefoxMediaDevices, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
+import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
 import type { ProfileGeolocation } from "./geoip.ts";
 
 const generatorAssetInputs = [
@@ -302,6 +302,11 @@ const DROPPED_LAUNCH_KEYS = [
   "canvas:seed", "fonts:spacing_seed", "window.screenX", "window.screenY", "navigator.globalPrivacyControl", "audio:seed",
 ];
 
+/** The persona OS of a computer: its Node platform name. */
+export function hostPersonaOs(platform: string): PersonaOs {
+  return platform === "win32" ? "windows" : platform === "darwin" ? "macos" : "linux";
+}
+
 /**
  * The config one launch sends to the engine. Seeds, voices, media devices, the window label and
  * the window fit are derived here and never stored, so saved Local and Cloud profiles keep their
@@ -313,7 +318,7 @@ const DROPPED_LAUNCH_KEYS = [
 export function firefoxLaunchConfig(
   profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
   hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
-  closedLoopbackPorts?: string,
+  closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform),
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
@@ -347,9 +352,16 @@ export function firefoxLaunchConfig(
   if (fontsDir && os === "macos" && isStrings(config.fonts)) {
     config.fonts = config.fonts.filter((font) => !/^\.?(Hiragino|ヒラギノ)/.test(font) || /Sans GB|^ヒラギノ角ゴ 簡体中文/.test(font));
   }
-  // Without its own list the engine shows this computer's voices.
-  config.voices ??= firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
-  config["voices:blockIfNotDefined"] ??= true;
+  // A persona of this computer's OS gets this computer's own voices, as stock Firefox shows them (a
+  // list of our own is a tell: sites read the Camoufox voice list alone). Another OS's persona gets a
+  // list measured on that OS: a speech-dispatcher grid for Linux, the voice lists for Windows and macOS.
+  if (os !== hostOs && config.voices === undefined && config["voices:speechd"] === undefined) {
+    if (os === "linux") config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
+    else {
+      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
+      config["voices:blockIfNotDefined"] ??= true;
+    }
+  }
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }

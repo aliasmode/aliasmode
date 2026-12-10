@@ -3,7 +3,15 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { firefoxLaunchConfig, firefoxStartupPrefs, graphicsIdentity, syncFirefoxTimezone } from "./firefox-config.ts";
+import { firefoxLaunchConfig as launchConfigFor, firefoxStartupPrefs, graphicsIdentity, hostPersonaOs, syncFirefoxTimezone } from "./firefox-config.ts";
+
+/** The config the launcher sends for a launch on a computer of this platform (the fixture's default is Windows). */
+const firefoxLaunchConfig = (...args: Parameters<typeof launchConfigFor>) => {
+  const filled: unknown[] = [...args, ...Array(Math.max(0, 9 - args.length)).fill(undefined)];
+  filled[9] ??= hostPersonaOs(HOST);
+  return launchConfigFor(...(filled as Parameters<typeof launchConfigFor>));
+};
+let HOST: NodeJS.Platform = "win32";
 import { FIREFOX_FONT_PACKS, firefoxFontPackPrefs, type FirefoxFontPack } from "./firefox-fonts.ts";
 import { Launcher, BrowserLaunchError, decodeMozLz4, type HostProcessSnapshot, type LauncherOptions } from "./launcher.ts";
 import { FirefoxOwnerError } from "./firefox-runtime.ts";
@@ -17,6 +25,7 @@ const WINDOW = { text: LABEL, badge: "1" };
 afterEach(() => { for (const run of cleanup.splice(0).reverse()) run(); });
 
 function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
+  HOST = hostPlatform;
   const root = mkdtempSync(join(tmpdir(), "aliasmode-firefox-launch-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const store = new ProfileStore(":memory:");
@@ -119,7 +128,9 @@ test("Firefox launches one saved persona and retains ownership across manager re
   expect(opened.ws).not.toContain("a".repeat(64));
   // The launch adds the per-profile seed, voices, devices and window label; the saved identity stays as it was.
   expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, WINDOW));
-  expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "aliasmode:windowBadge": "1", "voices:blockIfNotDefined": true, "mediaDevices:enabled": true });
+  // A Windows persona on a Windows computer sends no voice list: the engine shows the real voices.
+  expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "aliasmode:windowBadge": "1", "mediaDevices:enabled": true });
+  expect(f.config()).not.toHaveProperty("voices");
   expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile) });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
