@@ -18,8 +18,9 @@ import { parsePastedProxy } from "./proxy-input.ts";
 import { RunOnOpenField, ScriptRunPanel, ScriptsPage } from "./scripts.tsx";
 import { I18nProvider, availableLanguages, languageNativeName, useTranslation } from "./i18n.tsx";
 import { ConfirmProvider, useConfirm } from "./confirm.tsx";
+import { AccessDialog, TeamSettings } from "./team-access.tsx";
 import { localeTimezoneMismatch } from "../profile-locale.ts";
-import { folderTree, folderScope, folderGrantPermission, type FolderInfo } from "../folders.ts";
+import { folderTree, folderScope, type FolderInfo } from "../folders.ts";
 import { THEME_KEY, readThemeChoice, themeCookie, type ThemeChoice } from "./theme.ts";
 import {
   describeDesktopUpdateResult,
@@ -1357,22 +1358,6 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
   );
 }
 
-function GrantControl({ label, direct, inherited, busy, onChange }: {
-  label: string; direct: string; inherited: string; busy: boolean; onChange: (permission: string) => void;
-}) {
-  const { t } = useTranslation();
-  const effective = direct === "edit" || inherited === "edit" ? "edit" : direct || inherited;
-  const permissionLabel = (value: string) => value === "edit" ? t("Edit") : value === "view" ? t("View") : t("No access");
-  return <label className="grant-control">
-    <span>{label}</span>
-    <select className="select" aria-label={label} value={direct} disabled={busy} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{inherited ? t("Inherited: {permission}", { permission: permissionLabel(inherited) }) : t("No access")}</option>
-      <option value="view">{t("View")}</option><option value="edit">{t("Edit")}</option>
-    </select>
-    <small>{t("Effective access: {permission}", { permission: permissionLabel(effective) })}{inherited && direct ? ` · ${t("Inherited: {permission}", { permission: permissionLabel(inherited) })}` : ""}</small>
-  </label>;
-}
-
 function App() {
   const { t, language, setLanguage } = useTranslation();
   const [profiles, setProfiles] = useState<UiProfile[]>([]);
@@ -1422,8 +1407,6 @@ function App() {
   const [localPrompt, setLocalPrompt] = useState(false);
   const [invitationCode, setInvitationCode] = useState("");
   const [team, setTeam] = useState<CloudTeamState | null>(null);
-  const [teamEmail, setTeamEmail] = useState("");
-  const [teamRole, setTeamRole] = useState<"admin" | "member">("member");
   const [teamBusy, setTeamBusy] = useState(false);
   const [teamErr, setTeamErr] = useState<string | null>(null);
   const [healthSources, setHealthSources] = useState<HealthSource[]>([]);
@@ -1640,7 +1623,7 @@ function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (accessTarget) { if (!teamBusy) setAccessTarget(null); return; }
+      if (accessTarget) { setAccessTarget(null); return; }
       if (movingFolder) { if (!folderMoveBusy) setMovingFolder(null); return; }
       if (pendingMode) { if (!modeBusy) setPendingMode(null); return; }
       if (logView || logErr) { setLogView(null); setLogErr(null); return; }
@@ -1707,27 +1690,6 @@ function App() {
     try { setTeam(await fetchCloudTeam()); }
     catch (error) { setTeamErr(error instanceof Error ? error.message : String(error)); }
     finally { setTeamBusy(false); }
-  };
-
-  const runTeamAction = async (action: string, input: Record<string, string>, done?: string): Promise<boolean> => {
-    setTeamBusy(true);
-    setTeamErr(null);
-    try {
-      await cloudWorkspaceAction(action, input);
-      await loadTeam();
-      if (done) flash(done);
-      return true;
-    } catch (error) {
-      setTeamErr(error instanceof Error ? error.message : String(error));
-      setTeamBusy(false);
-      return false;
-    }
-  };
-
-  const inviteTeamMember = async () => {
-    const email = teamEmail.trim();
-    const ok = await runTeamAction("invite", { email, role: teamRole }, `Invitation sent to ${email}`);
-    if (ok) setTeamEmail("");
   };
 
   const checkDesktopUpdate = async (manual: boolean) => {
@@ -4824,63 +4786,13 @@ function App() {
           {settingsTab === "team" && (
             <>
               <h2 className="sect-title">{isCloudMode ? t("Team and folder access") : t("Workspace")}</h2>
+{isCloudMode && <TeamSettings team={team} setTeam={setTeam} reload={loadTeam} loading={teamBusy} loadError={teamErr} flash={flash}
+            viewer={{ accountId: cloudAuth?.user?.id, role: cloudAuth?.workspace?.role ?? "member", workspaceName: cloudAuth?.workspace?.name ?? t("Cloud workspace") }} />}
 <section className="settings-card">
-            <header><Icon name="folders" className="sm" /><h2>{isCloudMode ? t("Team") : t("Workspace")}</h2></header>
+            <header><Icon name="folders" className="sm" /><h2>{isCloudMode ? t("Join another workspace") : t("Workspace")}</h2></header>
             <div className="card-body">
             {isCloudMode ? (
               <>
-                <div className="settings-row"><span>{t("Workspace")}</span><strong>{cloudAuth?.workspace?.name ?? t("Cloud workspace")}</strong></div>
-                <div className="settings-row"><span>{t("Role")}</span><strong>{t(cloudAuth?.workspace?.role ?? "member")}</strong></div>
-                {teamBusy && !team && <p className="hint" role="status">{t("Loading team…")}</p>}
-                <h3 className="settings-subhead">{t("Members")}</h3>
-                {team?.members.map((member) => (
-                  <div className="team-member" key={member.accountId}>
-                    <div className="settings-row">
-                      <span>{member.email}<small> · {member.grants.map((grant) => `${grant.folderName}: ${grant.permission}`).join(", ") || t("No folder access")}</small></span>
-                      {member.role === "owner" || cloudAuth?.workspace?.role !== "owner" ? <strong>{t(member.role)}</strong> : (
-                        <select className="select" aria-label={t("Role for {email}", { email: member.email })} value={member.role} disabled={teamBusy} onChange={(event) => void runTeamAction("role", { accountId: member.accountId, role: event.target.value })}>
-                          <option value="member">{t("member")}</option><option value="admin">{t("admin")}</option>
-                        </select>
-                      )}
-                      {member.role !== "owner" && (cloudAuth?.workspace?.role === "owner" || (cloudAuth?.workspace?.role === "admin" && member.role === "member")) && (
-                        <button className="btn xs" type="button" aria-label={t("Send password reset to {email}", { email: member.email })} disabled={teamBusy} onClick={() => void runTeamAction("reset-password", { accountId: member.accountId }, t("Password reset email sent to {email}", { email: member.email }))}>{t("Reset password")}</button>
-                      )}
-                    </div>
-                    {member.role === "member" && (cloudAuth?.workspace?.role === "owner" || cloudAuth?.workspace?.role === "admin") && (
-                      <div className="team-grants">
-                        {team.folders.filter((folder) => !folder.archivedAt).map((folder) => {
-                          const permission = member.grants.find((grant) => grant.folderName === folder.name)?.permission ?? "";
-                          return <GrantControl key={folder.name} label={t("{folder} access for {email}", { folder: folder.name, email: member.email })} direct={permission} inherited={folderGrantPermission(team.folders, member.grants, folder.name, false)} busy={teamBusy} onChange={(permission) => void runTeamAction(permission ? "grant" : "remove-grant", { folderName: folder.name, accountId: member.accountId, permission })} />;
-                        })}
-                        <button className="btn xs danger" type="button" aria-label={t("Remove {email}", { email: member.email })} disabled={teamBusy} onClick={() => void runTeamAction("remove-member", { accountId: member.accountId }, t("Removed {email}", { email: member.email }))}>{t("Remove")}</button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-                {(cloudAuth?.workspace?.role === "owner" || cloudAuth?.workspace?.role === "admin") && (
-                  <>
-                    <h3 className="settings-subhead">{t("Invitations")}</h3>
-                    <form className="team-code" onSubmit={(event) => { event.preventDefault(); void inviteTeamMember(); }}>
-                      <input className="input" type="email" aria-label={t("Invite email")} aria-describedby="invite-team-help" placeholder={t("Staff email address")} value={teamEmail} disabled={teamBusy} onChange={(event) => setTeamEmail(event.target.value)} />
-                      {cloudAuth?.workspace?.role === "owner" && <select className="select" aria-label={t("Invitation role")} value={teamRole} disabled={teamBusy} onChange={(event) => setTeamRole(event.target.value as "admin" | "member")}><option value="member">{t("Member")}</option><option value="admin">{t("Admin")}</option></select>}
-                      <button className="btn primary" type="submit" disabled={teamBusy || !teamEmail.trim()}>{t("Send invite")}</button>
-                    </form>
-                    <p className="hint" id="invite-team-help">{t("Invitations go to that exact verified email. New members see no folders until you grant access here.")}</p>
-                    {team?.invitations.filter((invite) => !invite.acceptedAt && !invite.revokedAt).map((invite) => {
-                      const statusCode = invite.expiresAt <= Date.now() ? "expired" : "pending";
-                      const status = t(statusCode === "expired" ? "Expired" : "Pending");
-                      return <div className="settings-row" key={invite.id}>
-                        <span>{invite.email}<small>{invite.role}</small></span>
-                        <span>
-                          <span className={`team-tag ${statusCode}`}>{status}</span>
-                          {(cloudAuth?.workspace?.role === "owner" || invite.role === "member") && <> <button className="btn xs" type="button" aria-label={t("Resend invitation to {email}", { email: invite.email })} disabled={teamBusy} onClick={() => void runTeamAction("resend", { id: invite.id }, t("Invitation resent"))}>{t("Resend")}</button> <button className="btn xs danger" type="button" aria-label={t("Revoke invitation to {email}", { email: invite.email })} disabled={teamBusy} onClick={() => void runTeamAction("revoke", { id: invite.id }, t("Invitation revoked"))}>{t("Revoke")}</button></>}
-                        </span>
-                      </div>;
-                    })}
-                  </>
-                )}
-                {teamErr && <p className="modal-err" role="alert">{t(teamErr)}</p>}
-                <h3 className="settings-subhead">{t("Join another workspace")}</h3>
                 <form className="team-code" onSubmit={(event) => { event.preventDefault(); void acceptInvitation(); }}>
                   <input className="input" aria-label={t("Invitation code")} placeholder={t("Paste invitation code")} value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} />
                   <button className="btn primary" type="submit" disabled={authBusy || !invitationCode.trim()}>{t("Accept")}</button>
@@ -5130,24 +5042,7 @@ function App() {
         </div>
       </div>}
 
-      {accessTarget && isCloudMode && canManageCloudFolders && <div className="modal-backdrop" onClick={() => { if (!teamBusy) setAccessTarget(null); }}>
-        <div className="modal mode-confirm" role="dialog" aria-modal="true" aria-labelledby="manage-access-title" onClick={(event) => event.stopPropagation()}>
-          <div className="modal-head" id="manage-access-title">{t("Manage access")} · {accessTarget.name}</div>
-          <div className="modal-body">
-            <p className="hint">{t("Owners and admins have access to all folders and profiles.")}</p>
-            <p className="hint">{accessTarget.kind === "folder" ? t("Folder access includes all subfolders. The strongest grant applies.") : t("Profile access shares only this profile and follows it when moved.")}</p>
-            {team?.members.filter((member) => member.role === "member").map((member) => {
-              const profile = accessTarget.kind === "profile";
-              const direct = profile ? member.profileGrants?.find((grant) => grant.profileId === accessTarget.id)?.permission ?? ""
-                : member.grants.find((grant) => grant.folderName === accessTarget.id)?.permission ?? "";
-              return <GrantControl key={member.accountId} label={member.email} direct={direct} inherited={folderGrantPermission(team.folders, member.grants, accessTarget.folder, profile)} busy={teamBusy} onChange={(permission) => void runTeamAction(profile ? permission ? "profile-grant" : "remove-profile-grant" : permission ? "grant" : "remove-grant", { ...(profile ? { profileId: accessTarget.id } : { folderName: accessTarget.id }), accountId: member.accountId, permission })} />;
-            })}
-            {team && !team.members.some((member) => member.role === "member") && <p>{t("Invite members in Settings → Team to share access.")}</p>}
-            {teamErr && <div className="modal-err" role="alert">{teamErr}</div>}
-          </div>
-          <div className="modal-foot"><button className="btn" disabled={teamBusy} onClick={() => setAccessTarget(null)}>{t("Close")}</button></div>
-        </div>
-      </div>}
+      {accessTarget && isCloudMode && canManageCloudFolders && <AccessDialog target={accessTarget} team={team} setTeam={setTeam} reload={loadTeam} flash={flash} onClose={() => setAccessTarget(null)} />}
 
       {showCreate && (
         /* Form dialog: a stray backdrop click must not discard typed input —

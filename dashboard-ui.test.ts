@@ -474,26 +474,47 @@ test("sidebar creates persistent groups and gates Cloud deletion to workspace ma
   expect(styles).toContain(".newgroup");
 });
 
-test("Team settings guide invitations and explicit folder access", () => {
-  for (const heading of ["Members", "Invitations", "Join another workspace"]) expect(app).toContain(`{t("${heading}")}</h3>`);
+test("Team settings give one access screen: people, a searchable folder tree, bulk grants and background saves", () => {
+  const teamAccess = readFileSync(join(import.meta.dir, "web", "team-access.tsx"), "utf8");
+  // One dropdown per member per folder (hundreds of controls at 50+ folders) is gone.
+  expect(app).not.toContain("GrantControl");
+  expect(app).not.toContain("runTeamAction");
+  expect(app).toContain("<TeamSettings team={team} setTeam={setTeam} reload={loadTeam}");
+  expect(app).toContain("<AccessDialog target={accessTarget} team={team} setTeam={setTeam} reload={loadTeam}");
+  expect(app).toContain('t("Paste the code from your invitation email. It works only for the email you signed in with.")');
   // The "Your folder access" self-listing was removed on request: an owner or
   // admin already sees every folder, so the list said nothing.
   expect(app).not.toContain("Your folder access");
-  expect(app).toContain('t("Invitations go to that exact verified email. New members see no folders until you grant access here.")');
-  expect(app).toContain('t("Paste the code from your invitation email. It works only for the email you signed in with.")');
-  expect(app).toContain('t(statusCode === "expired" ? "Expired" : "Pending")');
-  expect(app).toContain('t("{folder} access for {email}", { folder: folder.name, email: member.email })');
-  expect(app).toContain('t("Resend invitation to {email}", { email: invite.email })');
-  expect(app).toContain('if (ok) setTeamEmail("")');
-  expect(app).toContain('className="notice" role="status"');
+  expect(teamAccess).not.toContain("Your folder access");
+  for (const heading of ["Members", "Invitations"]) expect(teamAccess).toContain(`{t("${heading}")}`);
+  expect(teamAccess).toContain('t(statusCode === "expired" ? "Expired" : "Pending")');
+  expect(teamAccess).toContain('t("Resend invitation to {email}", { email: invite.email })');
+  // Search, the "with access" filter and bulk grants are what make 50+ folders workable.
+  expect(teamAccess).toContain("visibleAccessRows(rows, query, onlyGranted, collapsed)");
+  expect(teamAccess).toContain("onChange([...checked], value)");
+  expect(teamAccess).toContain("copyAccessChanges(saver.folderGrants(source), saver.folderGrants(target))");
+  // A grant saves in the background: no team reload and no screen-wide lock per click.
+  expect(teamAccess).toContain("export class GrantQueue");
+  expect(teamAccess).not.toContain("disabled={teamBusy}");
+  // Removing a person asks first, and sits beside the person, not under the folder list.
+  expect(teamAccess).toContain('confirmLabel: t("Remove"), danger: true');
+  // An invitation can carry folders; an older Cloud gets the invitation without them.
+  expect(teamAccess).toContain('cloudWorkspaceAction("invite", { email, role: inviteRole, ...(grants.length ? { grants } : {}) })');
+  const ui = readFileSync(join(import.meta.dir, "ui.ts"), "utf8");
+  expect(ui).toContain("return Response.json({ ...await cloud.createInvitation(email, role), grantsSkipped: true });");
   expect(styles).toContain(".team-tag");
   expect(styles).toContain(".team-code input:focus");
+  expect(styles).toContain(".settingspage:has(.team-access) { max-width: 1180px; }");
 });
 
 test("Admin invitations are read-only for Admin viewers", () => {
-  expect(app).toContain('cloudAuth?.workspace?.role === "owner" || invite.role === "member"');
-  expect(app).toContain("Resend");
-  expect(app).toContain("Revoke");
+  const teamAccess = readFileSync(join(import.meta.dir, "web", "team-access.tsx"), "utf8");
+  expect(teamAccess).toContain('{(viewer.role === "owner" || invite.role === "member") && <span className="team-invite-actions">');
+  expect(teamAccess).toContain('{t("Resend")}');
+  expect(teamAccess).toContain('{t("Revoke")}');
+  // Only the owner may change a role or remove an admin; an admin manages members.
+  expect(teamAccess).toContain('const canEditRole = (item: Member) => viewer.role === "owner" && item.role !== "owner" && item.accountId !== viewer.accountId;');
+  expect(teamAccess).toContain('(viewer.role === "owner" || (viewer.role === "admin" && item.role === "member"))');
 });
 
 test("Cloud Delete requires edit permission for every selected profile", () => {

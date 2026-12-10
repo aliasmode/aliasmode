@@ -1347,7 +1347,18 @@ export async function handleUiRequest(
       if (rejected) return rejected;
       const body = await req.json() as Record<string, unknown>;
       const action = String(body.action ?? "");
-      if (action === "invite") return Response.json(await cloud.createInvitation(String(body.email ?? ""), body.role === "admin" ? "admin" : "member"));
+      if (action === "invite") {
+        const email = String(body.email ?? ""), role = body.role === "admin" ? "admin" : "member";
+        const grants = (Array.isArray(body.grants) ? body.grants : []).flatMap((grant: any) =>
+          typeof grant?.folderName === "string" && grant.folderName ? [{ folderName: grant.folderName as string, permission: grant.permission === "edit" ? "edit" as const : "view" as const }] : []);
+        try {
+          return Response.json(await cloud.createInvitation(email, role, grants));
+        } catch (error) {
+          // A Cloud without invitation grants rejects the field before it creates anything: invite without it.
+          if (!grants.length || !(error instanceof CloudApiError && error.code === "validation_failed")) throw error;
+          return Response.json({ ...await cloud.createInvitation(email, role), grantsSkipped: true });
+        }
+      }
       if (action === "create-folder") return Response.json(await cloud.createFolder(String(body.name ?? ""), typeof body.parentName === "string" ? body.parentName : null));
       if (action === "move-folder") return Response.json(await cloud.moveFolder(String(body.name ?? ""), typeof body.parentName === "string" ? body.parentName : null));
       if (action === "profile-grant") return Response.json(await cloud.setProfileGrant(String(body.profileId ?? ""), String(body.accountId ?? ""), body.permission === "edit" ? "edit" : "view"));

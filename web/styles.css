@@ -632,8 +632,6 @@ a.navitem { box-sizing: border-box; text-decoration: none; cursor: pointer; }
 .folder .gactions .folder-menu { position: fixed; min-width: 190px; }
 .folder .gactions .folder-menu button { width: 100%; height: auto; padding: 8px 9px; justify-content: flex-start; }
 .folder-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; padding: 8px 16px 0 12px; color: var(--faint); font-size: 12px; }
-.grant-control { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.grant-control small { color: var(--muted); }
 .newgroup:has(small) { flex-wrap: wrap; }
 .newgroup > small { width: 100%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder:hover .gactions { display: inline-flex; }
@@ -1454,10 +1452,97 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
 .team-code .input, .team-code .select { height: 32px; }
 .team-code .input { flex: 1; min-width: 0; }
 .team-code input:focus { border-color: var(--accent); box-shadow: var(--sh-field), var(--ring); }
-.team-member { display: flex; flex-direction: column; gap: 6px; padding: 9px 0 0; border-top: 1px solid var(--line-soft); }
-.team-grants { display: flex; flex-wrap: wrap; gap: 6px; }
-.team-grants label { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 10.5px; }
-.team-grants .select { height: 24px; padding: 0 20px 0 6px; border-radius: var(--r-xs); font-size: 11px; }
+
+/* Team access (web/team-access.tsx) -------------------------------------------
+   People on the left, the folders of the chosen person on the right. Both panes
+   scroll on their own, so a long folder tree never pushes the people away. */
+.settingspage:has(.team-access) { max-width: 1180px; }
+.team-access { display: flex; flex-direction: column; height: clamp(440px, calc(100vh - 236px), 900px); }
+.team-access > header { flex: 0 0 auto; }
+.team-access > header .team-role { color: var(--muted); font-size: 12px; }
+.team-access > header .btn .icon { color: currentColor; }
+.team-loading { margin: 0; padding: 14px 16px; }
+.team-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); }
+.team-panes.single { grid-template-columns: minmax(0, 1fr); }
+.team-people { min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px 8px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface-sunken); }
+.team-panes.single .team-people { border-right: 0; background: none; }
+.team-subhead { margin: 6px 8px 0; color: var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+.team-list { display: flex; flex-direction: column; gap: 1px; }
+.team-person, .team-invite {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; width: 100%; padding: 6px 8px;
+  text-align: left; color: var(--ink-soft); background: none; border: 0; border-radius: var(--r-sm);
+}
+.team-person:not(:disabled) { cursor: pointer; }
+.team-person:hover:not(:disabled):not(.active) { background: var(--surface-hover); }
+.team-person.active { color: var(--ink); background: var(--surface-active); }
+.team-email { overflow: hidden; font-size: 12.5px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.team-summary { overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.team-summary.owner, .team-summary.admin { color: var(--accent-ink); }
+.team-invite-actions { display: flex; gap: 4px; margin-top: 3px; }
+
+.team-detail { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.team-detail-head { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.team-detail-head .select { height: 26px; font-size: 12px; }
+.team-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.team-who strong { overflow: hidden; color: var(--ink); font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.team-who span { color: var(--muted); font-size: 11.5px; }
+.team-detail > .modal-err, .team-detail > .hint { margin: 10px 14px 0; }
+.team-all-access { margin: 0; padding: 18px 14px; color: var(--muted); font-size: 12.5px; }
+.team-invite-form { flex: 0 0 auto; display: flex; gap: 6px; padding: 12px 14px 0; }
+.team-invite-form .input { flex: 1; min-width: 0; }
+.team-invite-form .input, .team-invite-form .select { height: 32px; }
+.team-detail-foot { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--line); }
+.team-foot-note { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The access list: one row per folder (or per person in "Manage access"). */
+.access-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.access-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 12px; border-bottom: 1px solid var(--line-soft); }
+.access-search { position: relative; flex: 1; min-width: 120px; display: flex; align-items: center; }
+.access-search .icon { position: absolute; left: 9px; color: var(--faint); pointer-events: none; }
+.access-search .input { width: 100%; height: 28px; padding-left: 29px; font-size: 12.5px; }
+.access-filter { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.access-copy { height: 28px; max-width: 190px; font-size: 12px; }
+.access-bulk { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 14px 7px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--accent-line); font-size: 12px; }
+.access-bulk strong { margin-right: 4px; color: var(--accent-ink); font-weight: 600; }
+.access-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0; }
+.access-row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 14px 3px 12px; }
+.access-row:hover { background: var(--surface-hover); }
+.access-row.checked { background: var(--accent-soft); }
+.access-twist { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: 0 -2px; padding: 0; color: var(--faint); background: none; border: 0; border-radius: var(--r-xs); }
+button.access-twist:not(:disabled) { cursor: pointer; }
+button.access-twist:hover:not(:disabled) { color: var(--ink); background: var(--surface-active); }
+.access-name { flex: 1; min-width: 60px; overflow: hidden; color: var(--ink-soft); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.access-row.granted .access-name { color: var(--ink); font-weight: 550; }
+.access-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.access-note.inherited { padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface-active); }
+.access-note.inherited.edit { color: var(--accent-ink); background: var(--accent-soft); }
+.access-seg { flex: 0 0 auto; display: inline-flex; padding: 2px; gap: 1px; background: var(--surface-sunken); border: 1px solid var(--line); border-radius: var(--r-md); }
+.access-seg button { min-width: 46px; height: 22px; padding: 0 8px; color: var(--muted); background: none; border: 0; border-radius: var(--r-xs); font-size: 11.5px; font-weight: 550; white-space: nowrap; cursor: pointer; }
+.access-seg button:hover:not(.active) { color: var(--ink); background: var(--surface-active); }
+/* "None" is the resting state of most rows, so it stays quiet; a grant stands out. */
+.access-seg button.active { color: var(--ink-soft); background: var(--surface-active); }
+.access-seg button.active.view { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong); }
+.access-seg button.active.edit { color: var(--on-fill); background: var(--accent-fill); box-shadow: none; }
+.access-empty { margin: 0; padding: 22px 14px; color: var(--muted); font-size: 12.5px; text-align: center; }
+.access-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.access-state.ok .icon { color: var(--success); }
+.access-state.err { color: var(--danger-ink); white-space: normal; }
+.access-state button { padding: 0; color: inherit; background: none; border: 0; font: inherit; text-decoration: underline; cursor: pointer; }
+
+.access-dialog { max-width: 640px; height: min(640px, calc(100vh - 48px)); }
+.access-dialog .modal-head { justify-content: space-between; }
+.access-dialog .modal-body { gap: 10px; padding: 14px 0 0; overflow: hidden; }
+.access-dialog .modal-body > .hint, .access-dialog .modal-body > p { margin: 0 20px; }
+.access-dialog .access-tools, .access-dialog .access-bulk, .access-dialog .access-row { padding-left: 20px; padding-right: 20px; }
+.access-dialog .access-tools { border-top: 1px solid var(--line-soft); }
+.access-dialog .modal-body > .access-list { flex: 1 1 auto; min-height: 0; }
+.access-dialog .modal-foot .access-state { margin-right: auto; }
+.access-dialog .modal-foot > .btn { margin-left: 0; }
+
+@media (max-width: 900px) {
+  .team-panes { grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); }
+  .access-note.inherited { display: none; }
+}
 .team-tag { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid; border-radius: var(--r-xs); font-size: 11px; font-weight: 550; }
 .team-tag.pending { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }
 .team-tag.expired { color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger-line); }

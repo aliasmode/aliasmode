@@ -20,6 +20,7 @@ import {
   type CloudStatusResponse,
   type CloudWorkspace,
   type FolderPermission,
+  type CreateInvitationRequest,
   type CreateInvitationResponse,
   type CreateMcpConnectorResponse,
   type CreateProfileRequest,
@@ -415,9 +416,9 @@ export class CloudClient {
     return this.call("/workspace/invitations");
   }
 
-  createInvitation(email: string, role: "admin" | "member"): Promise<CreateInvitationResponse> {
+  createInvitation(email: string, role: "admin" | "member", grants: CreateInvitationRequest["grants"] = []): Promise<CreateInvitationResponse> {
     return this.call("/workspace/invitations", {
-      method: "POST", body: JSON.stringify({ email, role }),
+      method: "POST", body: JSON.stringify({ email, role, ...(grants.length ? { grants } : {}) }),
     });
   }
 

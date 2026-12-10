@@ -107,6 +107,8 @@ export interface CloudInvitation {
   acceptedAt: number | null;
   revokedAt: number | null;
   createdAt: number;
+  /** Folder access the invited member gets on acceptance. Absent on servers older than migration 0025. */
+  grants?: Array<{ folderName: string; permission: FolderPermission }>;
 }
 
 export interface CloudMember {
@@ -503,6 +505,7 @@ export interface MoveProfileRequest {
 export interface CreateInvitationRequest {
   email: string;
   role: "admin" | "member";
+  grants?: Array<{ folderName: string; permission: FolderPermission }>;
 }
 
 export interface CreateInvitationResponse {
