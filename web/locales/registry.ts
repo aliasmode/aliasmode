@@ -3,9 +3,11 @@
 import en_US from "./en-US.json";
 import ru_RU from "./ru-RU.json";
 import zh_CN from "./zh-CN.json";
+import zh_TW from "./zh-TW.json";
 
 export const catalogs: Record<string, Record<string, string>> = {
   "en-US": en_US,
   "ru-RU": ru_RU,
   "zh-CN": zh_CN,
+  "zh-TW": zh_TW,
 };

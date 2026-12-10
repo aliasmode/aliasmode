@@ -323,7 +323,7 @@ test("dashboard selects browser for new profiles", () => {
   for (const hint of hints) expect(app).toContain(`t("${hint}")`);
   expect(app).not.toContain("CloakBrowser keeps the locked values");
   expect(app).not.toContain("CloakBrowser controls the other values");
-  for (const locale of ["ru-RU", "zh-CN"]) {
+  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
     const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
     expect(catalog[note]).toContain("AliasMode Chromium");
     for (const hint of hints) expect(catalog[hint]).toBeTruthy();
@@ -347,7 +347,7 @@ test("both engines offer OS choices at creation and only Chromium allows later O
   expect(settings).toContain(`{platformOs && hostOs && platformOs !== hostOs && <small>{t("${warning}")}</small>}`);
   expect(app).toContain('onPlatformOsChange={(value) => setF("platformOs", value)} hostOs={appMode?.hostOs} />');
   expect(app.match(/hostOs=\{appMode\?\.hostOs\}/g)).toHaveLength(2);
-  for (const locale of ["ru-RU", "zh-CN"]) {
+  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
     const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
     expect(catalog[warning]).toBeTruthy();
     expect(catalog["CloakBrowser 145 (default)"]).toContain("CloakBrowser 145");
