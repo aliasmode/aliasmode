@@ -39,10 +39,13 @@ function expectEngineTypes(config: Record<string, JsonValue>) {
   }
 }
 
+/** Voices depend on the computer's OS (a persona of the computer's own OS sends none), so these tests run as a Linux computer. */
+const onLinux = (p: Profile) => firefoxLaunchConfig(p, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "linux");
+
 test("each Firefox launch gets canvas and text seeds, voices and media devices from its profile seed, never stored, and no audio seed", () => {
   const one = profile(3983315515, { "navigator.globalPrivacyControl": true, "canvas:seed": 7, "fonts:spacing_seed": 8, "audio:seed": 9 });
   const saved = structuredClone(one.firefox);
-  const first = firefoxLaunchConfig(one);
+  const first = onLinux(one);
   expectEngineTypes(first);
   // A Windows persona on a Linux computer gets a Windows voice list.
   expect((first.voices as JsonValue[]).length).toBeGreaterThan(0);
@@ -53,9 +56,9 @@ test("each Firefox launch gets canvas and text seeds, voices and media devices f
   for (const key of ["canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "aliasmode:windowLabel", "aliasmode:windowBadge", "audio:seed"]) {
     expect(first).not.toHaveProperty(key);
   }
-  expect(firefoxLaunchConfig(structuredClone(one))).toEqual(first);
+  expect(onLinux(structuredClone(one))).toEqual(first);
   expect(one.firefox).toEqual(saved);
-  const other = firefoxLaunchConfig(profile(2354318635));
+  const other = onLinux(profile(2354318635));
   for (const key of ["aliasmode:canvasSeed", "aliasmode:textSeed"]) expect(other[key]).not.toBe(first[key]);
 });
 
@@ -493,7 +496,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
 });
 
 test("most Windows Firefox profiles list voices beyond the stock set, macOS profiles a stock set, each the same on every launch", () => {
-  const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => firefoxLaunchConfig(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
+  const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => onLinux(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
   const windows = lists("Win32");
   const share = windows.filter((list) => list.length > Math.min(...windows.map((other) => other.length))).length / windows.length;
   expect(share).toBeGreaterThan(0.5);
@@ -502,7 +505,7 @@ test("most Windows Firefox profiles list voices beyond the stock set, macOS prof
   for (const list of lists("MacIntel")) {
     expect(list.some((voice) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri))).toBe(false);
   }
-  expect(firefoxLaunchConfig(profile(9)).voices).toEqual(firefoxLaunchConfig(profile(9)).voices!);
+  expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
 });
 
 test("a macOS profile on another computer lists only the Hiragino faces its font pack holds", () => {
@@ -636,7 +639,7 @@ test("an existing profile opens with stock Firefox's usable area and no touch po
 });
 
 test("a macOS profile lists one macOS version's stock voices in stock order, and the system voice of its locale is the default", () => {
-  const voices = (locale: string, seed: number, platform = "MacIntel") => firefoxLaunchConfig({ ...profile(seed, { "navigator.platform": platform }), locale })
+  const voices = (locale: string, seed: number, platform = "MacIntel") => onLinux({ ...profile(seed, { "navigator.platform": platform }), locale })
     .voices as Array<{ name: string; lang: string; voiceUri: string; isDefault: boolean; isLocalService: boolean }>;
   const defaults = (locale: string, seed: number, platform = "MacIntel") =>
     voices(locale, seed, platform).filter((voice) => voice.isDefault).map((voice) => `${voice.name} ${voice.lang}`);
