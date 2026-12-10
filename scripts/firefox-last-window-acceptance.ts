@@ -43,7 +43,7 @@ const log: string[] = [];
 const stamp = () => `${((Date.now() - started) / 1000).toFixed(1)}s`;
 const launcher = new Launcher({
   store, dataRoot: join(root, "data"), firefoxBinaryPath: binaryArg, expectedFirefoxBinarySha256: expectedSha256,
-  headless: false, portRange: { start: 18000, end: 18999 }, windowCheckMs: 1000,
+  headless: false, portRange: { start: 18000, end: 18999 },
   log: (message) => { log.push(`${stamp()} ${message}`); },
 });
 
@@ -68,34 +68,37 @@ async function closeWindow(pid: number): Promise<void> {
 end tell`]);
 }
 
-try {
-  await launcher.start(id, [url], { autoNavigate: true, restoreLastSession: false, headless: false });
-  const launch = store.getLaunch(id)!;
-  const pid = launch.pid!;
+// One round: open, wait, close the window with its red button, and expect the app to stop the browser.
+async function round(name: string, urls: string[], restoreLastSession: boolean, windows: number): Promise<void> {
+  console.log(`--- ${name}`);
+  log.length = 0;
+  await launcher.start(id, urls, { autoNavigate: urls.length > 0, restoreLastSession, headless: false });
+  const pid = store.getLaunch(id)!.pid!;
   const settle = Date.now() + 20_000;
   while (!(await launcher.hasPageTargets(id)) && Date.now() < settle) await Bun.sleep(200);
-  console.log(`${stamp()} open: pid ${pid}, windows ${await windowCount(pid)}, page targets ${await launcher.hasPageTargets(id)}`);
-  assert.equal(await windowCount(pid), 1, "one window is open");
+  await Bun.sleep(4_000);
+  console.log(`${stamp()} open: windows ${await windowCount(pid)}, page targets ${await launcher.hasPageTargets(id)}`);
+  assert.equal(await windowCount(pid), windows, `${name}: windows after open`);
   // A browser with a window stays up for longer than the checks need.
-  await Bun.sleep(6_000);
-  assert.ok(store.getLaunch(id), "the browser keeps running while its window is open");
-
+  await Bun.sleep(7_000);
+  assert.ok(store.getLaunch(id), `${name}: the browser keeps running while its window is open`);
   await closeWindow(pid);
   console.log(`${stamp()} window closed with its red button`);
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + 40_000;
   while (store.getLaunch(id) && Date.now() < deadline) {
-    console.log(`${stamp()} windows ${await windowCount(pid)}, page targets ${await launcher.hasPageTargets(id).catch(() => "error")}`);
+    console.log(`${stamp()} windows ${await windowCount(pid)}`);
     await Bun.sleep(1_000);
   }
   console.log(log.join("\n"));
-  assert.equal(store.getLaunch(id), null, "the app stops Firefox after its last window closed");
-  assert.ok(log.some((line) => line.includes("last browser window closed")), "the stop came from the last-window watch");
-  assert.equal(await windowCount(pid), -1, "the browser process is gone");
+  assert.equal(store.getLaunch(id), null, `${name}: the app stops Firefox after its last window closed`);
+  assert.ok(log.some((line) => line.includes("last browser window closed")), `${name}: the stop came from the last-window watch`);
+  assert.equal(await windowCount(pid), -1, `${name}: the browser process is gone`);
+}
 
-  await launcher.start(id, [], { autoNavigate: false, headless: false });
-  const reopened = store.getLaunch(id)!;
-  assert.equal(await windowCount(reopened.pid!), 1, "a reopened profile shows one window");
-  assert.equal(await launcher.stop(id), true);
+try {
+  await round("one tab", [url], false, 1);
+  await round("three tabs", [`${url}1`, `${url}2`, `${url}3`], false, 1);
+  await round("saved tabs restored", [], true, 1);
   console.log("firefox-last-window-acceptance: ok");
 } finally {
   await launcher.stop(id).catch(() => {});
