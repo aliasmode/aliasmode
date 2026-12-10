@@ -9,7 +9,7 @@ English version: [English](README.md)
 ## 快速了解
 
 - **AliasMode 是开源的吗？** 是的，从引擎到应用全部开源。本仓库是完整的桌面应用——仪表板、本地运行时、Local API 和 MCP 服务器——采用 Apache-2.0 许可。AliasMode Firefox 指纹引擎包含全部指纹补丁，采用 MPL-2.0 许可，位于 [aliasmode/aliasmode-firefox](https://github.com/aliasmode/aliasmode-firefox)。AliasMode Cloud 是可选的托管同步服务。
-- **它使用哪些浏览器引擎？** 引擎按环境选择。新建环境在 Windows 上使用 [AliasMode Chromium](https://github.com/aliasmode/aliasmode-chromium)，在 macOS 和 Linux 上使用 AliasMode Firefox。AliasMode Firefox 是我们自研的开源指纹引擎，具备 C++ 指纹伪装能力（Windows x64、macOS Apple Silicon、Linux x64）。免费附带的第三方引擎 CloakBrowser 仍可用于 Chromium 环境。同一台电脑上的 CloakBrowser 环境可以彼此链接。
+- **它使用哪些浏览器引擎？** 引擎按环境选择。新建环境在 Windows 上使用 [AliasMode Chromium](https://github.com/aliasmode/aliasmode-chromium)，在 macOS 和 Linux 上使用 AliasMode Firefox。AliasMode Firefox 159 是我们自研的开源指纹引擎，具备 C++ 指纹伪装能力（Windows x64、macOS Apple Silicon 和 Intel、Linux x64）。免费附带的第三方引擎 CloakBrowser 仍可用于 Chromium 环境。同一台电脑上的 CloakBrowser 环境可以彼此链接。
 - **AliasMode 是 CloakBrowser 的套壳吗？** 不是。AliasMode 自带开源引擎 AliasMode Chromium 和 AliasMode Firefox，同时支持将 CloakBrowser 作为 Chromium 环境的可选引擎。AliasMode 还加入了指纹环境、按环境配置的代理、脚本、回收站、批量代理工具、便携的加密环境同步、AliasMode Local API（兼容 AdsPower）、通过 CDP 的 Playwright，以及供 AI 智能体使用的 MCP 服务器。
 - **数据会留在本地吗？** 在本地模式下，是的：无需账户、没有 AliasMode Cloud 流量，环境保留在这台电脑上。
 - **代理从哪里获取？** 可以使用任意 HTTP 或 SOCKS5 代理。NobleProxy 为 AliasMode 及其用户提供支持：AliasMode 用户在 [nobleproxy.com](https://nobleproxy.com/t/aliasmode?src=readme) 购买专用静态住宅代理可少付 40%。
