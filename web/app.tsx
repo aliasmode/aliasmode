@@ -230,6 +230,16 @@ function readTheme(): ThemeChoice {
 }
 
 const SIDEBAR_KEY = "aliasmode.shell.sidebarCollapsed";
+const COLLAPSED_FOLDERS_KEY = "aliasmode.shell.collapsedFolders";
+/** Workspaces with fewer folders than this do not need a folder search. */
+const FOLDER_SEARCH_MIN = 8;
+
+function readCollapsedFolders(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSED_FOLDERS_KEY) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((name): name is string => typeof name === "string") : []);
+  } catch { return new Set(); }
+}
 
 /**
  * Below this width the sidebar always renders as the icon rail. Hiding it
@@ -1376,7 +1386,9 @@ function App() {
   const [profiles, setProfiles] = useState<UiProfile[]>([]);
   const [registeredGroups, setRegisteredGroups] = useState<string[]>([]);
   const [localFolders, setLocalFolders] = useState<FolderInfo[]>([]);
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(readCollapsedFolders);
+  const [folderQuery, setFolderQuery] = useState("");
+  const [helpMenu, setHelpMenu] = useState<{ left: number; bottom: number } | null>(null);
   const [sharedOnly, setSharedOnly] = useState(false);
   const [folderMenu, setFolderMenu] = useState<string | null>(null);
   const [folderMenuPosition, setFolderMenuPosition] = useState({ left: 0, top: 0 });
@@ -2455,6 +2467,25 @@ function App() {
       .map((name) => metadata.get(name) ?? { name });
   }, [isCloudMode, team?.folders, localFolders, registeredGroups, profiles]);
   const tree = useMemo(() => folderTree(folders), [folders]);
+  const folderSearch = folderQuery.trim().toLowerCase();
+  const visibleTree = useMemo(() => {
+    if (!folderSearch) return tree.filter((folder) => !folder.ancestors.some((name) => collapsedFolders.has(name)));
+    const keep = new Set<string>();
+    for (const folder of tree) {
+      if (`${folder.label ?? ""}\n${folder.name}`.toLowerCase().includes(folderSearch)) {
+        keep.add(folder.name);
+        folder.ancestors.forEach((name) => keep.add(name));
+      }
+    }
+    return tree.filter((folder) => keep.has(folder.name));
+  }, [tree, collapsedFolders, folderSearch]);
+  useEffect(() => {
+    if (folders.length === 0) return;
+    const names = new Set(folders.map((folder) => folder.name));
+    const kept = [...collapsedFolders].filter((name) => names.has(name));
+    if (kept.length !== collapsedFolders.size) { setCollapsedFolders(new Set(kept)); return; }
+    try { localStorage.setItem(COLLAPSED_FOLDERS_KEY, JSON.stringify(kept)); } catch {}
+  }, [folders, collapsedFolders]);
   const groups = useMemo(() => ["all", ...tree.map((folder) => folder.name)], [tree]);
   const selectedScope = useMemo(() => folderScope(folders, group), [folders, group]);
   const sharedProfiles = useMemo(() => isCloudMode
@@ -2527,6 +2558,7 @@ function App() {
   const pastedRecordCount = bulkText.trim() ? countPastedRecords(bulkText) : null;
 
   const folderMenuRef = useDismiss<HTMLSpanElement>(folderMenu !== null, () => setFolderMenu(null));
+  const helpRef = useDismiss<HTMLDivElement>(helpMenu !== null, () => setHelpMenu(null));
   const colsRef = useDismiss<HTMLDivElement>(colsOpen, () => setColsOpen(false));
   const nodesRef = useDismiss<HTMLDivElement>(nodesOpen, () => setNodesOpen(false));
   const exportRef = useDismiss<HTMLDivElement>(exportOpen, () => setExportOpen(false));
@@ -3809,9 +3841,6 @@ function App() {
                 ><CartIcon /></a>
               )}
             </div>
-            <button type="button" className={`navitem${view === "trash" ? " active" : ""}`} data-tip={t("Trash")} title={t("Trash")} onClick={() => setView("trash")}>
-              <Icon name="trash" /><span className="navlabel">{t("Trash")}</span>
-            </button>
           </>}
           <button
             type="button"
@@ -3825,11 +3854,11 @@ function App() {
           <button
             type="button"
             className={`navitem${view === "extensions" ? " active" : ""}`}
-            data-tip={t("Manage extensions")}
-            title={t("Manage extensions")}
+            data-tip={t("Extensions")}
+            title={t("Extensions")}
             onClick={() => { setExtErr(null); setView("extensions"); }}
           >
-            <Icon name="puzzle" /><span className="navlabel">{t("Manage extensions")}</span>
+            <Icon name="puzzle" /><span className="navlabel">{t("Extensions")}</span>
             {extensions.length > 0 && <span className="cnt">{extensions.length}</span>}
           </button>
           {!appMode?.servicesHidden && <button type="button" className={`navitem${view === "services" ? " active" : ""}`} data-tip={t("Services")} title={t("Services")} onClick={() => setView("services")}>
@@ -3845,9 +3874,23 @@ function App() {
             <span className="cnt">{existingGroups.length}</span>
           </button>
           {groupsOpen && <>
+            {folders.length >= FOLDER_SEARCH_MIN && (
+              <div className="folder-search">
+                <Icon name="search" className="sm" />
+                <input
+                  value={folderQuery}
+                  placeholder={isCloudMode ? t("Search folders…") : t("Search groups…")}
+                  aria-label={isCloudMode ? t("Search folders") : t("Search groups")}
+                  onChange={(event) => setFolderQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === "Escape") setFolderQuery(""); }}
+                />
+                {folderQuery && <button type="button" className="clear" aria-label={t("Clear search")} onClick={() => setFolderQuery("")}><Icon name="close" className="sm" /></button>}
+              </div>
+            )}
             <div className="folders">
             {existingGroups.length === 0 && <div className="folders-empty">{isCloudMode ? t("No folders yet") : t("No groups yet")}</div>}
-            {tree.filter((folder) => !folder.ancestors.some((name) => collapsedFolders.has(name))).map(({ name: g, label, depth }) => (
+            {folderSearch && visibleTree.length === 0 && <div className="folders-empty">{isCloudMode ? t("No folders match") : t("No groups match")}</div>}
+            {visibleTree.map(({ name: g, label, depth }) => (
               <div
                 key={g}
                 style={{ paddingLeft: 10 + depth * 16 }}
@@ -3921,44 +3964,44 @@ function App() {
             onClick={() => setSupportSource("sidebar")}>
             <HeartIcon filled={!!supporter?.tier} /><span className="navlabel">{t("Support AliasMode")}</span>
           </button>
-          <a
-            className="navitem"
-            href="https://aliasmode.com/support/"
-            target="_blank"
-            rel="noreferrer"
-            data-tip={t("Support")}
-            title={t("Support — chat with the AliasMode team")}
-          >
-            <Icon name="help" /><span className="navlabel">{t("Support")}</span>
-          </a>
+          {!appMode?.legacyRemote && <button type="button" className={`navitem${view === "trash" ? " active" : ""}`} data-tip={t("Trash")} title={t("Trash")} onClick={() => setView("trash")}>
+            <Icon name="trash" /><span className="navlabel">{t("Trash")}</span>
+          </button>}
+          <div className="helpwrap" ref={helpRef}>
+            <button
+              type="button"
+              className={`navitem${helpMenu ? " active" : ""}`}
+              data-tip={t("Help")}
+              title={t("Help")}
+              aria-haspopup="menu"
+              aria-expanded={helpMenu !== null}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                const rail = sidebarCollapsed || railForced;
+                setHelpMenu(helpMenu ? null : rail ? { left: rect.right + 8, bottom: Math.max(8, window.innerHeight - rect.bottom) } : { left: rect.left, bottom: window.innerHeight - rect.top + 4 });
+              }}
+            >
+              <Icon name="help" /><span className="navlabel">{t("Help")}</span>
+            </button>
+            {helpMenu && <div className="popover help-menu" role="menu" style={helpMenu} onClick={() => setHelpMenu(null)}>
+              <a className="pop-item" role="menuitem" href="https://aliasmode.com/support/" target="_blank" rel="noreferrer" title={t("Support — chat with the AliasMode team")}>
+                <Icon name="help" className="sm" />{t("Get support")}
+              </a>
+              {PROJECT_LINKS.map((link) => (
+                <a key={link.label} className="pop-item" role="menuitem" href={link.href} target="_blank" rel="noreferrer" aria-label={t("AliasMode on {name}", { name: link.label })}>
+                  <svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path d={link.path} /></svg>{link.label}
+                </a>
+              ))}
+              <div className="pop-sep" />
+              <a className="pop-credit" role="menuitem" href="https://xreacher.com/" target="_blank" rel="noreferrer" title="xreacher.com">
+                {t("Developed by")} <span>Xreacher</span>
+              </a>
+            </div>}
+          </div>
           <button type="button" className={`navitem${view === "settings" ? " active" : ""}`} data-tip={t("Settings")} title={t("Settings")} onClick={() => openAccountSettings()}>
             <Icon name="settings" /><span className="navlabel">{t("Settings")}</span>
           </button>
-          <div className="sidecredit">
-            {/* Only the name is a link, and it points at its owner: "Developed by
-                Xreacher" goes to Xreacher, not to AliasMode. The project's own
-                links are the GitHub and Telegram marks beside it. */}
-            <span className="watermark">
-              {t("Developed by")}
-              <a href="https://xreacher.com/" target="_blank" rel="noreferrer" title="xreacher.com">Xreacher</a>
-            </span>
-            <div className="projectlinks">
-              {PROJECT_LINKS.map((link) => (
-                <a
-                  key={link.label}
-                  className="projectlink tip"
-                  href={link.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  data-tip={link.label}
-                  aria-label={t("AliasMode on {name}", { name: link.label })}
-                >
-                  <svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path d={link.path} /></svg>
-                </a>
-              ))}
-            </div>
-            <p className="footer-mark" aria-hidden="true">AliasMode</p>
-          </div>
+          <p className="footer-mark" aria-hidden="true">AliasMode</p>
         </div>
         {modeErr && <div className="mode-error" role="alert">{modeErr}</div>}
       </aside>
@@ -4139,7 +4182,7 @@ function App() {
           {sharedOnly ? <span>{t("Shared with me")}</span> : [...(breadcrumb?.ancestors ?? []), group].map((name) => <span key={name}> / <button className="btn ghost xs" onClick={() => selectFolder(name)}>{folderLabel(name)}</button></span>)}
         </nav>}
         <div className="filterbar">
-          <select
+          {(sidebarCollapsed || railForced) && <select
             className="select group-filter"
             aria-label={isCloudMode ? "Folder filter" : "Group filter"}
             value={group}
@@ -4147,7 +4190,7 @@ function App() {
           >
             <option value="all">All {isCloudMode ? "folders" : "groups"}</option>
             {existingGroups.map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>
+          </select>}
           <div className="searchfield">
             <Icon name="search" className="sm" />
             <input

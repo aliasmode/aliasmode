@@ -323,6 +323,8 @@
   animation: agent-launcher-in .2s var(--ease);
 }
 .agent-launcher .icon { width: 18px; height: 18px; stroke-width: 1.7; }
+/* Scrolling pages without a bottom bar: the last row of controls scrolls clear above the launcher. */
+.app:has(.agent-launcher):not(:has(.statusbar, .pagefoot)) :is(.workspace.proxy-page, .scripts-page, .settingspage) { padding-bottom: 72px; }
 .agent-launcher:hover { background: var(--accent-fill-hover); }
 .agent-launcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 /* Pages with a bottom bar give the launcher a slot in it, so it never covers

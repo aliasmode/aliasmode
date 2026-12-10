@@ -607,6 +607,16 @@ a.navitem { box-sizing: border-box; text-decoration: none; cursor: pointer; }
 .sidehead .chev.open { transform: rotate(90deg); }
 .sidehead .cnt { font-weight: 600; font-variant-numeric: tabular-nums; }
 
+.folder-search {
+  display: flex; align-items: center; gap: 6px; height: 28px; margin: 2px 0 4px; padding: 0 6px 0 8px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: none; color: var(--faint);
+}
+.folder-search:focus-within { border-color: var(--accent); background: var(--surface); }
+.folder-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font-size: 12.5px; }
+.folder-search input::placeholder { color: var(--faint); }
+.folder-search .clear { display: inline-flex; padding: 0; border: 0; background: none; color: var(--faint); }
+.folder-search .clear:hover { color: var(--ink); }
+
 .folders { display: flex; flex-direction: column; gap: 0; overflow-y: auto; flex: 0 1 auto; min-height: 0; padding-bottom: 4px; }
 .folders-empty { padding: 6px 8px; color: var(--faint); font-size: 12px; }
 .folder {
@@ -667,47 +677,34 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 
 .sidefoot { display: flex; flex-direction: column; gap: 1px; padding: 8px 0 0; margin-top: 8px; border-top: 1px solid var(--line); }
 
-/* Credit block: one quiet row of provenance, the two community links beside it,
-   and the wordmark underneath — the site's footer order, scaled to the rail. */
-.sidecredit {
-  display: grid; grid-template-columns: 1fr auto; align-items: center;
-  gap: 2px 6px; margin-top: 8px; padding: 8px 8px 0;
-  border-top: 1px solid var(--line);
+/* Help menu: fixed so the sidebar's overflow cannot clip it; it opens upward from the footer. */
+.helpwrap { position: relative; }
+.sidebar.collapsed .helpwrap .navitem[aria-expanded="true"]::after { display: none; }
+.help-menu { position: fixed; min-width: 200px; transform-origin: bottom left; }
+.help-menu a.pop-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px;
+  color: var(--ink-soft); border-radius: var(--r-sm); font-size: 12.5px; text-decoration: none;
 }
-
-.watermark {
-  display: flex; align-items: baseline; gap: 4px; min-width: 0;
-  color: var(--faint); font-size: 11px; line-height: 1.3;
-}
-.watermark a {
-  color: var(--muted); font-weight: 550; text-decoration: none;
-  transition: color .13s var(--ease);
-}
-.watermark a:hover { color: var(--ink); text-decoration: underline; }
-
-.projectlinks { display: flex; align-items: center; gap: 1px; }
-.projectlink {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; border-radius: var(--r-sm);
-  color: var(--faint); text-decoration: none;
-  transition: color .13s var(--ease), background .13s var(--ease);
-}
-.projectlink .brandmark { width: 13px; height: 13px; }
-.projectlink:hover { color: var(--ink); background: var(--surface-hover); }
+.help-menu a.pop-item .icon, .help-menu a.pop-item .brandmark { color: var(--muted); }
+.help-menu a.pop-item .brandmark { width: 13px; height: 13px; margin: 0 1px; fill: currentColor; flex: 0 0 auto; }
+.help-menu a.pop-item:hover { background: var(--surface-hover); color: var(--ink); }
+.help-menu a.pop-item:hover .icon, .help-menu a.pop-item:hover .brandmark { color: var(--ink-soft); }
+.help-menu .pop-credit { display: block; padding: 5px 9px 4px; color: var(--faint); font-size: 11px; text-decoration: none; }
+.help-menu .pop-credit span { color: var(--muted); font-weight: 550; }
+.help-menu .pop-credit:hover span { color: var(--ink); text-decoration: underline; }
 
 /* The site's footer wordmark, scaled to the rail: brand blue clipped to the
    glyphs. The gradient bottoms out well above zero — fading it to nothing made
    the word look cut off by the window edge rather than deliberately faint. */
 .footer-mark {
-  grid-column: 1 / -1;
-  margin: 4px 0 0; padding: 0;
+  margin: 8px 0 0; padding: 8px 8px 0; border-top: 1px solid var(--line);
   background-image: linear-gradient(180deg, rgba(51, 102, 230, .30), rgba(51, 102, 230, .10));
   -webkit-background-clip: text; background-clip: text; color: transparent;
   font-size: 19px; font-weight: 750; letter-spacing: -.04em; line-height: 1.15;
   text-align: left; white-space: nowrap; user-select: none;
 }
 
-.sidebar.collapsed .sidecredit { display: none; }
+.sidebar.collapsed .footer-mark { display: none; }
 
 /* Main column -------------------------------------------------------------- */
 
@@ -1672,7 +1669,7 @@ button.access-twist:hover:not(:disabled) { color: var(--ink); background: var(--
   .sidebar .navitem { padding-top: 6px; padding-bottom: 6px; }
   .sidesection { margin-top: 8px; }
   .sidebar .sidefoot { margin-top: 6px; padding-top: 6px; }
-  .sidecredit { display: none; }
+  .footer-mark { display: none; }
 }
 @media (max-width: 920px) {
   :root { --sidebar-w: 200px; }

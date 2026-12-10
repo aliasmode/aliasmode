@@ -819,7 +819,7 @@ test("short sidebars keep folder space and let navigation scroll without clippin
   expect(styles.includes(".sidebar.collapsed .sidenav { overflow: visible; }")).toBe(true);
   expect(styles.includes(".sidesection:has(.folders) { min-height: 140px; }")).toBe(true);
   const compact = styles.slice(styles.indexOf("@media (max-height: 720px)"), styles.indexOf("@media (max-width: 920px)"));
-  expect(compact).toContain(".sidecredit { display: none; }");
+  expect(compact).toContain(".footer-mark { display: none; }");
   expect(compact).toContain(".sidebar .navitem { padding-top: 6px; padding-bottom: 6px; }");
   expect(compact).not.toMatch(/\.sidefoot\s*\{[^}]*display:\s*none/);
 });
@@ -938,14 +938,14 @@ test("the second accent marks identity, and the credit matches the website", () 
   // aliasmode.com credits "Developed by Xreacher" — not "Powered by" — and the
   // name links to its owner, not back to the product it credits.
   expect(app).toContain("Developed by");
-  expect(app).toContain('<a href="https://xreacher.com/" target="_blank" rel="noreferrer" title="xreacher.com">Xreacher</a>');
+  expect(app).toContain('<a className="pop-credit" role="menuitem" href="https://xreacher.com/" target="_blank" rel="noreferrer" title="xreacher.com">');
   expect(app).not.toContain('className="watermark" href="https://aliasmode.com/"');
-  expect(styles).toContain(".watermark");
+  expect(styles).toContain(".help-menu .pop-credit");
   // The site paints its footer wordmark as a clipped gradient, not flat text.
   expect(app).toContain('<p className="footer-mark" aria-hidden="true">AliasMode</p>');
   expect(styles).toContain("-webkit-background-clip: text; background-clip: text; color: transparent;");
-  // It is a credit, not a control: it must not survive into the icon rail.
-  expect(styles).toContain(".sidebar.collapsed .sidecredit { display: none; }");
+  // It is decoration, not a control: it must not survive into the icon rail.
+  expect(styles).toContain(".sidebar.collapsed .footer-mark { display: none; }");
 });
 
 test("the project links match the site footer and this repository", () => {
@@ -957,7 +957,7 @@ test("the project links match the site footer and this repository", () => {
   expect(links).toContain("github.com");
   expect(links).toContain("t.me");
   expect(app).toContain('aria-label={t("AliasMode on {name}", { name: link.label })}');
-  expect(styles).toContain(".projectlink");
+  expect(styles).toContain(".help-menu a.pop-item");
 });
 
 test("Extensions is a page, consistent with the rest of the shell", () => {
@@ -996,15 +996,15 @@ test("the dark theme is a token swap, and native controls follow it", () => {
 test("the sidebar offers extension management in both modes and a support link", () => {
   // The extension registry is local in both modes; Cloud profiles carry their
   // assignments and load matching local uploads at launch.
-  expect(app).toContain('<Icon name="puzzle" /><span className="navlabel">{t("Manage extensions")}</span>');
+  expect(app).toContain('<Icon name="puzzle" /><span className="navlabel">{t("Extensions")}</span>');
   const nav = app.slice(app.indexOf('className="sidenav"'), app.indexOf("</nav>"));
   expect(nav).not.toMatch(/\{isCloudMode\s*&&\s*\(?\s*<button[^>]*setView\("extensions"\)/);
-  const extensions = nav.slice(nav.lastIndexOf("<button", nav.indexOf('data-tip={t("Manage extensions")}')), nav.indexOf("</button>", nav.indexOf('data-tip={t("Manage extensions")}')));
+  const extensions = nav.slice(nav.lastIndexOf("<button", nav.indexOf('data-tip={t("Extensions")}')), nav.indexOf("</button>", nav.indexOf('data-tip={t("Extensions")}')));
   expect(extensions).not.toContain("isCloudMode");
   // Small support entry that opens the support chat on aliasmode.com.
   expect(app).toContain('href="https://aliasmode.com/support/"');
-  expect(app).toContain('<Icon name="help" /><span className="navlabel">{t("Support")}</span>');
-  expect(styles).toContain("a.navitem");
+  expect(app).toContain('<Icon name="help" className="sm" />{t("Get support")}');
+  expect(app).toContain('<Icon name="help" /><span className="navlabel">{t("Help")}</span>');
 });
 
 test("Support AliasMode opens from the sidebar, Settings and the wallet, and the prompt card stays off the Agent page", () => {
