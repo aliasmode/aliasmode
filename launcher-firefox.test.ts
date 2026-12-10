@@ -13,6 +13,7 @@ import type { Profile } from "./types.ts";
 
 const cleanup: Array<() => void> = [];
 const LABEL = "Firefox profile · #1";
+const WINDOW = { text: LABEL, badge: "1" };
 afterEach(() => { for (const run of cleanup.splice(0).reverse()) run(); });
 
 function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
@@ -117,8 +118,8 @@ test("Firefox launches one saved persona and retains ownership across manager re
   expect(opened.ws.startsWith("firefox://")).toBe(true);
   expect(opened.ws).not.toContain("a".repeat(64));
   // The launch adds the per-profile seed, voices, devices and window label; the saved identity stays as it was.
-  expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, LABEL));
-  expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "voices:blockIfNotDefined": true, "mediaDevices:enabled": true });
+  expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, WINDOW));
+  expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "aliasmode:windowBadge": "1", "voices:blockIfNotDefined": true, "mediaDevices:enabled": true });
   expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile) });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
@@ -170,7 +171,7 @@ test("a proxied Firefox launch gives the engine the proxy exit IP for WebRTC, an
     expect(asked).toEqual(exitIp ? [proxy] : [proxy, proxy]);
     // The exit is known only to its timezone here, so the location is near London, the zone's city.
     const geolocation = exitIp ? profileGeolocation({ timezone: "Europe/London" }, "Europe/London", profile.fingerprintSeed)! : undefined;
-    expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, undefined, exitIp ?? undefined, undefined, undefined, undefined, geolocation));
+    expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, undefined, exitIp ?? undefined, undefined, undefined, undefined, geolocation));
     if (geolocation) expect(Math.abs(geolocation.latitude - 51.5083)).toBeLessThan(0.05);
     else expect(f.config()).not.toHaveProperty("geolocation:latitude");
     expect((f.config() as Record<string, unknown>)["webrtc:ipv4"]).toBe(exitIp ?? undefined);
@@ -272,7 +273,7 @@ test.each([false, true])("legacy Firefox keeps its old digest until confirmed cl
   const completed = f.store.getProfile(legacy.id)!;
   expect(completed.locale).toBe("en-US");
   expect(completed.firefox!.config.fonts).toBeArray();
-  expect(f.config()).toEqual(firefoxLaunchConfig(completed, LABEL));
+  expect(f.config()).toEqual(firefoxLaunchConfig(completed, WINDOW));
   expect(f.store.getLaunch(legacy.id)!.personaDigest).not.toBe(oldDigest);
   expect(f.launches()).toBe(2);
   expect(await restarted.stop(legacy.id)).toBe(true);
@@ -389,7 +390,7 @@ test("Firefox supports Darwin arm64, Darwin x64 and Linux x64 personas without c
     const savedConfig = structuredClone(f.profile.firefox!);
     const opened = await f.launcher.start(f.profile.id);
     // A Windows persona on these computers reads the Windows font pack.
-    expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, LABEL, join(f.options.chromiumRuntimeRoot!, "firefox-fonts", "windows", "fonts")));
+    expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, WINDOW, join(f.options.chromiumRuntimeRoot!, "firefox-fonts", "windows", "fonts")));
     expect(f.store.getLaunch(f.profile.id)?.firefoxOwner).toMatchObject({ pid: 201, browserPid: 202 });
     const restarted = new Launcher(f.options);
     expect(await restarted.start(f.profile.id)).toEqual({ ...opened, nativeSessionRestored: false, reattached: true });
@@ -413,7 +414,7 @@ test("an Intel Mac asks its GPU vendor once for macOS profiles and shows a card 
   const profile = f.store.getProfile(f.profile.id)!;
   await launcher.start(profile.id);
   expect(asked).toBe(1);
-  expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, undefined, undefined, { vendor: "amd" }));
+  expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, undefined, undefined, { vendor: "amd" }));
   expect((f.config() as Record<string, unknown>)["webGl:vendor"]).toBe("ATI Technologies Inc.");
   expect(await launcher.stop(profile.id)).toBe(true);
 });
@@ -429,14 +430,14 @@ test("a Firefox window opens inside a display smaller than the profile's screen,
   ] as const) {
     const launcher = new Launcher({ ...f.options, hostAvail });
     await launcher.start(profile.id);
-    expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, undefined, undefined, undefined, hostAvail));
+    expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, undefined, undefined, undefined, hostAvail));
     expect(f.config()).toMatchObject({ "screen.width": 1920, "screen.height": 1080, "window.outerWidth": window[0], "window.outerHeight": window[1] });
     expect(await launcher.stop(profile.id)).toBe(true);
   }
   // A display that holds the screen leaves the launch as it was.
   const launcher = new Launcher({ ...f.options, hostAvail: { width: 2560, height: 1392 } });
   await launcher.start(profile.id);
-  expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL));
+  expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW));
   expect(await launcher.stop(profile.id)).toBe(true);
   expect(f.store.getProfile(profile.id)!.firefox).toEqual(profile.firefox);
 });
@@ -859,7 +860,7 @@ test("a Firefox profile of another OS opens with that OS's font pack", async () 
   await f.launcher.start(profile.id);
   expect(f.fontPacks).toEqual([FIREFOX_FONT_PACKS.macos]);
   const fontsDir = join(f.options.chromiumRuntimeRoot!, "firefox-fonts", "macos", "fonts");
-  expect(f.config()).toEqual(firefoxLaunchConfig(profile, LABEL, fontsDir));
+  expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, fontsDir));
   expect(f.config()).toMatchObject({ "aliasmode:fontsDir": fontsDir });
   expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, "win32", "x64"), ...firefoxFontPackPrefs(fontsDir, "win32") });
   // The profile gets the stock fonts of macOS, not the ones of this Windows computer.

@@ -311,7 +311,7 @@ const DROPPED_LAUNCH_KEYS = [
  * its size: a window smaller than its screen is normal.
  */
 export function firefoxLaunchConfig(
-  profile: Profile, windowLabel?: string, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
+  profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
   hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
   closedLoopbackPorts?: string,
 ): Record<string, JsonValue> {
@@ -353,8 +353,11 @@ export function firefoxLaunchConfig(
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }
-  // The engine shows the label in the native window title only, adding its own separator.
-  if (windowLabel) config["aliasmode:windowLabel"] = windowLabel;
+  // The engine shows the label in the native window title, adding its own separator, and next to the
+  // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
+  // icon. An engine without the badge ignores the key.
+  if (windowLabel) config["aliasmode:windowLabel"] = windowLabel.text;
+  if (windowLabel?.badge) config["aliasmode:windowBadge"] = windowLabel.badge;
   // Behind a proxy the engine shows the proxy's exit IP as WebRTC's public address, as a browser
   // at that exit would, in place of no address. The current exit replaces any stored one.
   if (profile.proxy && webRtcIp) config[isIP(webRtcIp) === 6 ? "webrtc:ipv6" : "webrtc:ipv4"] = webRtcIp;

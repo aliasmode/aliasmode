@@ -2753,8 +2753,10 @@ export class Launcher {
         ? { server: `http://127.0.0.1:${launch.relayPort}` }
         : profile.proxy ? { server: `${profile.proxy.type}://${profile.proxy.host}:${profile.proxy.port}` } : undefined;
       // The engine shows the label in the native window title and adds the " — " separator itself,
-      // so no page script edits document.title.
-      const windowLabel = buildWindowLabel(profile.name, profileDisplayNo(profile.customNo, this.store.getSerial(profileId))).replace(/ \u2014 $/, "");
+      // so no page script edits document.title. It draws the badge, the profile number, on the
+      // window's icon, as AliasMode Chromium does with --aliasmode-window-badge.
+      const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profileId));
+      const windowLabel = { text: buildWindowLabel(profile.name, displayNo).replace(/ \u2014 $/, ""), badge: displayNo ?? undefined };
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,

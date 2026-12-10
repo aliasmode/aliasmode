@@ -50,7 +50,7 @@ test("each Firefox launch gets canvas and text seeds, voices and media devices f
   expect(first["mediaDevices:enabled"]).toBe(true);
   // 156 ignores the canvas and font seeds; privacy control without its Sec-GPC header is a tell. Stock
   // Firefox renders audio the same on every OS, and an audio seed only added noise to exact signals.
-  for (const key of ["canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "aliasmode:windowLabel", "audio:seed"]) {
+  for (const key of ["canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "aliasmode:windowLabel", "aliasmode:windowBadge", "audio:seed"]) {
     expect(first).not.toHaveProperty(key);
   }
   expect(firefoxLaunchConfig(structuredClone(one))).toEqual(first);
@@ -109,9 +109,11 @@ test("a Firefox launch without a proxy keeps the computer's IPv6 address from pa
   expect(firefoxLaunchConfig({ ...profile(9), proxy })).not.toHaveProperty("network:ipv4Only");
 });
 
-test("a Firefox launch shows the window label in the native title and starts in the profile's language", () => {
+test("a Firefox launch shows the window label and badge and starts in the profile's language", () => {
   const german = { ...profile(5, { "locale:language": "de", "locale:region": "DE", "navigator.language": "de-DE" }), locale: "de-DE" };
-  expect(firefoxLaunchConfig(german, "Shop · #3 — ")["aliasmode:windowLabel"]).toBe("Shop · #3 — ");
+  expect(firefoxLaunchConfig(german, { text: "Shop · #3", badge: "3" })).toMatchObject({ "aliasmode:windowLabel": "Shop · #3", "aliasmode:windowBadge": "3" });
+  // A profile with no number known has a label and no badge.
+  expect(firefoxLaunchConfig(german, { text: "Shop" })).not.toHaveProperty("aliasmode:windowBadge");
   expect(firefoxStartupPrefs(german)).toEqual({
     "intl.locale.requested": "de-DE", "dom.webgpu.enabled": true, "dom.webgpu.service-workers.enabled": true, "gfx.blacklist.webgpu": 4, "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
