@@ -81,6 +81,7 @@ import { applySourceRuntime, setupSourceRuntime } from "./source-runtime.ts";
 import { resolveEgressEndpoints } from "./egress.ts";
 import { ALIASMODE_VERSION } from "./version.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
+import { probeRenderer, softwareRendering } from "./software-host.ts";
 import {
   DESKTOP_PROTOCOL,
   DesktopCredentialBridge,
@@ -418,6 +419,9 @@ function makeLauncher(
       ...(noSandbox ? ["--no-sandbox"] : []),
     ],
     ...(process.platform === "linux" && !noSandbox ? { chromiumSandboxBlocked: () => linuxChromiumSandboxBlocked() } : {}),
+    // One headless launch per engine and run tells whether this computer draws in software.
+    softwareRendering: (kind, executable, hostOs) => softwareRendering(kind, executable, hostOs,
+      (k, e, os) => probeRenderer(k, e, os, k === "chromium" && noSandbox ? ["--no-sandbox"] : [])),
     ...(unsafeCanary ? {} : { ensureSearchProvider }),
     // In remote mode the coordinator injects the roamed session over CDP, so the launcher's own
     // bootstrap cookie injection is turned off — and because the login is re-injected from the hub,

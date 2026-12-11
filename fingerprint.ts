@@ -85,8 +85,9 @@ export function normalizeProfileIdentity(value: unknown): ProfileIdentity | unde
 /**
  * Internal switches, for finding which change fails a gate: ALIASMODE_SWITCHES_OFF is a comma-separated
  * list of switch names. "gpu-family": new profiles store no host GPU and get no GPU flags at launch.
+ * "software-host": no software-rendering read (software-host.ts); launches stay as on a GPU computer.
  */
-export function switchOff(name: "gpu-family", env: NodeJS.ProcessEnv = process.env): boolean {
+export function switchOff(name: "gpu-family" | "software-host", env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.ALIASMODE_SWITCHES_OFF ?? "").split(",").map((part) => part.trim()).includes(name);
 }
 
@@ -339,7 +340,7 @@ export function convertMobilePersonaToDesktop(profile: Profile): MobilePersonaCo
  * kernel version because its APIs, renderer, codecs and network behavior do
  * not change with that cosmetic flag.
  */
-export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism()): string[] {
+export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false): string[] {
   const flags = [
     `--fingerprint=${profile.fingerprintSeed}`,
     `--fingerprint-screen-width=${profile.screenWidth}`,
@@ -368,6 +369,13 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   if (profile.hardware) {
     const cores = profile.chromiumRuntime ? Math.min(profile.hardware.cores, hostCores) : profile.hardware.cores;
     flags.push(`--fingerprint-hardware-concurrency=${cores}`);
+  }
+  // A computer that draws in software (software-host.ts) shows its true software renderer, as stock
+  // Chrome there does, and draws without noise: every stock browser there draws the same canvas, so
+  // noise reads as a changed browser. Its profiles differ by text bucket instead (real-variation.ts).
+  if (softwareHost && profile.chromiumRuntime) {
+    flags.push(CHROMIUM_HOST_GPU_ARG);
+    return flags;
   }
   // Without this flag every Chromium 155 profile on one computer draws the same canvas
   // and WebGL image, so a site can link them. The noise comes from the profile seed,

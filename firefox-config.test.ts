@@ -720,3 +720,18 @@ test("a Firefox launch carries the closed loopback ports of that launch and neve
   const stored = profile(1, { "aliasmode:closedLoopbackPorts": "1" });
   expect(firefoxLaunchConfig(stored)).not.toHaveProperty("aliasmode:closedLoopbackPorts");
 });
+
+test("on a computer that draws in software, a Firefox launch shows the host's renderer and draws without noise", () => {
+  const p = profile(3983315515, {
+    "navigator.platform": "Linux x86_64", "webGl:vendor": "AMD", "webGl:renderer": "Radeon HD 3200 Graphics, or similar",
+    "webGl2:parameters": { "3379": 16384 },
+  });
+  const normal = onLinux(p);
+  expect(normal["webGl:renderer"]).toBe("Radeon HD 3200 Graphics, or similar");
+  const software = firefoxLaunchConfig(p, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "linux", true);
+  expect(Object.keys(software).filter((key) => /^webGl2?:/.test(key))).toEqual([]);
+  expect(software["aliasmode:canvasSeed"]).toBe(0);
+  const rest = (config: Record<string, JsonValue>) => Object.fromEntries(Object.entries(config).filter(([key]) => !/^webGl2?:|^aliasmode:canvasSeed$/.test(key)));
+  expect(rest(software)).toEqual(rest(normal));
+  expect(p.firefox!.config["webGl:vendor"]).toBe("AMD");
+});
