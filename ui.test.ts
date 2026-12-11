@@ -22,6 +22,7 @@ import { CloudApiError, CloudRequestError } from "./cloud-client.ts";
 import { encodePortableProfile } from "./portable-profile.ts";
 import type { ProxyCheckResult } from "./proxy-check.ts";
 import type { Profile, ProxySpec } from "./types.ts";
+import { payerDeviceId } from "./payer-device.ts";
 
 const SAMPLE = `id=k1d0cd11
 name=sophia
@@ -5554,7 +5555,8 @@ test("Cloud support API forwards reads, payments and profile edits with only kno
     expect(calls).toEqual([
       ["create", { amountCents: 1000, method: "balance", source: "prompt-card", displayName: "Dana", public: false }],
       ["profile", { telegram: "@dana", logoUrl: "https://example.com/l.svg" }],
-      ["create", { amountCents: 2500, method: "card", source: "sidebar", monthly: true }],
+      // Card and crypto payments carry the install's device id; balance payments do not.
+      ["create", { amountCents: 2500, method: "card", source: "sidebar", monthly: true, deviceId: await payerDeviceId() }],
       ["profile", { directory: { name: "Acme", description: "Growth", url: "https://acme.example" } }],
       ["profile", {}],
       ["cancel"],

@@ -33,8 +33,20 @@ export interface StoreSnapshot {
 export type StoreState = null | { available: false } | StoreSnapshot;
 
 export class StoreError extends Error {
-  constructor(message: string, readonly kind: "insufficient" | "forbidden" | "unavailable" | "network" | "other") { super(message); }
+  constructor(message: string, readonly kind: "insufficient" | "forbidden" | "unavailable" | "network" | "card" | "other") { super(message); }
 }
+
+/** NobleProxy's text when it refuses card payments for this computer or workspace; it is shown as is. */
+export const CARD_FAILED_TEXT = "Card payment failed. Please try a different payment method, such as crypto.";
+let cardRefused = false;
+/** After one refused card payment, this app session offers only crypto. */
+export const cardPaymentRefused = () => cardRefused;
+export function refuseCardPayment(message: unknown): string {
+  cardRefused = true;
+  return typeof message === "string" && message ? message : CARD_FAILED_TEXT;
+}
+/** For tests: offer the card again. */
+export const resetCardRefusal = () => { cardRefused = false; };
 
 export function formatUsd(cents: number, language = "en-US"): string {
   return new Intl.NumberFormat(language, { style: "currency", currency: "USD" }).format(cents / 100);
@@ -74,8 +86,10 @@ async function storeRequest<T>(body?: Record<string, unknown>, context: StoreCon
   let data: any = null;
   try { data = await response.json(); } catch {}
   if (response.ok && data?.ok === true) return data as T;
-  // Known Cloud codes get our own translated text; the server's English text is never shown.
+  // Known Cloud codes get our own translated text; the server's English text is never shown,
+  // except NobleProxy's card refusal, which must reach the payer word for word.
   switch (data?.code) {
+    case "card_payment_failed": throw new StoreError(refuseCardPayment(data.error), "card");
     case "insufficient_balance": throw new StoreError("Your balance is too low for this purchase.", "insufficient");
     case "owner_only": throw new StoreError("Only the workspace owner can do this.", "forbidden");
     case "email_not_verified": throw new StoreError("Verify your email in AliasMode first.", "forbidden");
@@ -527,10 +541,11 @@ export function WalletPanel({ wallet, owner, initialAmount = "20", onClose, onRe
 }) {
   const { t, language } = useTranslation();
   const [amount, setAmount] = useState(initialAmount);
-  const [method, setMethod] = useState<"card" | "crypto">("card");
+  const [method, setMethod] = useState<"card" | "crypto">(cardPaymentRefused() ? "crypto" : "card");
   const [deposit, setDeposit] = useState<ActiveDeposit | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cardFailed, setCardFailed] = useState(false);
   const now = useNow(deposit?.status === "pending" && deposit.method === "crypto");
   const amountCents = Math.round(Number(amount) * 100);
   const validAmount = Number.isSafeInteger(amountCents) && amountCents >= MIN_DEPOSIT_CENTS && amountCents <= MAX_DEPOSIT_CENTS;
@@ -546,15 +561,16 @@ export function WalletPanel({ wallet, owner, initialAmount = "20", onClose, onRe
     return () => controller.abort();
   }, [deposit?.id, watching]);
 
-  const start = async () => {
+  const start = async (chosen = method) => {
     if (!validAmount || busy) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setCardFailed(false); setMethod(chosen);
     try {
-      const created = await createDeposit(amountCents, method);
+      const created = await createDeposit(amountCents, chosen);
       setDeposit(created);
       if (created.method === "card" && !isStripeCheckoutUrl(created.card?.checkoutUrl)) setError(t("The checkout link is not valid. Try again."));
     } catch (failure) {
-      setError(t(failure instanceof StoreError ? failure.message : "The request failed. Try again."));
+      if (failure instanceof StoreError && failure.kind === "card") { setError(failure.message); setCardFailed(true); setMethod("crypto"); }
+      else setError(t(failure instanceof StoreError ? failure.message : "The request failed. Try again."));
     } finally { setBusy(false); }
   };
 
@@ -592,10 +608,10 @@ export function WalletPanel({ wallet, owner, initialAmount = "20", onClose, onRe
         </label>
         <div className="fld"><span>{t("Payment method")}</span>
           <div className="segmented" role="radiogroup" aria-label={t("Payment method")}>
-            {(["card", "crypto"] as const).map((value) => <button key={value} type="button" role="radio" aria-checked={method === value} className={method === value ? "active" : ""} onClick={() => setMethod(value)}>{value === "card" ? t("Card") : t("Crypto")}</button>)}
+            {(cardPaymentRefused() ? ["crypto"] as const : ["card", "crypto"] as const).map((value) => <button key={value} type="button" role="radio" aria-checked={method === value} className={method === value ? "active" : ""} onClick={() => setMethod(value)}>{value === "card" ? t("Card") : t("Crypto")}</button>)}
           </div>
         </div>
-        <button type="button" className="btn primary store-topup-go" disabled={!validAmount || busy} onClick={() => void start()}>
+        <button type="button" className="btn primary store-topup-go" disabled={!validAmount || busy} onClick={() => void start(method)}>
           {busy ? t("Preparing…") : validAmount ? t("Add {amount}", { amount: formatUsd(amountCents, language) }) : t("Add funds")}
         </button>
       </div>}
@@ -609,7 +625,9 @@ export function WalletPanel({ wallet, owner, initialAmount = "20", onClose, onRe
           <button type="button" className="btn xs" onClick={() => void resume(pending.depositId)}>{pending.method === "card" ? t("Reopen checkout") : t("Show payment")}</button>
         </div>)}
       </div>}
-      {error && <div className="tools-alert" role="alert">{error}</div>}
+      {error && <div className="tools-alert" role="alert">{error}
+        {cardFailed && validAmount && <> <button type="button" className="btn xs" disabled={busy} onClick={() => void start("crypto")}>{t("Pay with crypto")}</button></>}
+      </div>}
     </div>}
     <div className="store-history">
       <h4>{t("History")}</h4>
@@ -933,7 +951,8 @@ export function ProxyShop({ catalog, orders = [], balanceCents, initialQuantity 
       if (link && ref.current) openOutsideLink(link, ref.current);
       else if (deposit.method === "card") setError(t("The checkout link is not valid. Try again."));
     } catch (failure) {
-      setError(t(failure instanceof StoreError ? failure.message : "The request failed. Try again."));
+      if (failure instanceof StoreError && failure.kind === "card") setError(failure.message);
+      else setError(t(failure instanceof StoreError ? failure.message : "The request failed. Try again."));
     } finally { setBusy(null); }
   };
   const leave = () => {
@@ -956,9 +975,9 @@ export function ProxyShop({ catalog, orders = [], balanceCents, initialQuantity 
           {checkout.extraCents > 0 && <p>{t("Includes {amount} added to your balance.", { amount: formatUsd(checkout.extraCents, language) })}</p>}
         </div>
         <div className="store-methods" role="group" aria-label={t("Payment method")}>
-          <button type="button" className="store-method" disabled={!!busy} onClick={() => void pay("card")}>
+          {!cardPaymentRefused() && <button type="button" className="store-method" disabled={!!busy} onClick={() => void pay("card")}>
             <Glyph name="card" /><span><strong>{t("Card")}</strong><small>{t("Secure checkout by Stripe")}</small></span>
-          </button>
+          </button>}
           <button type="button" className="store-method" disabled={!!busy} onClick={() => void pay("crypto")}>
             <Glyph name="coin" /><span><strong>{t("Crypto")}</strong><small>{t("Pay from any wallet or exchange")}</small></span>
           </button>

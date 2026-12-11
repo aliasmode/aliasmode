@@ -75,6 +75,7 @@ import type { PythonRuntime } from "./python-runtime.ts";
 import { runtimeDownloads } from "./runtime-download.ts";
 import { loadServices } from "./services-directory.ts";
 import { newIdentityErrorStatus, startNewIdentity } from "./new-identity.ts";
+import { payerDeviceId } from "./payer-device.ts";
 
 /** Readiness metadata supplied by the desktop parent process. */
 export interface UiHealthMetadata {
@@ -1403,7 +1404,8 @@ export async function handleUiRequest(
       if (body.action === "deposit") {
         const amountCents = count(body.amountCents);
         if (!amountCents || (body.method !== "card" && body.method !== "crypto")) return noStoreJson({ ok: false, error: "Enter an amount and a payment method" }, 400);
-        return noStoreJson(await cloud.createDeposit({ amountCents, method: body.method }));
+        const deviceId = await payerDeviceId(options.paths?.database);
+        return noStoreJson(await cloud.createDeposit({ amountCents, method: body.method, ...(deviceId ? { deviceId } : {}) }));
       }
       if (body.action === "deposit-status") {
         const depositId = text(body.depositId);
@@ -1478,7 +1480,10 @@ export async function handleUiRequest(
       const method = body.method === "balance" || body.method === "card" || body.method === "crypto" ? body.method : null;
       const source = storeSrc(body.source);
       if (!amountCents || !method || !source) return noStoreJson({ ok: false, error: "Enter an amount, a payment method and a source" }, 400);
-      return noStoreJson(await cloud.createSupport({ amountCents, method, source, ...profile, ...(body.monthly === true ? { monthly: true } : {}) }));
+      const deviceId = method === "balance" ? undefined : await payerDeviceId(options.paths?.database);
+      return noStoreJson(await cloud.createSupport({
+        amountCents, method, source, ...profile, ...(body.monthly === true ? { monthly: true } : {}), ...(deviceId ? { deviceId } : {}),
+      }));
     } catch (error) {
       // An older Cloud has no support yet: the app links to aliasmode.com/supporters/ instead.
       if (req.method === "GET" && error instanceof CloudApiError && error.status === 404) return noStoreJson({ ok: true, available: false });

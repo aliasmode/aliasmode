@@ -42,6 +42,7 @@ export type CloudErrorCode =
   | "owner_only"
   | "partner_unavailable"
   | "partner_rejected"
+  | "card_payment_failed"
   | "record_not_found"
   | "monthly_unavailable"
   | "internal_error";
@@ -789,6 +790,9 @@ export interface CreateDepositRequest {
   /** 500..1000000 ($5.00 to $10,000.00); outside that range the answer is 400 deposit_amount_out_of_range. */
   amountCents: number;
   method: "card" | "crypto";
+  /** Stable id of the app install (1..128 chars). NobleProxy blocks card testing by it: a blocked card payment
+      answers 402 card_payment_failed with a message to show as is; crypto is never blocked. */
+  deviceId?: string;
 }
 
 export interface DepositResponse {
@@ -1012,6 +1016,8 @@ export interface CreateSupportRequest extends SupportProfileFields {
   source: string;
   /** Card and workspace owner only, else 400 monthly_unavailable. */
   monthly?: boolean;
+  /** Stable id of the app install, as in CreateDepositRequest; card may answer 402 card_payment_failed. */
+  deviceId?: string;
 }
 
 export type CreateSupportResponse =

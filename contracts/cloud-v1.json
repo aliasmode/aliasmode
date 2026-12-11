@@ -117,6 +117,7 @@
     "owner_only",
     "partner_unavailable",
     "partner_rejected",
+    "card_payment_failed",
     "record_not_found",
     "monthly_unavailable",
     "internal_error"

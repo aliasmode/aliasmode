@@ -1028,5 +1028,6 @@
   "This proxy failed its last check. Open the proxy list.": "Этот прокси не прошёл последнюю проверку. Открыть список прокси.",
   "({count} not in use)": "(свободных: {count})",
   "Choose a saved proxy…": "Выберите сохранённый прокси…",
-  "Saved proxy": "Сохранённый прокси"
+  "Saved proxy": "Сохранённый прокси",
+  "Pay with crypto": "Оплатить криптовалютой"
 }

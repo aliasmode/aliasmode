@@ -1324,5 +1324,6 @@
   "This proxy failed its last check. Open the proxy list.": "此代理最近一次檢測失敗。開啟代理列表。",
   "({count} not in use)": "（{count} 個未使用）",
   "Choose a saved proxy…": "選擇已儲存的代理…",
-  "Saved proxy": "已儲存的代理"
+  "Saved proxy": "已儲存的代理",
+  "Pay with crypto": "使用加密貨幣支付"
 }

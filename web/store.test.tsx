@@ -6,8 +6,10 @@ import { PROXY_SRC, ProxyProviderOffer, ProxyStoreContext } from "./proxy-offer.
 import { storeEvents } from "./store-events.ts";
 import { ProxiesPage } from "./proxies.tsx";
 import {
+  CARD_FAILED_TEXT,
   CardPaymentView,
   CryptoPaymentView,
+  resetCardRefusal,
   NobleProxyButton,
   ProxyShop,
   PurchaseAttempts,
@@ -42,6 +44,7 @@ import {
 } from "./store.tsx";
 import { qrMatrix } from "./qr.ts";
 import { handleUiRequest } from "../ui.ts";
+import { payerDeviceId } from "../payer-device.ts";
 import { CloudClient } from "../cloud-client.ts";
 import type { CloudConnectionRuntime } from "../cloud-connection.ts";
 import { buildProxyPreview, type ProxyInventoryProfile } from "../proxy-bulk.ts";
@@ -392,7 +395,7 @@ test("a card top-up reads the live deposit body and opens its Stripe checkout", 
   const requests = liveCloud((method, path) => method === "POST" && path === "/wallet/deposits" ? Response.json(cardDeposit, { status: 201 }) : undefined);
   const created = await createDeposit(2000, "card");
   expect(created).toEqual(cardDeposit.deposit);
-  expect(requests.at(-1)).toEqual({ method: "POST", path: "/wallet/deposits", body: { amountCents: 2000, method: "card" } });
+  expect(requests.at(-1)).toEqual({ method: "POST", path: "/wallet/deposits", body: { amountCents: 2000, method: "card", deviceId: await payerDeviceId() } });
   const html = render(<CardPaymentView deposit={created} />);
   expect(html).toContain(`href="${LIVE_STRIPE_URL}" target="_blank" rel="noreferrer">Open secure checkout ↗</a>`);
   expect(html).toContain("Waiting for your payment");
@@ -750,6 +753,17 @@ test("auto-renew changes go to the order id, and store changes need a same-origi
   expect((await post({ action: "auto-renew", orderId: "ord_1", enabled: true }, { "Content-Type": "application/json", Origin: "https://evil.example" })).status).toBe(403);
   expect((await post({ action: "nobleproxy-handoff" }, { "Content-Type": "application/json", Origin: "https://evil.example" })).status).toBe(403);
   expect(requests).toHaveLength(1);
+});
+
+test("NobleProxy's card refusal reaches the payer word for word, and the app session then offers only crypto", async () => {
+  const requests = fakeCloud(() => cloudError(402, "card_payment_failed", CARD_FAILED_TEXT));
+  const error = await createDeposit(2000, "card").catch((value) => value);
+  expect(error).toMatchObject({ kind: "card", message: CARD_FAILED_TEXT });
+  expect(requests[0]!.body.deviceId).toBe(await payerDeviceId());
+  const html = render(<WalletPanel wallet={{ ...cloudWallet, pendingDeposits: [] }} owner initialAmount="20" onClose={() => {}} onReload={noop} />);
+  expect(html).toContain('role="radio" aria-checked="true" class="active">Crypto</button>');
+  expect(html).not.toContain(">Card</button>");
+  resetCardRefusal();
 });
 
 test("every wallet and store string has Russian and Chinese text", async () => {

@@ -25,6 +25,7 @@ import {
   usd,
   type PromptState,
 } from "./support.tsx";
+import { refuseCardPayment, resetCardRefusal } from "./store.tsx";
 import { cancelSupportMonthly, createSupport, fetchSupport, SupportRequestError } from "./api.ts";
 import type { Supporter } from "../contracts/cloud-v1.ts";
 
@@ -177,6 +178,15 @@ test("a member pays once by card or crypto, never from the balance", () => {
   expect(html).toContain("Support with $25<");
   expect(html).toContain("· +$7.50 bonus credits");
   expect(html).toContain("One-time payment. AliasMode stays free for everyone.");
+});
+
+test("after NobleProxy refuses a card, support offers crypto (and the balance) but no card", () => {
+  refuseCardPayment(undefined);
+  const html = panel({ balanceCents: 3000 });
+  resetCardRefusal();
+  expect(html).not.toContain(">Card</button>");
+  expect(html).toContain('aria-checked="true" class="active">Crypto</button>');
+  expect(html).toContain(">Balance");
 });
 
 test("the owner can pay from the balance, which earns no bonus", () => {
