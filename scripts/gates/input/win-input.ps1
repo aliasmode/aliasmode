@@ -30,7 +30,7 @@ public static class GatesInput {
   }
 }
 '@
-$VK = @{ ctrl = 0x11; control = 0x11; shift = 0x10; alt = 0x12; Return = 0x0D; enter = 0x0D; Tab = 0x09; space = 0x20; Escape = 0x1B; BackSpace = 0x08; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27 }
+$VK = @{ ctrl = 0x11; control = 0x11; shift = 0x10; alt = 0x12; Return = 0x0D; enter = 0x0D; Tab = 0x09; space = 0x20; Escape = 0x1B; BackSpace = 0x08; Next = 0x22; Prior = 0x21; Home = 0x24; End = 0x23; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27 }
 function Press([string]$combo) {
   $codes = foreach ($part in $combo -split '\+') {
     if ($VK.ContainsKey($part)) { [uint16]$VK[$part] } elseif ($part.Length -eq 1) { [uint16][char]$part.ToUpper() } else { throw "unknown key $part" }
@@ -75,7 +75,7 @@ switch ($Command) {
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
-    $bmp.Save($Rest[0], [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
+    $fmt = if ($Rest[0] -match '\.jpe?g$') { [System.Drawing.Imaging.ImageFormat]::Jpeg } else { [System.Drawing.Imaging.ImageFormat]::Png }; $bmp.Save($Rest[0], $fmt); $g.Dispose(); $bmp.Dispose()
   }
   default { Write-Error "unknown command $Command"; exit 2 }
 }

@@ -1,0 +1,12 @@
+{
+  "sites": [
+    { "id": "whox", "url": "https://whox.com/", "wait": 25, "max_wait": 30, "ready": "Trust Score", "pages": 2 },
+    { "id": "whox-deep", "url": "https://whox.com/", "wait": 25,
+      "steps": [ { "key": "ctrl+f" }, { "type": "Run Deep Scan" }, { "key": "Escape" }, { "key": "Return", "wait": 55 } ],
+      "steps_firefox": [ { "key": "ctrl+f" }, { "type": "Run Deep Scan" }, { "key": "Escape" }, { "key": "shift+Tab" }, { "key": "Return", "wait": 55 } ],
+      "max_wait": 40, "ready": "Re-run Deep Scan", "pages": 6 },
+    { "id": "stealthpilot", "url": "https://stealthpilot.app/checker", "wait": 20, "max_wait": 45, "ready": "Check ID", "pages": 2 },
+    { "id": "iphey", "url": "https://iphey.com/", "wait": 30, "max_wait": 60, "ready": "Trustworthy|Suspicious|Unreliable|inconsistent", "pages": 3 },
+    { "id": "pixelscan", "url": "https://pixelscan.net/fingerprint-check", "wait": 30, "max_wait": 60, "ready": "Fingerprint is (in)?consistent", "pages": 4 }
+  ]
+}
