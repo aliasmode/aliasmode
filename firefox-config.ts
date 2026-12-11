@@ -296,10 +296,12 @@ export function fitFirefoxWindow(config: Record<string, JsonValue>, display?: { 
  * real window position) or that are a tell: navigator.globalPrivacyControl is true without the
  * Sec-GPC header stock Firefox sends with it, and audio:seed adds noise to audio that stock Firefox
  * renders the same on every computer and OS, so it changed signals that must stay exact (a constant
- * 0.5 signal, silence) and gave sums no stock Firefox gives.
+ * 0.5 signal, silence) and gave sums no stock Firefox gives. aliasmode:textSeed changes glyph widths
+ * no stock Firefox has, so text must measure as in stock; the engine reads the key only if present.
  */
 const DROPPED_LAUNCH_KEYS = [
   "canvas:seed", "fonts:spacing_seed", "window.screenX", "window.screenY", "navigator.globalPrivacyControl", "audio:seed",
+  "aliasmode:textSeed",
 ];
 
 /** The persona OS of a computer: its Node platform name. */
@@ -330,10 +332,8 @@ export function firefoxLaunchConfig(
   if (fontsDir) config["aliasmode:fontsDir"] = fontsDir;
   else delete config["aliasmode:fontsDir"];
   const seed = (key: string) => deterministicSeed(`${profile.fingerprintSeed}:${key}`);
-  // Without these, profiles on one computer read back the same canvas and WebGL pixels and
-  // measure the same text widths.
+  // Without these, profiles on one computer read back the same canvas and WebGL pixels.
   config["aliasmode:canvasSeed"] ??= seed("aliasmode:canvasSeed");
-  config["aliasmode:textSeed"] ??= seed("aliasmode:textSeed");
   const os = firefoxPersonaOs(profile, config);
   const graphics = replacedGraphics(profile, config, intelMac);
   if (graphics) {
