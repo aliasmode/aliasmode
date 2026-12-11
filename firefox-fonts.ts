@@ -26,20 +26,23 @@ export interface FirefoxFontPack {
 
 // The packs are published with the engine release that stopped carrying them. A
 // later engine can keep these pins: a pack changes only when its fonts change.
-const FONT_PACK_RELEASE = "aliasmode-runtime-156.0.1-beta.36-r4";
+// Revision 2 changes the macOS pack only (the Windows and Linux zips are byte-identical): it adds
+// Apple's Hiragino faces and a cmap that Firefox off macOS reads for Geneva, Apple Symbols, Big Caslon
+// and STHeiti, so every family a macOS profile lists draws on Windows and Linux.
+const FONT_PACK_RELEASE = "aliasmode-runtime-159.0-beta.43-r2";
 const FONT_PACK_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
 
 export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> = {
   windows: {
-    os: "windows", asset: "aliasmode-fonts-windows-1.zip", size: 189218542, files: 144,
+    os: "windows", asset: "aliasmode-fonts-windows-2.zip", size: 189218542, files: 144,
     sha256: "e5ed1bea592a0bf8e43f4564c83ce418cc823d2f605454b806c1744df8215410",
   },
   macos: {
-    os: "macos", asset: "aliasmode-fonts-macos-1.zip", size: 352907600, files: 355,
-    sha256: "7edaf42dbdf4d32f23965ca3ac4170f9c268ee73d0f715c5d4045d991fc80cfb",
+    os: "macos", asset: "aliasmode-fonts-macos-2.zip", size: 419614561, files: 367,
+    sha256: "fc4de0170568abf66d2a3f31ea42ea35d3ded632775ae15aecc44e3c731aa89f",
   },
   linux: {
-    os: "linux", asset: "aliasmode-fonts-linux-1.zip", size: 29123241, files: 143,
+    os: "linux", asset: "aliasmode-fonts-linux-2.zip", size: 29123241, files: 143,
     sha256: "09caec637ecba08ad267955db9903b0635d7c799b0c5a9157e274b6b812e1a62",
   },
 };
