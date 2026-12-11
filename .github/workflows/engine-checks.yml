@@ -1,0 +1,124 @@
+name: Engine checks
+run-name: "engine checks ${{ github.event.head_commit.message }}"
+
+# Throwaway (Chromium 160 gates, 2026-12-11; never merged): engine checks of a candidate Chromium build on GitHub's
+# Windows and Mac runners, next to the released build and stock Chrome. The run spec is
+# scripts/gates/engine-checks-spec.json (rows = matrix rows). The check tools travel encrypted in
+# scripts/gates/engine-checks.enc. This repo is public: the results leave the runner only encrypted with
+# GATES_LAB_KEY (bun scripts/gates/lab.mjs open engine-checks-<os>.enc <dir>); the log shows step names and exit codes.
+on:
+  push:
+    branches: [gates/c160-engine]
+
+permissions:
+  contents: read
+
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.spec.outputs.matrix }}
+      engine_ref: ${{ steps.spec.outputs.engine_ref }}
+      baseline: ${{ steps.spec.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/gates/engine-checks-spec.json
+          sparse-checkout-cone-mode: false
+      - id: spec
+        run: |
+          f=scripts/gates/engine-checks-spec.json
+          { echo "matrix=$(jq -c '.rows' $f)"; echo "engine_ref=$(jq -r '.engine_ref' $f)"; echo "baseline=$(jq -r '.baseline' $f)"; } >> "$GITHUB_OUTPUT"
+  checks:
+    needs: spec
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.spec.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      CANDIDATE: ${{ matrix.candidate }}
+      BASELINE: ${{ needs.spec.outputs.baseline }}
+      ASSET: ${{ matrix.asset }}
+      OSNAME: ${{ matrix.os }}
+      DRY: ${{ matrix.dry }}
+      CHROME_MAJOR: "160"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: aliasmode/aliasmode-chromium
+          ref: ${{ needs.spec.outputs.engine_ref }}
+          path: engine
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q pytest
+      - name: Check tools (encrypted in scripts/gates/engine-checks.enc)
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+          node scripts/gates/lab.mjs open scripts/gates/engine-checks.enc "$T/b"
+          mkdir -p "$T/out"; { echo "B=$T/b"; echo "OUT=$T/out"; echo "T=$T"; } >> "$GITHUB_ENV"
+      - name: Stock Chrome beta (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://dl.google.com/dl/chrome/install/beta/googlechromebetastandaloneenterprise64.msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
+          Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
+          $exe = "C:\Program Files\Google\Chrome Beta\Application\chrome.exe"
+          $version = (Get-Item $exe).VersionInfo.ProductVersion
+          "Chrome beta $version"
+          if ($version.Split(".")[0] -ne $env:CHROME_MAJOR) { "Chrome beta is not major $env:CHROME_MAJOR: no stock control"; $exe = "" }
+          "STOCK=$exe" >> $env:GITHUB_ENV
+      - name: Stock Chrome beta (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="Google Chrome Beta"
+          curl -fsSL -o "$RUNNER_TEMP/chrome.dmg" "https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/chmnt" "$RUNNER_TEMP/chrome.dmg"
+          mkdir -p "$RUNNER_TEMP/chrome" && cp -R "$RUNNER_TEMP/chmnt/$app.app" "$RUNNER_TEMP/chrome/"
+          hdiutil detach "$RUNNER_TEMP/chmnt"
+          bin="$RUNNER_TEMP/chrome/$app.app/Contents/MacOS/$app"
+          version=$(defaults read "$RUNNER_TEMP/chrome/$app.app/Contents/Info.plist" CFBundleShortVersionString)
+          echo "Chrome beta $version"
+          if [ "${version%%.*}" != "$CHROME_MAJOR" ]; then echo "Chrome beta is not major $CHROME_MAJOR: no stock control"; bin=""; fi
+          echo "STOCK=$bin" >> "$GITHUB_ENV"
+      - name: Candidate and released builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$T/new" "$T/old"
+          gh release download "$CANDIDATE" --repo aliasmode/aliasmode-chromium -p "*$ASSET" -p SHA256SUMS.txt -D "$T/new"
+          gh release download "$BASELINE" --repo aliasmode/aliasmode-chromium -p "*$ASSET" -D "$T/old"
+          (cd "$T/new" && grep "$ASSET" SHA256SUMS.txt | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -))
+          for d in new old; do
+            if [ "$RUNNER_OS" = macOS ]; then ditto -x -k "$T/$d"/*.zip "$T/$d"; xattr -dr com.apple.quarantine "$T/$d" || true
+            else (cd "$T/$d" && 7z x -y *.zip > /dev/null); fi
+          done
+          if [ "$RUNNER_OS" = macOS ]; then exe='Chromium.app/Contents/MacOS/Chromium'; else exe='chrome.exe'; fi
+          NEW="$(ls -d "$T"/new/aliasmode-chromium-*/$exe)"; OLD="$(ls -d "$T"/old/aliasmode-chromium-*/$exe)"
+          if [ "$RUNNER_OS" = Windows ]; then NEW="$(cygpath -w "$NEW")"; OLD="$(cygpath -w "$OLD")"; fi
+          { echo "NEW=$NEW"; echo "OLD=$OLD"; echo "ENGINE=$GITHUB_WORKSPACE/engine"; } >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then "$NEW" --version; uname -m; sw_vers -productVersion
+          else powershell -NoProfile -Command "(Get-Item '$NEW').VersionInfo.ProductVersion"; fi
+      - name: Checks
+        timeout-minutes: 270
+        run: bash "$B/run.sh"
+      - name: Seal results
+        if: always() && env.GATES_LAB_KEY != ''
+        run: node scripts/gates/lab.mjs seal "$OUT" "engine-checks-${{ matrix.os }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-checks-${{ matrix.os }}
+          path: engine-checks-${{ matrix.os }}.enc
+          if-no-files-found: warn
