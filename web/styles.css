@@ -1011,10 +1011,9 @@ td.col-tags .chip + .chip { margin-left: 4px; }
 td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: middle; }
 /* "Client / Platform": the last part is what the eye looks for, so the path
    before it is set back and is the first to give up width. */
-.folder-path { display: flex; align-items: baseline; min-width: 0; color: var(--ink-soft); font-size: 12.5px; }
-.folder-path .anc { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--faint); }
-.folder-path .sep { flex: 0 0 auto; margin: 0 5px; color: var(--line-strong); }
-.folder-path .leaf { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.folder-path { display: flex; flex-direction: column; justify-content: center; min-width: 0; color: var(--ink-soft); font-size: 12.5px; line-height: 1.3; }
+.folder-path .anc { overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: 11px; }
+.folder-path .leaf { overflow: hidden; text-overflow: ellipsis; }
 .proxy-cell { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .proxy-cell .port { margin-left: -6px; color: var(--faint); }
 .proxy-cell.bad { color: var(--danger-ink); font-family: var(--font); font-weight: 550; }

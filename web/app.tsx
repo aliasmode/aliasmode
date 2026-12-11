@@ -817,12 +817,12 @@ Save fingerprint changes?`;
 
 const CLOAKBROWSER_NOTE = "CloakBrowser profiles on one computer can be linked to each other. Use AliasMode Chromium or AliasMode Firefox for separate identities.";
 
-/** "Client/Platform" as a quiet parent path and a readable last part. */
+/** "Client/Platform" on two lines: the parent path above, the last part below. Each line gets the full
+    column width, so a long folder name never hides which client folder the profile is in. */
 function FolderPath({ name }: { name: string }) {
   const cut = name.lastIndexOf("/");
   return <span className="folder-path">
-    {cut > 0 && <span className="anc">{name.slice(0, cut).split("/").join(" / ")}</span>}
-    {cut > 0 && <span className="sep" aria-hidden="true">/</span>}
+    {cut > 0 && <span className="anc">{name.slice(0, cut).split("/").join(" / ")} /</span>}
     <span className="leaf">{cut > 0 ? name.slice(cut + 1) : name}</span>
   </span>;
 }
