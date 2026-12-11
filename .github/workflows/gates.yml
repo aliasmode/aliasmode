@@ -1,4 +1,5 @@
 name: Release gates
+run-name: "gates ${{ inputs.engine_build }} ${{ inputs.only }} ${{ inputs.os }} set ${{ inputs.proxy_set }} ${{ inputs.sites }}"
 
 # Runs scripts/gates/gates.mjs on GitHub's Windows and Mac runners against stock Chrome (Google's stable or beta
 # channel, checked against chrome_major) and stock Firefox of the version named (match the engines under test). Start it by hand (inputs below) or, from any branch, by pushing the branch
@@ -50,8 +51,13 @@ on:
         required: false
         default: 159.0.1
         type: string
+      proxy_set:
+        description: "Gate C proxy secret set 1-4 (empty = GATES_PROXY)"
+        required: false
+        default: ""
+        type: string
   push:
-    branches: [gates/dispatch]
+    branches: [gates/r2-no-push]
 
 permissions:
   contents: read
@@ -87,6 +93,7 @@ jobs:
           IN_CHROME_CHANNEL: ${{ inputs.chrome_channel }}
           IN_CHROME_MAJOR: ${{ inputs.chrome_major }}
           IN_FIREFOX_VERSION: ${{ inputs.firefox_version }}
+          IN_PROXY_SET: ${{ inputs.proxy_set }}
         run: |
           if [ "$EVENT" = push ]; then
             f=scripts/gates/dispatch.json
@@ -95,7 +102,7 @@ jobs:
             proxy_set=$(jq -r '.proxy_set // ""' $f)
             chrome_channel=$(jq -r '.chrome_channel // ""' $f); chrome_major=$(jq -r '.chrome_major // ""' $f); firefox_version=$(jq -r '.firefox_version // ""' $f)
           else
-            proxy_set=""
+            proxy_set=$IN_PROXY_SET
             engine=$IN_ENGINE; only=$IN_ONLY; switches=$IN_SWITCHES; os=$IN_OS; sites=$IN_SITES
             chrome_channel=$IN_CHROME_CHANNEL; chrome_major=$IN_CHROME_MAJOR; firefox_version=$IN_FIREFOX_VERSION
           fi
