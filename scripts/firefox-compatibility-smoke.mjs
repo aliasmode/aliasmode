@@ -158,6 +158,7 @@ async function nativeAddressBarSearch(page, phase, duckDuckGoResponses) {
       && destination.searchParams.get("q") === query;
   }, { timeout: 30_000 });
   await run("osascript", ["-e", nativeBrowserScript(pid, `    keystroke "l" using command down
+    delay 0.6
     keystroke "${query}"
     key code 36
 `)]);
