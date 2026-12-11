@@ -981,21 +981,32 @@ test("buttons inside the store open the shop as my-proxies-buy-more and success-
   expect(findAll(capture(() => StorePage({ state: snapshot(), role: "owner", selectedProfileIds: [], onReload: noop, onProfilesChanged: noop })), (element) => element.type === ProxyShop)[0]!.props.src).toBe("direct");
 });
 
+test("Cloud link mode: the Buy tab links to NobleProxy, the wallet stays, and the app follows proxyStoreMode", async () => {
+  const page = capture(() => StorePage({ state: snapshot(), sellsProxies: false, role: "owner", selectedProfileIds: [], onReload: noop, onProfilesChanged: noop }));
+  expect(findAll(page, (element) => element.type === ProxyShop)).toHaveLength(0);
+  expect(findAll(page, (element) => element.type === ProxyProviderOffer).map((element) => element.props.placement)).toEqual(["proxies-tab"]);
+  expect(findAll(page, (element) => element.props?.className === "store-balance-chip")).toHaveLength(1);
+  const app = await Bun.file(new URL("./app.tsx", import.meta.url)).text();
+  expect(app).toContain('const storeSells = !!storeSnapshot && storeSnapshot.wallet.proxyStoreMode !== "link";');
+  expect(app).toContain("<ProxyStoreContext.Provider value={storeSells ? openStore : null}>");
+  expect(app).toContain("wallet={storeSnapshot?.wallet ?? null}");
+});
+
 test("the Buy tab view and the app's entry points record their src (wiring in the page and the app)", async () => {
   const store = await Bun.file(new URL("./store.tsx", import.meta.url)).text();
   const app = await Bun.file(new URL("./app.tsx", import.meta.url)).text();
   // store_view: each time the Buy tab is on screen for an owner with a catalog, with the src that opened it.
-  expect(store).toContain('const shopShown = active && tab === "buy" && owner && !!state.catalog;');
+  expect(store).toContain('const shopShown = sellsProxies && active && tab === "buy" && owner && !!state.catalog;');
   expect(store).toContain('useEffect(() => { if (shopShown) trackStoreEvent("store_view", src); }, [shopShown, src, entryKey]);');
   expect(store).toContain("onDone={() => { onBuyMore?.(); setOutcome(null); }}");
   // entry_click: one function records every way in and makes it the store's src.
   expect(app).toContain('trackStoreEvent("entry_click", src);\n    setStoreEntry((current) => ({ src, key: current.key + 1 }));');
   expect(app).toContain("const openStore = useCallback((quantity: number, src: ProxySrc) => {\n    enterStore(src);");
   expect(app).toContain('onClick={() => openStore(0, "sidebar-cart")}><CartIcon /></button>');
-  expect(app).toContain('if (storeSnapshot) { enterStore("proxies-tab"); void cloudStore.reload(); }');
+  expect(app).toContain('if (storeSnapshot) { if (storeSells) enterStore("proxies-tab"); void cloudStore.reload(); }');
   expect(app).toContain('active={view === "proxies"} src={storeEntry.src} entryKey={storeEntry.key}\n            onEnter={enterStore}');
   // Events go to Cloud only while the Cloud store is available; Local mode keeps the NobleProxy link.
-  expect(app).toContain("useStoreEvents(!!storeSnapshot);");
+  expect(app).toContain("useStoreEvents(storeSells);");
   expect(app).toContain('href={proxyOfferUrl("sidebar-cart", language)}');
 });
 
