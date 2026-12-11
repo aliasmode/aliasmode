@@ -458,7 +458,8 @@ try {
     duckDuckGoResponses = await syntheticDuckDuckGo(context);
     page = await openFixture(context);
     // An engine update changes only the Firefox version in the user agent.
-    const unversioned = (value) => ({ ...value, ua: value.ua.replace(/\d+(?:\.\d+)+(?:-beta\.\d+)?/g, "N") });
+    // Runtime 152 named itself "AliasMode/N"; 159 reports the stock "Firefox/N" token.
+    const unversioned = (value) => ({ ...value, ua: value.ua.replace(/\b(?:AliasMode|Firefox)\/(\d+(?:\.\d+)*)/, "Firefox/$1").replace(/\d+(?:\.\d+)+(?:-beta\.\d+)?/g, "N") });
     assert.deepEqual(unversioned(await identity(page)), unversioned(previousIdentity), "candidate preserves prior runtime identity");
     assert.ok((await context.cookies()).some((cookie) => cookie.name === "previous-proof" && cookie.value === "saved"));
     assert.equal(await page.evaluate(() => localStorage.getItem("previous-proof")), "saved");

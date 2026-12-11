@@ -21,7 +21,8 @@ const isStrings = (value: JsonValue | undefined) => Array.isArray(value) && valu
 
 /** The engine crashes on a value of the wrong type (settings/properties.json of the 156 engine). */
 function expectEngineTypes(config: Record<string, JsonValue>) {
-  for (const key of ["aliasmode:canvasSeed", "aliasmode:textSeed"]) expect(isUint(config[key])).toBe(true);
+  expect(isUint(config["aliasmode:canvasSeed"])).toBe(true);
+  expect(config).not.toHaveProperty("aliasmode:textSeed");
   if (config.voices !== undefined) expect(config["voices:blockIfNotDefined"]).toBeBoolean();
   expect(config["mediaDevices:enabled"]).toBeBoolean();
   for (const kind of ["micros", "webcams", "speakers"]) expect(isUint(config[`mediaDevices:${kind}`])).toBe(true);
@@ -59,7 +60,7 @@ test("each Firefox launch gets canvas and text seeds, voices and media devices f
   expect(onLinux(structuredClone(one))).toEqual(first);
   expect(one.firefox).toEqual(saved);
   const other = onLinux(profile(2354318635));
-  for (const key of ["aliasmode:canvasSeed", "aliasmode:textSeed"]) expect(other[key]).not.toBe(first[key]);
+  expect(other["aliasmode:canvasSeed"]).not.toBe(first["aliasmode:canvasSeed"]);
 });
 
 test("a Firefox launch keeps a seed, voice list or media device set that the profile stores", () => {

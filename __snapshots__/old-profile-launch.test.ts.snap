@@ -1745,7 +1745,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
 [
   {
     "aliasmode:canvasSeed": 2180388072,
-    "aliasmode:textSeed": 3361263215,
     "aliasmode:windowLabel": "Old 0",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -1786,7 +1785,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   },
   {
     "aliasmode:canvasSeed": 4286864833,
-    "aliasmode:textSeed": 3935346130,
     "aliasmode:windowLabel": "Old 1",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -2761,7 +2759,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   },
   {
     "aliasmode:canvasSeed": 2446687054,
-    "aliasmode:textSeed": 1961293749,
     "aliasmode:windowLabel": "Old 2",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -3482,7 +3479,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   },
   {
     "aliasmode:canvasSeed": 2983539432,
-    "aliasmode:textSeed": 3366927471,
     "aliasmode:windowLabel": "Old 3",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -3523,7 +3519,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   },
   {
     "aliasmode:canvasSeed": 3601329143,
-    "aliasmode:textSeed": 1763640240,
     "aliasmode:windowLabel": "Old 4",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -4504,7 +4499,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   },
   {
     "aliasmode:canvasSeed": 2926349783,
-    "aliasmode:textSeed": 3131469456,
     "aliasmode:windowLabel": "Old 5",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -5227,7 +5221,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   },
   {
     "aliasmode:canvasSeed": 3533995758,
-    "aliasmode:textSeed": 46953941,
     "aliasmode:windowLabel": "Old 6",
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
