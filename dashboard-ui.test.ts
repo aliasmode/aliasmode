@@ -571,6 +571,13 @@ test("the roster is sortable, pageable and its columns are selectable", () => {
   expect(app).toContain("catch { /* private mode / disabled storage */ }");
 });
 
+test("the bulk bar shows Close only when a selected browser is open", () => {
+  const selectedRunning = new Function("profiles", "selected", `${app.match(/const selectedRunning = (.+);/)![1]};`.replace(/^/, "return "));
+  expect(selectedRunning([{ id: "a", running: false }, { id: "b", running: true }], new Set(["a"]))).toBe(false);
+  expect(selectedRunning([{ id: "a", running: false }, { id: "b", running: true }], new Set(["a", "b"]))).toBe(true);
+  expect(app).toContain("{selectedRunning && (\n          <button className=\"btn solid-danger tip\" data-tip={t(\"Close selected browsers\")}");
+});
+
 test("tag search shares the existing folder, number, name, and ID filter", () => {
   const source = app.slice(app.indexOf("    const matched = profiles.filter"), app.indexOf("    // Only the chosen column decides the order"));
   const filter = new Function("profiles", "group", "q", "numbering", "sharedOnly = false", "sharedProfiles = []", "selectedScope = new Set([group])", `${source}\nreturn matched;`);

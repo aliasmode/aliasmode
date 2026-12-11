@@ -2707,6 +2707,8 @@ function App() {
   const canEditGroup = (name: string) => !isCloudMode ||
     team?.folders.some((folder) => folder.name === name && folder.permission === "edit" && !folder.archivedAt) === true;
   const selectedMovable = !isCloudMode || [...selected].every((id) => canEditGroup(profiles.find((profile) => profile.id === id)?.group ?? ""));
+  // Close only makes sense when at least one selected browser is open.
+  const selectedRunning = profiles.some((profile) => profile.running && selected.has(profile.id));
   const editableDefaultGroups = groupExtensionDefaults.filter((item) => item.permission === "edit");
   const installedExtensionIds = new Set(extensions.map((item) => item.id));
   const storedGroupDefaultExts = groupExtensionDefaults.find((item) => item.name === groupDefaultName)?.extensions ?? [];
@@ -4373,9 +4375,11 @@ function App() {
           <button className="btn primary tip" data-tip={t("Open selected browsers")} disabled={!selected.size} onClick={openSelected}>
             <Icon name="play" className="sm" />{t("Open")}
           </button>
-          <button className="btn solid-danger tip" data-tip={t("Close selected browsers")} disabled={!selected.size} onClick={closeSelected}>
+          {selectedRunning && (
+          <button className="btn solid-danger tip" data-tip={t("Close selected browsers")} onClick={closeSelected}>
             <Icon name="power" className="sm" />{t("Close")}
           </button>
+          )}
           {(!isCloudMode || selectedEditable) && (
           <div className="movewrap">
             {newMode ? (
