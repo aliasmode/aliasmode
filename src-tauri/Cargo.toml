@@ -1,6 +1,6 @@
 [package]
 name = "aliasmode-desktop"
-version = "0.1.0-beta.75"
+version = "0.1.0-beta.77"
 description = "AliasMode Windows desktop shell"
 edition = "2021"
 rust-version = "1.89"
@@ -65,3 +65,10 @@ tauri-plugin-updater = { path = "../vendor/tauri-plugin-updater" }
 
 [dev-dependencies]
 tempfile = "3.23.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "=2.11.5", features = ["macos-private-api"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSRunningApplication", "NSWindow", "NSScreen", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSGlassEffectView", "objc2-quartz-core", "NSVisualEffectView", "NSGraphics", "libc"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSGeometry"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer", "objc2-core-foundation"] }

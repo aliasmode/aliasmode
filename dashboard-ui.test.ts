@@ -300,8 +300,9 @@ test("dashboard selects browser for new profiles", () => {
   // Chrome version: 155 is the default where this computer can run it, and 146 stays the default
   // elsewhere. 155 works in Local and Cloud, not legacy Remote. Choosing 146 asks for CloakBrowser.
   expect(createModal).toContain('{form.engine === "chromium" && !appMode?.legacyRemote && !appMode?.chromiumRuntime && (');
-  expect(createModal).toContain('? <><option value="aliasmode">{t("AliasMode Chromium 155 (default)")}</option><option value="">{t("CloakBrowser 146")}</option></>');
-  expect(createModal).toContain(': <><option value="">{t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 155")}</option></>}');
+  // A Mac runs CloakBrowser 145: CloakBrowser publishes no Mac build after it.
+  expect(createModal).toContain('? <><option value="aliasmode">{t("AliasMode Chromium 159 (default)")}</option><option value="">{appMode.hostOs === "macos" ? t("CloakBrowser 145") : t("CloakBrowser 146")}</option></>');
+  expect(createModal).toContain(': <><option value="">{appMode?.hostOs === "macos" ? t("CloakBrowser 145 (default)") : t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 159")}</option></>}');
   expect(app).toContain('chromiumRuntime: "" as "" | "aliasmode"');
   expect(app).toContain('...(form.engine === "chromium" && !appMode?.legacyRemote ? { chromiumRuntime: form.chromiumRuntime || "cloakbrowser" } : {}),');
   // A CloakBrowser choice or profile shows the linkability note, in every bundled language.
@@ -322,7 +323,7 @@ test("dashboard selects browser for new profiles", () => {
   for (const hint of hints) expect(app).toContain(`t("${hint}")`);
   expect(app).not.toContain("CloakBrowser keeps the locked values");
   expect(app).not.toContain("CloakBrowser controls the other values");
-  for (const locale of ["ru-RU", "zh-CN"]) {
+  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
     const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
     expect(catalog[note]).toContain("AliasMode Chromium");
     for (const hint of hints) expect(catalog[hint]).toBeTruthy();
@@ -341,6 +342,16 @@ test("both engines offer OS choices at creation and only Chromium allows later O
   expect(settings).toContain('readOnly tabIndex={-1} className="ro"');
   expect(app).toContain('platformOs={form.platformOs} onPlatformOsChange={(value) => setF("platformOs", value)}');
   expect(app).toContain('platformOs={editForm.platformOs ?? ""} onPlatformOsChange={editEngine === "chromium" ? (value) => setEF("platformOs", value) : undefined}');
+  // Another operating system than this computer's gets one short warning, in every bundled language.
+  const warning = "Less safe on strict sites like Amazon, Nike and Google.";
+  expect(settings).toContain(`{platformOs && hostOs && platformOs !== hostOs && <small>{t("${warning}")}</small>}`);
+  expect(app).toContain('onPlatformOsChange={(value) => setF("platformOs", value)} hostOs={appMode?.hostOs} />');
+  expect(app.match(/hostOs=\{appMode\?\.hostOs\}/g)).toHaveLength(2);
+  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
+    const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
+    expect(catalog[warning]).toBeTruthy();
+    expect(catalog["CloakBrowser 145 (default)"]).toContain("CloakBrowser 145");
+  }
 });
 
 test("Local timezone follows the proxy and can be refreshed on request", () => {
@@ -1109,4 +1120,12 @@ test("Agent page sits under All profiles, takes selected profiles, and tops up t
   expect(agent).toContain('t("Ask the workspace owner to add funds.")');
   expect(agent).toContain('conversation.pauseReason === "credits"');
   expect(agent).toContain('t("Page content the agent reads is sent to the model you choose.")');
+});
+
+test("a full proxy string pasted into Host, Port or User fills every proxy field in New profile", () => {
+  expect(app).toContain("onPaste={onProxyFieldPaste}");
+  expect(app.match(/onPaste=\{onProxyFieldPaste\}/g)).toHaveLength(3);
+  // Only text that parses as a whole proxy is taken over; the password field never is.
+  expect(app).toContain("parsePastedProxy(pasted,");
+  expect(app).not.toMatch(/value=\{form\.pass\}[^>]*onPaste=\{onProxyFieldPaste\}/);
 });

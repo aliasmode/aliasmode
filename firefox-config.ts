@@ -13,7 +13,8 @@ import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, Profile
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
-import { firefoxMediaDevices, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
+import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
+import type { ProfileGeolocation } from "./geoip.ts";
 
 const generatorAssetInputs = [
   ["fingerprint-network-definition.zip", fingerprintNetworkDefinitionPath],
@@ -98,9 +99,21 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
   };
 })();
 
-/** Choose the graphics identity of a profile. The same seed always gives the same one. */
-export function graphicsIdentity(platformOs: PersonaOs, seed: number): Record<string, JsonValue> {
-  return pickGraphics(graphicsIdentities[platformOs], seed);
+const GPU_VENDOR_CARDS: Record<string, RegExp> = {
+  nvidia: /NVIDIA|GeForce/, intel: /Intel/, amd: /\bAMD\b|\bATI\b|Radeon/, apple: /^Apple/, qualcomm: /Qualcomm|Adreno/,
+};
+
+/**
+ * Choose the graphics identity of a profile. The same seed always gives the same one. With
+ * `gpuVendor`, this computer's GPU vendor, only cards of that vendor (GPU-family rule), when the
+ * system has any: pages draw on this computer's GPU.
+ */
+export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?: string): Record<string, JsonValue> {
+  const pattern = gpuVendor ? GPU_VENDOR_CARDS[gpuVendor] : undefined;
+  const family = pattern
+    ? graphicsIdentities[platformOs].filter((option) => pattern.test(`${option.keys["webGl:vendor"]} ${option.keys["webGl:renderer"]}`))
+    : [];
+  return pickGraphics(family.length ? family : graphicsIdentities[platformOs], seed);
 }
 
 /** The card of a macOS profile on an Intel Mac: one of that Mac's GPU vendor when it is known. */
@@ -169,19 +182,21 @@ export function intelMacGraphicsVendor(report: string): MacGraphicsVendor | unde
   return undefined;
 }
 
-export const FIREFOX_RUNTIME_VERSION = "156.0.1-beta.36";
-const FIREFOX_UA_MAJOR_VERSION = "156";
+export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
+const FIREFOX_UA_MAJOR_VERSION = "159";
 
 /**
  * Generate an OS-matched identity once, for durable profile storage. With a seed the
  * identity also has its own graphics card, so the profile shows the same hardware on
- * every computer instead of the graphics card of the computer that opens it.
+ * every computer instead of the graphics card of the computer that opens it. The card is
+ * of `gpuVendor`, this computer's GPU vendor, where the system has one (graphicsIdentity).
  */
 export function createFirefoxProfileConfig(
   screenWidth: number,
   screenHeight: number,
   platformOs: PersonaOs = "windows",
   seed?: number,
+  gpuVendor?: string,
 ): FirefoxProfileConfig {
   // The chosen size is the screen. The window opens at the app's usual fraction of it.
   const windowSize = launchWindowSize(screenWidth, screenHeight);
@@ -206,7 +221,7 @@ export function createFirefoxProfileConfig(
     config.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
   if (seed !== undefined) {
-    Object.assign(config, graphicsIdentity(platformOs, seed));
+    Object.assign(config, graphicsIdentity(platformOs, seed, gpuVendor));
     // The same count a launch would pick for this card (firefoxLaunchConfig).
     fitThreads(config, platformOs, false, (key) => seedFraction(deterministicSeed(`${seed}:${key}`)));
   }
@@ -287,6 +302,11 @@ const DROPPED_LAUNCH_KEYS = [
   "canvas:seed", "fonts:spacing_seed", "window.screenX", "window.screenY", "navigator.globalPrivacyControl", "audio:seed",
 ];
 
+/** The persona OS of a computer: its Node platform name. */
+export function hostPersonaOs(platform: string): PersonaOs {
+  return platform === "win32" ? "windows" : platform === "darwin" ? "macos" : "linux";
+}
+
 /**
  * The config one launch sends to the engine. Seeds, voices, media devices, the window label and
  * the window fit are derived here and never stored, so saved Local and Cloud profiles keep their
@@ -296,11 +316,16 @@ const DROPPED_LAUNCH_KEYS = [
  * its size: a window smaller than its screen is normal.
  */
 export function firefoxLaunchConfig(
-  profile: Profile, windowLabel?: string, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
-  hostAvail?: { width: number; height: number }, hostCores = availableParallelism(),
+  profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
+  hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
+  closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform),
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
+  // The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). An engine
+  // without the key ignores it; it is a launch value of this run and never stored.
+  if (closedLoopbackPorts) config["aliasmode:closedLoopbackPorts"] = closedLoopbackPorts;
+  else delete config["aliasmode:closedLoopbackPorts"];
   // The font pack of the profile's OS, when it is not this computer's OS (firefox-fonts.ts).
   if (fontsDir) config["aliasmode:fontsDir"] = fontsDir;
   else delete config["aliasmode:fontsDir"];
@@ -327,17 +352,33 @@ export function firefoxLaunchConfig(
   if (fontsDir && os === "macos" && isStrings(config.fonts)) {
     config.fonts = config.fonts.filter((font) => !/^\.?(Hiragino|ヒラギノ)/.test(font) || /Sans GB|^ヒラギノ角ゴ 簡体中文/.test(font));
   }
-  // Without its own list the engine shows this computer's voices.
-  config.voices ??= firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
-  config["voices:blockIfNotDefined"] ??= true;
+  // A persona of this computer's OS gets this computer's own voices, as stock Firefox shows them (a
+  // list of our own is a tell: sites read the Camoufox voice list alone). Another OS's persona gets a
+  // list measured on that OS: a speech-dispatcher grid for Linux, the voice lists for Windows and macOS.
+  if (os !== hostOs && config.voices === undefined && config["voices:speechd"] === undefined) {
+    if (os === "linux") config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
+    else {
+      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
+      config["voices:blockIfNotDefined"] ??= true;
+    }
+  }
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }
-  // The engine shows the label in the native window title only, adding its own separator.
-  if (windowLabel) config["aliasmode:windowLabel"] = windowLabel;
+  // The engine shows the label in the native window title, adding its own separator, and next to the
+  // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
+  // icon. An engine without the badge ignores the key.
+  if (windowLabel) config["aliasmode:windowLabel"] = windowLabel.text;
+  if (windowLabel?.badge) config["aliasmode:windowBadge"] = windowLabel.badge;
   // Behind a proxy the engine shows the proxy's exit IP as WebRTC's public address, as a browser
   // at that exit would, in place of no address. The current exit replaces any stored one.
   if (profile.proxy && webRtcIp) config[isIP(webRtcIp) === 6 ? "webrtc:ipv6" : "webrtc:ipv4"] = webRtcIp;
+  // navigator.geolocation answers with a place near the proxy exit (profileGeolocation), never this computer's.
+  if (geolocation) {
+    config["geolocation:latitude"] = geolocation.latitude;
+    config["geolocation:longitude"] = geolocation.longitude;
+    config["geolocation:accuracy"] = geolocation.accuracy;
+  }
   // Without a proxy, the computer's IPv6 address is the same for every profile on it.
   if (!profile.proxy) config["network:ipv4Only"] ??= true;
   fitDesktopPersona(config, os);
@@ -428,6 +469,15 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
 const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
+ * Noto Color Emoji is the first family of Linux's stock emoji list (font.name-list.emoji), and the
+ * engine shows a family only when the font list names it, so a Linux profile on a Linux computer
+ * drew emoji in Twemoji Mozilla while that computer's stock Firefox draws them in Noto Color Emoji.
+ * The Linux font pack has no such font, so on another OS the name stays out: a listed font that
+ * never loads is a tell.
+ */
+const OWN_OS_EMOJI_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Noto Color Emoji"] };
+
+/**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
  * stock families that list lacks on that OS itself (on another OS, the font pack's aliased families),
  * less the optional groups this profile does not draw. A list the user changed is shown as stored.
@@ -438,7 +488,7 @@ function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: 
   const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
   const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
     && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? MISSING_STOCK_FONTS : ALIASED_PACK_FONTS)[os] ?? []])].filter((font) => !inHidden(font));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_EMOJI_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
@@ -492,6 +542,12 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
     ...(host && host !== os ? personaOsPrefs(os) : {}),
+    // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
+    // geolocation:* position near the exit; one without fails like a computer that cannot locate itself.
+    "geo.provider.use_corelocation": false,
+    "geo.provider.ms-windows-location": false,
+    "geo.provider.use_geoclue": false,
+    "geo.provider.network.url": "",
     // "Save proxy traffic": no images (2 = block), and no video that plays before a click (5 = block all).
     ...(profile.blockMedia ? { "permissions.default.image": 2, "media.autoplay.default": 5 } : {}),
   };

@@ -29,8 +29,9 @@ test("new Chromium profiles keep their initial timezone across launches", () => 
 });
 
 test("a new Firefox profile stores its own graphics card, matched to its system and not to the host", () => {
-  const windows = buildNewProfile({ engine: "firefox", platformOs: "windows" }, () => false);
-  const mac = buildNewProfile({ engine: "firefox", platformOs: "macos" }, () => false);
+  // No host GPU vendor: the cards then come from the whole set, on any computer that runs the test.
+  const windows = buildNewProfile({ engine: "firefox", platformOs: "windows" }, () => false, undefined, "");
+  const mac = buildNewProfile({ engine: "firefox", platformOs: "macos" }, () => false, undefined, "");
 
   // Windows reports its cards through ANGLE and Direct3D; a Mac never does.
   expect(String(windows.firefox!.config["webGl:vendor"])).toStartWith("Google Inc.");
@@ -52,9 +53,9 @@ test("buildNewProfile generates and fixes a selected Windows identity for Firefo
 
   expect(p.engine).toBe("firefox");
   expect(p.firefox!.version).toBe(1);
-  expect(p.firefox!.runtimeVersion).toBe("156.0.1-beta.36");
+  expect(p.firefox!.runtimeVersion).toBe("159.0-beta.43");
   expect(p.firefox!.config["navigator.platform"]).toBe("Win32");
-  expect(p.firefox!.config["navigator.userAgent"]).toContain("Firefox/156.0");
+  expect(p.firefox!.config["navigator.userAgent"]).toContain("Firefox/159.0");
   const config = p.firefox!.config as Record<string, number>;
   expect([config["screen.width"], config["screen.height"]]).toEqual([1440, 900]);
   expect([p.screenWidth, p.screenHeight]).toEqual([1440, 900]);
@@ -64,7 +65,7 @@ test("buildNewProfile generates and fixes a selected Windows identity for Firefo
   expect(p.timezone).toBe(configTimezone as string);
   expect(p.timezone).toBeString();
   expect(p.timezone).not.toBe("");
-  expect(p.ua).toContain("Firefox/156.0");
+  expect(p.ua).toContain("Firefox/159.0");
   expect(p.platformOs).toBe("windows");
 });
 

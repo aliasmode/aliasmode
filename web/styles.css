@@ -1273,6 +1273,12 @@ td.col-tags .chip + .chip { margin-left: 4px; }
 }
 .fingerprint-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px 13px; border-top: 1px solid var(--line); }
 .fingerprint-grid .hint { grid-column: 1 / -1; }
+/* Fingerprint presets: pick one to fill the form, or save the form as one. */
+.preset-picker { display: flex; flex-direction: column; gap: 8px; padding: 12px 13px; border: 1px solid var(--line); border-radius: var(--r-lg); }
+.preset-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.preset-row .select { flex: 1 1 180px; min-width: 0; }
+.preset-row .preset-name { flex: 1 1 160px; min-width: 0; }
+.preset-picker .hint.err { color: var(--danger); }
 .proxy-settings { display: flex; flex-direction: column; gap: 14px; padding: 14px 13px; border-top: 1px solid var(--line); }
 
 /* Segmented control: a small either/or choice that shows its options at rest,

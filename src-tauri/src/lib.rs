@@ -553,6 +553,8 @@ pub fn run() {
             runtime_descriptor::agent_runtime_ready,
             runtime_descriptor::script_capability,
             shutdown::restart_after_mode_change,
+            tray::tray_panel_action,
+            tray::tray_panel_size,
             tray::get_close_to_tray,
             tray::set_close_to_tray,
             releases::check_for_updates,
@@ -710,6 +712,15 @@ pub fn run() {
             ) {
                 return Err(error.into());
             }
+
+            #[cfg(target_os = "macos")]
+            app.add_capability(
+                CapabilityBuilder::new("macos-tray-panel")
+                    .local(false)
+                    .window("tray-panel")
+                    .remote(format!("{origin}/*"))
+                    .permission("allow-tray-panel"),
+            )?;
 
             let allowed_port = port;
             let shell_handle = handle.clone();

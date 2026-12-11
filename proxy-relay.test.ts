@@ -1,12 +1,14 @@
 import { test, expect } from "bun:test";
 import net from "node:net";
+import { networkInterfaces } from "node:os";
+import { checkProxy } from "./proxy-check.ts";
 import { startProxyRelay } from "./proxy-relay.ts";
 
 const EXPECTED_AUTH = "Basic " + Buffer.from("puser:ppass").toString("base64");
 
 /** A fake upstream proxy that requires Proxy-Authorization. Records the auth it saw. CONNECT with the
  *  right auth → 200 then echo; plain HTTP with the right auth → a fixed 200 body; wrong/no auth → 407. */
-function fakeUpstream(requireAuth = true): Promise<{ port: number; close(): void; lastAuth(): string | null; connectCount(): number }> {
+function fakeUpstream(requireAuth = true, body = "hi", host = "127.0.0.1"): Promise<{ port: number; close(): void; lastAuth(): string | null; connectCount(): number }> {
   let lastAuth: string | null = null;
   let connects = 0;
   const server = net.createServer((sock) => {
@@ -27,14 +29,14 @@ function fakeUpstream(requireAuth = true): Promise<{ port: number; close(): void
         sock.write("HTTP/1.1 200 Connection established\r\n\r\n");
         sock.on("data", (d) => sock.write(d)); // echo tunnel bytes
       } else {
-        sock.end("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi");
+        sock.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
       }
     };
     sock.on("data", onData);
     sock.on("error", () => sock.destroy());
   });
   return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, host, () => {
       const port = (server.address() as net.AddressInfo).port;
       resolve({ port, close: () => server.close(), lastAuth: () => lastAuth, connectCount: () => connects });
     });
@@ -135,6 +137,8 @@ function stalledUpstream(): Promise<{
   const accepted = new Promise<net.Socket>((resolve) => { accept = resolve; });
   const server = net.createServer((socket) => {
     socket.on("error", () => socket.destroy());
+    // Read and drop the request: a socket that is never read may not notice the relay closing it.
+    socket.resume();
     accept(socket);
   });
   return new Promise((resolve) => {
@@ -327,3 +331,162 @@ test("relay.close destroys accepted clients and upstream sockets, not only the l
   await Promise.all([clientClosed, upstreamClosed]);
   up.close();
 });
+
+/** Proxy software on this computer (v2rayN, Clash, ...): an HTTP CONNECT proxy. It sends every
+ *  tunnel to `upstreamPort` on loopback, as if only it could reach the upstream proxy. */
+function fakeProxySoftware(upstreamPort: number, refuse = false): Promise<{
+  proxy: { host: string; port: number; auth?: string; bypass: string[] };
+  close(): void;
+  heads(): string[];
+}> {
+  const heads: string[] = [];
+  const server = net.createServer((sock) => {
+    sock.on("error", () => sock.destroy());
+    sock.once("data", (chunk: Buffer) => {
+      heads.push(chunk.toString("latin1"));
+      if (refuse) { sock.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+      const out = net.connect({ host: "127.0.0.1", port: upstreamPort }, () => {
+        sock.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        sock.pipe(out);
+        out.pipe(sock);
+      });
+      out.on("error", () => sock.destroy());
+      sock.on("close", () => out.destroy());
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({
+      proxy: { host: "127.0.0.1", port: (server.address() as net.AddressInfo).port, bypass: [] },
+      close: () => server.close(),
+      heads: () => [...heads],
+    }));
+  });
+}
+
+const CONNECT_EXAMPLE = "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n";
+
+test("an HTTP upstream that cannot be reached directly is reached through the proxy software", async () => {
+  const up = await fakeUpstream();
+  const hop = await fakeProxySoftware(up.port);
+  const relay = await startProxyRelay(
+    { host: "http-upstream.invalid", port: 8080, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ ...hop.proxy, auth: "local%40user:p%3Ass" }) },
+  );
+  const tunnel = await clientExchange(relay.port, CONNECT_EXAMPLE, undefined, "ping");
+  expect(tunnel).toContain("200 Connection established");
+  expect(tunnel).toContain("ping");
+  expect(up.lastAuth()).toBe(EXPECTED_AUTH);
+  expect(hop.heads()[0]).toStartWith("CONNECT http-upstream.invalid:8080 HTTP/1.1\r\n");
+  expect(hop.heads()[0]).toContain(`Proxy-Authorization: Basic ${Buffer.from("local@user:p:ss").toString("base64")}\r\n`);
+
+  const plain = await clientExchange(relay.port, "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n");
+  expect(plain).toContain("200 OK");
+  expect(plain).toContain("hi");
+  expect(hop.heads()).toHaveLength(2);
+  relay.close();
+  hop.close();
+  up.close();
+});
+
+test("a SOCKS5 upstream that cannot be reached directly is reached through the proxy software", async () => {
+  const up = await fakeSocksUpstream();
+  const hop = await fakeProxySoftware(up.port);
+  const relay = await startProxyRelay(
+    { type: "socks5", host: "socks-upstream.invalid", port: 1080, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => hop.proxy },
+  );
+  const tunnel = await clientExchange(relay.port, CONNECT_EXAMPLE, undefined, "ping");
+  expect(tunnel).toContain("200 Connection established");
+  expect(tunnel).toContain("ping");
+  const plain = await clientExchange(relay.port, "GET http://example.com/path HTTP/1.1\r\nHost: example.com\r\n\r\n");
+  expect(plain).toContain("hi");
+  expect(up.targets()).toEqual(["example.com:443", "example.com:80"]);
+  expect(hop.heads().every((head) => head.startsWith("CONNECT socks-upstream.invalid:1080 "))).toBe(true);
+  relay.close();
+  hop.close();
+  up.close();
+});
+
+test("the proxy check uses the same route through the proxy software", async () => {
+  const up = await fakeUpstream(true, JSON.stringify({ ip: "203.0.113.9" }));
+  const hop = await fakeProxySoftware(up.port);
+  const result = await checkProxy(
+    { type: "http", host: "check-upstream.invalid", port: "8080", user: "puser", pass: "ppass" },
+    {
+      endpoints: ["http://egress.invalid/ip"],
+      direct: { ip: "198.51.100.10" },
+      relayFactory: (upstream, options) => startProxyRelay(upstream, { ...options, detectSystemProxy: () => hop.proxy }),
+    },
+  );
+  expect(result).toMatchObject({ status: "working", successes: 3, ip: "203.0.113.9" });
+  hop.close();
+  up.close();
+});
+
+test("a failed route through the proxy software opens no tunnel and reaches nothing else", async () => {
+  const up = await fakeUpstream();
+  const hop = await fakeProxySoftware(up.port, true);
+  const logs: string[] = [];
+  const relay = await startProxyRelay(
+    { host: "closed-upstream.invalid", port: 8080, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => hop.proxy, log: (message) => logs.push(message) },
+  );
+  expect(await clientExchange(relay.port, CONNECT_EXAMPLE)).toBe("");
+  expect(await clientExchange(relay.port, "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")).toBe("");
+  expect(up.lastAuth()).toBeNull();
+  expect(up.connectCount()).toBe(0);
+  // The check must not read the proxy software's refusal as the upstream proxy's login failure.
+  expect(logs.join("\n")).not.toMatch(/\b40[37]\b|auth/i);
+  relay.close();
+  hop.close();
+  up.close();
+});
+
+test("a loopback or bypass-listed upstream never goes through the proxy software", async () => {
+  const up = await fakeUpstream();
+  const hop = await fakeProxySoftware(up.port);
+  const loopback = await startProxyRelay(
+    { host: "127.0.0.1", port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => hop.proxy },
+  );
+  expect(await clientExchange(loopback.port, CONNECT_EXAMPLE, undefined, "ping")).toContain("ping");
+  const bypassed = await startProxyRelay(
+    { host: "bypassed-upstream.invalid", port: 8080, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => ({ ...hop.proxy, bypass: ["*.invalid"] }) },
+  );
+  expect(await clientExchange(bypassed.port, CONNECT_EXAMPLE)).toBe("");
+  expect(hop.heads()).toEqual([]);
+  loopback.close();
+  bypassed.close();
+  hop.close();
+  up.close();
+});
+
+const lanAddress = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
+
+test.skipIf(!lanAddress)("an upstream that answers directly stays direct; one that hangs up unanswered moves to the proxy software", async () => {
+  const up = await fakeUpstream(true, "hi", "0.0.0.0");
+  const hop = await fakeProxySoftware(up.port);
+  const direct = await startProxyRelay(
+    { host: lanAddress!, port: up.port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => hop.proxy },
+  );
+  expect(await clientExchange(direct.port, CONNECT_EXAMPLE, undefined, "ping")).toContain("ping");
+  expect(hop.heads()).toEqual([]);
+
+  // Accepts the connection and closes it without an answer, as a filtered network does.
+  const filtered = net.createServer((sock) => sock.destroy());
+  await new Promise<void>((resolve) => filtered.listen(0, "0.0.0.0", resolve));
+  const relay = await startProxyRelay(
+    { host: lanAddress!, port: (filtered.address() as net.AddressInfo).port, user: "puser", pass: "ppass" },
+    { detectSystemProxy: () => hop.proxy },
+  );
+  expect(await clientExchange(relay.port, CONNECT_EXAMPLE)).toBe("");
+  expect(await clientExchange(relay.port, CONNECT_EXAMPLE, undefined, "ping")).toContain("ping");
+  expect(hop.heads()).toHaveLength(1);
+  direct.close();
+  relay.close();
+  filtered.close();
+  hop.close();
+  up.close();
+}, 15_000);

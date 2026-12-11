@@ -6,10 +6,12 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, win32 } from "node:path";
+import { runCurlDirectFirst } from "./system-proxy.ts";
 
 /** A program in Windows' System32 folder by full path, so it starts even when PATH has no System32. */
 export function windowsSystemTool(name: string): string {
@@ -53,6 +55,33 @@ export async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
+const fileHashes = new Map<string, { identity: string; sha256: string }>();
+
+function fileIdentity(path: string): { identity: string; ctimeMs: number } {
+  const stat = statSync(path);
+  return { identity: [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":"), ctimeMs: stat.ctimeMs };
+}
+
+/**
+ * sha256File, read again only when the file's identity changes: path, device and inode, size,
+ * mtime and ctime. A replaced file gets a new inode; any write in place updates ctime, which
+ * programs cannot set back. A file changed in the last 2 s is not remembered, because a second
+ * write in the same timestamp tick could keep the identity.
+ */
+export async function sha256FileCached(path: string, hashFile = sha256File): Promise<string> {
+  const before = fileIdentity(path);
+  const known = fileHashes.get(path);
+  if (known?.identity === before.identity) return known.sha256;
+  const startedAt = Date.now();
+  const sha256 = await hashFile(path);
+  if (fileIdentity(path).identity === before.identity && startedAt - before.ctimeMs >= 2000) {
+    fileHashes.set(path, { identity: before.identity, sha256 });
+  } else {
+    fileHashes.delete(path);
+  }
+  return sha256;
+}
+
 // Antivirus can briefly hold freshly extracted files open, so Windows refuses the rename.
 export async function renameWhenUnlocked(from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -77,18 +106,22 @@ async function preparePinnedWindowsArchive(cacheDir: string): Promise<void> {
     let downloaded = false;
     for (const url of WINDOWS_ARCHIVE_URLS) {
       try {
-        const download = Bun.spawn([
-          windowsSystemTool("curl.exe"),
-          "--fail",
-          "--location",
-          "--retry",
-          "2",
-          "--retry-all-errors",
-          "--output",
-          archivePath,
-          url,
-        ], { stdout: "inherit", stderr: "inherit" });
-        if (await download.exited === 0 &&
+        const exitCode = await runCurlDirectFirst(url, async (routingArgs) => {
+          const download = Bun.spawn([
+            windowsSystemTool("curl.exe"),
+            "--fail",
+            "--location",
+            "--retry",
+            "2",
+            "--retry-all-errors",
+            ...routingArgs,
+            "--output",
+            archivePath,
+            url,
+          ], { stdout: "inherit", stderr: "inherit" });
+          return download.exited;
+        });
+        if (exitCode === 0 &&
           await sha256File(archivePath) === CLOAKBROWSER_WINDOWS_X64_ARCHIVE_SHA256) {
           downloaded = true;
           break;
