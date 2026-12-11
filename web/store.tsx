@@ -1080,9 +1080,11 @@ function OwnedProxies({ orders, pendingPurchases, catalog, owner, selectedProfil
     } finally { setBusy(null); }
   };
   const empty = !orders.length && !pendingPurchases.length;
+  // Orders from a linked NobleProxy account are renewed on nobleproxy.com, not from the balance.
+  const paidFromBalance = !orders.length || orders.some((order) => order.source !== "nobleproxy-account");
   return <section className="tools-panel store-orders" aria-labelledby="store-orders-title">
     <div className="store-section-head">
-      <div><h3 id="store-orders-title">{t("My proxies")}</h3><p>{t("Renewals are paid from your balance.")}</p></div>
+      <div><h3 id="store-orders-title">{t("My proxies")}</h3>{paidFromBalance && <p>{t("Renewals are paid from your balance.")}</p>}</div>
       <div className="proxy-actions">
         <button type="button" className="iconbtn" aria-label={t("Refresh")} title={t("Refresh")} onClick={() => void onReload()}><Glyph name="refresh" /></button>
         {owner && <ManageOnNobleProxy />}
@@ -1103,11 +1105,12 @@ function OwnedProxies({ orders, pendingPurchases, catalog, owner, selectedProfil
             {purchase.status === "needs_review" ? t("Being checked by support") : t("Processing…")}</span>
         </div>
       </li>)}
-      {orders.map((order) => <li className="store-order" key={order.id}>
+      {orders.map((order) => { const account = order.source === "nobleproxy-account"; return <li className="store-order" key={order.id}>
         <div className="store-order-head">
           <div><strong>{t("{count} × {type}", { count: order.quantity, type: label(order.type) })}</strong>
-            <small>{country(order.type, order.country)} · {t("Expires {date}", { date: date(order.expiresAt) })}</small></div>
-          {owner
+            {account && <span className="store-order-source">{t("From your NobleProxy account")}</span>}
+            <small>{[order.label, country(order.type, order.country), order.expiresAt == null ? null : t("Expires {date}", { date: date(order.expiresAt) })].filter(Boolean).join(" · ")}</small></div>
+          {account ? null : owner
             ? <label className="store-switch"><input type="checkbox" role="switch" checked={order.autoRenew} disabled={busy === order.id} onChange={() => void toggle(order)} /><span>{t("Auto-renew")}</span></label>
             : <span className="tools-hint">{order.autoRenew ? t("Auto-renew is on") : t("Auto-renew is off")}</span>}
         </div>
@@ -1116,7 +1119,7 @@ function OwnedProxies({ orders, pendingPurchases, catalog, owner, selectedProfil
           <ProxyList proxies={order.proxies} countryLabel={(code) => country(order.type, code)} />
           {owner && order.proxies.length > 0 && <ProxyAssign proxies={order.proxies} selectedProfileIds={selectedProfileIds} onProfilesChanged={onProfilesChanged} />}
         </details>
-      </li>)}
+      </li>; })}
     </ul>}
   </section>;
 }

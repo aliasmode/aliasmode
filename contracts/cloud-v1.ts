@@ -857,11 +857,18 @@ export interface CloudProxyOrder {
   type: string;
   country: string;
   quantity: number;
-  expiresAt: number;
+  /** null only on a NobleProxy account order with no end date. */
+  expiresAt: number | null;
   autoRenew: boolean;
   renewalStatus: ProxyRenewalStatus;
   renewalFailure: ProxyRenewalFailure | null;
   proxies: CloudPurchasedProxy[];
+  /** Set on orders the user bought on nobleproxy.com with a NobleProxy account linked to this workspace. They are
+      read live from NobleProxy and are managed and renewed there: AliasMode cannot change their auto-renew.
+      Absent on orders bought in AliasMode. */
+  source?: "nobleproxy-account";
+  /** The order name on NobleProxy, on account orders only. */
+  label?: string | null;
 }
 
 export interface ProxyPurchaseResponse {

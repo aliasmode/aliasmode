@@ -415,6 +415,10 @@ button.proxy-referral { width: 100%; font: inherit; text-align: left; cursor: po
 .store-order-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .store-order-head strong { font-size: 13px; font-weight: 600; }
 .store-order-head small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.store-order-source {
+  margin-left: 8px; padding: 1px 6px; color: var(--accent-ink); background: var(--accent-soft);
+  border-radius: var(--r-xs); font-size: 10px; font-weight: 600; white-space: nowrap; vertical-align: 1px;
+}
 .store-order-details summary { width: max-content; color: var(--accent-ink); font-size: 12.5px; font-weight: 550; cursor: pointer; }
 .store-order-details[open] summary { margin-bottom: 10px; }
 .store-order-details .store-assign { margin-top: 12px; }
