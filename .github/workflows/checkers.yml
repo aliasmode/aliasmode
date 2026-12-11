@@ -1,0 +1,74 @@
+name: Checkers
+
+# Throwaway (r2 gates, 2026-12-11): scripts/gates/checkers.mjs on GitHub Windows runners. The run spec is
+# scripts/gates/checkers-spec.json. Results leave the runner only encrypted with GATES_LAB_KEY
+# (bun scripts/gates/lab.mjs open checkers-windows.enc <dir>).
+on:
+  push:
+    branches: [gates/r2-checkers]
+
+permissions:
+  contents: read
+
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.spec.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/gates/checkers-spec.json
+          sparse-checkout-cone-mode: false
+      - id: spec
+        run: echo "matrix=$(jq -c '.parts' scripts/gates/checkers-spec.json)" >> "$GITHUB_OUTPUT"
+  checkers:
+    needs: spec
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.spec.outputs.matrix) }}
+    runs-on: windows-latest
+    timeout-minutes: 200
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      FIREFOX_VERSION: 159.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.21
+      - run: bun install --frozen-lockfile
+      - name: Stock Firefox
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\firefox-$env:FIREFOX_VERSION"
+          Invoke-WebRequest "https://ftp.mozilla.org/pub/firefox/releases/$env:FIREFOX_VERSION/win64/en-US/Firefox%20Setup%20$env:FIREFOX_VERSION.exe" -OutFile "$env:RUNNER_TEMP\ff.exe"
+          7z x "$env:RUNNER_TEMP\ff.exe" "-o$dir" -y | Out-Null
+          "FIREFOX_BIN=$dir\core\firefox.exe" >> $env:GITHUB_ENV
+      - name: Time zone of the runner's address
+        shell: pwsh
+        run: |
+          $tz = (curl.exe -fsS https://ipinfo.io/timezone).Trim()
+          $id = $null
+          if ([System.TimeZoneInfo]::TryConvertIanaIdToWindowsId($tz, [ref]$id)) { Set-TimeZone -Id $id } else { "no Windows zone for the address's zone" }
+      - name: Checkers
+        shell: bash
+        timeout-minutes: 170
+        run: |
+          out="results/checkers-windows"; mkdir -p "$out"
+          set +e
+          bun scripts/gates/checkers.mjs "${{ matrix.engine }}" windows --targets "${{ matrix.targets }}" --out "$out" >"$out/log.txt" 2>&1
+          code=$?
+          tail -n 1 "$out/log.txt" | sed 's#: .*#: done#'
+          exit $code
+      - name: Seal results
+        if: always() && env.GATES_LAB_KEY != ''
+        shell: bash
+        run: rm -rf results/checkers-windows/work; bun scripts/gates/lab.mjs seal "results/checkers-windows" "checkers-windows.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkers-windows-${{ matrix.part }}
+          path: checkers-windows.enc
+          if-no-files-found: warn
