@@ -1,11 +1,11 @@
 name: Checkers
 
-# Throwaway (r2 gates, 2026-12-11): scripts/gates/checkers.mjs on GitHub Windows runners. The run spec is
+# Throwaway (Chromium 160 gates, 2026-12-11): scripts/gates/checkers.mjs on GitHub Windows runners. The run spec is
 # scripts/gates/checkers-spec.json. Results leave the runner only encrypted with GATES_LAB_KEY
 # (bun scripts/gates/lab.mjs open checkers-windows.enc <dir>).
 on:
   push:
-    branches: [gates/r2-checkers]
+    branches: [gates/c160-checkers]
 
 permissions:
   contents: read
@@ -46,6 +46,14 @@ jobs:
           Invoke-WebRequest "https://ftp.mozilla.org/pub/firefox/releases/$env:FIREFOX_VERSION/win64/en-US/Firefox%20Setup%20$env:FIREFOX_VERSION.exe" -OutFile "$env:RUNNER_TEMP\ff.exe"
           7z x "$env:RUNNER_TEMP\ff.exe" "-o$dir" -y | Out-Null
           "FIREFOX_BIN=$dir\core\firefox.exe" >> $env:GITHUB_ENV
+      - name: Stock Chrome beta
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://dl.google.com/dl/chrome/install/beta/googlechromebetastandaloneenterprise64.msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
+          Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
+          $exe = "C:\Program Files\Google\Chrome Beta\Application\chrome.exe"
+          "Chrome beta $((Get-Item $exe).VersionInfo.ProductVersion)"
+          "CHROME_BIN=$exe" >> $env:GITHUB_ENV
       - name: Time zone of the runner's address
         shell: pwsh
         run: |
