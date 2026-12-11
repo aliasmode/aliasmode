@@ -36,6 +36,8 @@ export interface StartFirefoxOwnerInput {
   config: Record<string, JsonValue>;
   /** Preferences the engine applies at startup (CAMOU_PREFS_n). */
   prefs?: Record<string, JsonValue>;
+  /** The browser's FONTCONFIG_FILE on Linux: the profile's text bucket (real-variation.ts). */
+  fontconfigFile?: string;
   proxy?: { server: string; username?: string; password?: string; bypass?: string };
   headless?: boolean;
   args?: string[];

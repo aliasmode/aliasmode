@@ -13,6 +13,7 @@ const firefoxLaunchConfig = (...args: Parameters<typeof launchConfigFor>) => {
 };
 let HOST: NodeJS.Platform = "win32";
 import { FIREFOX_FONT_PACKS, firefoxFontPackPrefs, type FirefoxFontPack } from "./firefox-fonts.ts";
+import { firefoxTextBucketPrefs, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { Launcher, BrowserLaunchError, decodeMozLz4, type HostProcessSnapshot, type LauncherOptions } from "./launcher.ts";
 import { FirefoxOwnerError } from "./firefox-runtime.ts";
 import { profileGeolocation } from "./geoip.ts";
@@ -46,6 +47,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
   let launches = 0;
   let receivedConfig: unknown;
   let receivedPrefs: unknown;
+  let receivedFontconfig: string | undefined;
   let startupPreferences = "";
   let browserExecutable = "/fake/firefox.exe";
   let ownerExecutable = "node";
@@ -81,6 +83,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
         expect(store.getLaunch(profile.id)?.firefoxOwner?.generation).toBe(reservation.generation);
         receivedConfig = args.config;
         receivedPrefs = args.prefs;
+        receivedFontconfig = args.fontconfigFile;
         startupPreferences = readFileSync(join(args.userDataDir, "user.js"), "utf8");
         ownerAlive = true;
         await hooks?.onSpawn?.({ ...reservation, pid: 201, browserPid: 0 });
@@ -108,6 +111,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
     // The ports differ at each launch (the relay's), so tests of the rest of the config see it without them.
     config: () => { const { "aliasmode:closedLoopbackPorts": _ports, ...rest } = receivedConfig as Record<string, unknown>; return rest; },
     closedPorts: () => (receivedConfig as Record<string, unknown>)["aliasmode:closedLoopbackPorts"], prefs: () => receivedPrefs,
+    fontconfigFile: () => receivedFontconfig,
     startupPreferences: () => startupPreferences, navigated, fontPacks,
     failFontPacks: (error?: Error) => { fontPackFailure = error; },
     setProcessPaths: (browser: string, owner: string) => {
@@ -1017,3 +1021,46 @@ test("a Local Firefox on macOS stops after its last window closes, and a window 
     if (comesBack) await launcher.stop(f.profile.id);
   }
 }, 30_000);
+
+test("on a computer that draws in software, Firefox shows the host's renderer, draws without noise and gets the profile's text bucket", async () => {
+  for (const hostPlatform of ["linux", "win32"] as const) {
+    const f = fixture(hostPlatform);
+    const os = hostPersonaOs(hostPlatform);
+    const profile: Profile = {
+      ...f.profile, platformOs: os,
+      firefox: { ...f.profile.firefox!, config: { ...f.profile.firefox!.config, ...graphicsIdentity(os, 7) } },
+    };
+    f.store.upsertProfile(profile);
+    const probed: string[] = [];
+    const launcher = new Launcher({ ...f.options, softwareRendering: async (kind, executable) => { probed.push(`${kind} ${executable}`); return true; } });
+    await launcher.start(profile.id);
+    expect(probed).toEqual(["firefox /fake/firefox.exe"]);
+    expect(Object.keys(f.config()).filter((key) => /^webGl2?:/.test(key))).toEqual([]);
+    expect(f.config()["aliasmode:canvasSeed"]).toBe(0);
+    const bucket = textBucket(profile.fingerprintSeed, os)!;
+    if (hostPlatform === "linux") {
+      expect(f.fontconfigFile()).toEndWith(`${bucket.id}.conf`);
+      expect(readFileSync(f.fontconfigFile()!, "utf8")).toBe(textBucketFontconfig(bucket, process.env.FONTCONFIG_FILE || undefined));
+      expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, hostPlatform, "x64") });
+    } else {
+      expect(f.fontconfigFile()).toBeUndefined();
+      expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, hostPlatform, "x64"), ...firefoxTextBucketPrefs(bucket) });
+    }
+  }
+});
+
+test("a GPU, an unknown answer or another OS's persona keeps the Firefox launch as before", async () => {
+  for (const [hostPlatform, os, software] of [["linux", "linux", false], ["linux", "linux", undefined], ["linux", "windows", true]] as const) {
+    const f = fixture(hostPlatform);
+    const profile: Profile = {
+      ...f.profile, platformOs: os,
+      firefox: { ...f.profile.firefox!, config: { ...f.profile.firefox!.config, ...graphicsIdentity(os, 7) } },
+    };
+    f.store.upsertProfile(profile);
+    const launcher = new Launcher({ ...f.options, softwareRendering: async () => software });
+    await launcher.start(profile.id);
+    expect(f.config()["webGl:renderer"]).toBe(graphicsIdentity(os, 7)["webGl:renderer"]);
+    expect(f.config()["aliasmode:canvasSeed"]).not.toBe(0);
+    expect(f.fontconfigFile()).toBeUndefined();
+  }
+});

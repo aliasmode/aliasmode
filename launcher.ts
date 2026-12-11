@@ -67,6 +67,8 @@ import {
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
 import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
+import { chromiumTextBucketArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
+import type { EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
   ALIASMODE_CHROMIUM_HOST_SCALE,
@@ -526,6 +528,8 @@ export interface LauncherOptions {
   ensureDownloadedCloakBrowser?: (root: string) => Promise<string>;
   /** True when Linux blocks the user namespace of Chrome's sandbox (see linuxChromiumSandboxBlocked). */
   chromiumSandboxBlocked?: () => boolean;
+  /** Whether the engine draws in software on this computer (software-host.ts softwareRendering). Unknown by default. */
+  softwareRendering?: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
   /** The GPU vendor of this Intel Mac. Read once from system_profiler by default. */
   macGraphicsVendor?: () => Promise<MacGraphicsVendor | undefined>;
   /** Installs a Firefox font pack under the runtimes root. Returns the folder of its fonts. */
@@ -914,6 +918,7 @@ export class Launcher {
   private runtimePrefetches = new Set<string>();
   private runtimesPruned = false;
   private chromiumSandboxBlockedFn: () => boolean;
+  private softwareRenderingFn: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
   private macGraphicsVendorFn: () => Promise<MacGraphicsVendor | undefined>;
   private ensureFirefoxFontPackFn: (root: string, pack: FirefoxFontPack) => Promise<string>;
   /** Packs whose background download failed in this run; a launch still retries them. */
@@ -1040,6 +1045,7 @@ export class Launcher {
     this.ensureDownloadedCloakBrowserFn = opts.ensureDownloadedCloakBrowser
       ?? ((root) => ensureCloakBrowser(root, this.hostPlatform, this.hostArch));
     this.chromiumSandboxBlockedFn = opts.chromiumSandboxBlocked ?? (() => false);
+    this.softwareRenderingFn = opts.softwareRendering ?? (async () => undefined);
     let macGraphicsVendor: Promise<MacGraphicsVendor | undefined> | undefined;
     this.macGraphicsVendorFn = opts.macGraphicsVendor ?? (() => macGraphicsVendor ??= readMacGraphicsVendor());
     this.ensureFirefoxFontPackFn = opts.ensureFirefoxFontPack ?? ((root, pack) => ensureFirefoxFontPack(root, pack));
@@ -1141,6 +1147,25 @@ export class Launcher {
     const persona = profile.platformOs || platformFromUA(profile.ua);
     return this.hostPlatform === "linux" && supportsChromium155Host(this.hostPlatform, this.hostArch) && profile.chromiumRuntime
       && persona === "windows" ? FIREFOX_FONT_PACKS.windows : undefined;
+  }
+
+  /**
+   * Whether this launch runs on a computer that draws in software, for a persona of this computer's
+   * Windows or Linux: it then shows the true software renderer and the profile's text bucket, with no
+   * noise (software-host.ts, real-variation.ts). Another OS's persona keeps its identity.
+   */
+  private async softwareHost(profile: Profile, kind: EngineKind, executable: string): Promise<boolean> {
+    const hostOs = hostPersonaOs(this.hostPlatform);
+    if (hostOs === "macos") return false;
+    const persona = kind === "firefox" ? firefoxPersonaOs(profile) : profile.chromiumRuntime && (profile.platformOs || platformFromUA(profile.ua));
+    if (persona !== hostOs) return false;
+    return await this.softwareRenderingFn(kind, executable, hostOs) === true;
+  }
+
+  /** The FONTCONFIG_FILE of a Linux profile's text bucket on a computer that draws in software. */
+  private textBucketFontconfig(profile: Profile): string | undefined {
+    return writeTextBucketFontconfig(join(this.chromiumRuntimeRoot, "text-buckets"), textBucket(profile.fingerprintSeed, "linux"),
+      process.env.FONTCONFIG_FILE || undefined);
   }
 
   /** Install the profile's font pack, waiting for the download when no prefetch did it. */
@@ -1486,6 +1511,7 @@ export class Launcher {
     webRtcIp?: string,
     keepAlive = false,
     geolocation?: ProfileGeolocation,
+    softwareHost = false,
   ): string[] {
     const { chromeArgs } = splitLaunchUrls(launchArgs);
     const forwardedArgs = validateForwardedLaunchArgs(chromeArgs);
@@ -1520,7 +1546,9 @@ export class Launcher {
       // and across thousands of Cloud profiles that reached 166 GB on one operator's
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
-      ...deriveFingerprintFlags(screen),
+      ...deriveFingerprintFlags(screen, undefined, softwareHost),
+      // On a computer that draws in software, the profile's Windows text bucket (real-variation.ts).
+      ...(softwareHost && this.hostPlatform === "win32" ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : []),
       // Only profiles made with the engine's second media device table; the rest keep their devices.
       ...chromiumMediaArgs(profile, this.hostPlatform),
     ];
@@ -1539,6 +1567,11 @@ export class Launcher {
     // sessions. Chromium 155 then shows no card at all. With the blocklist ignored, it shows the
     // card that the profile seed selects, with WebGL 2 and WebGPU to match.
     if (this.hostPlatform === "win32" && profile.chromiumRuntime) args.push("--ignore-gpu-blocklist");
+    // On the Basic Render Driver stock Chrome has WebGL but draws 2D canvas on the CPU; without the
+    // blocklist the engine would draw it on the GPU, with other pixels (measured 2026-12-11).
+    if (this.hostPlatform === "win32" && profile.chromiumRuntime && softwareHost) {
+      args.push("--disable-accelerated-2d-canvas", "--disable-gpu-rasterization");
+    }
     // Chromium 155 draws pages at this scale. Without it, Windows stretches pages drawn at 100%
     // on a 125% or 150% display and they look blurry. A build without the host-scale patch
     // still draws at the profile's 100%, so it gets 1.
@@ -1619,6 +1652,9 @@ export class Launcher {
     const disableFeatures = "--disable-features=";
     if (profile.chromiumRuntime) {
       const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials"];
+      // Stock Chrome on a Linux computer that draws in software has no WebGL: it no longer falls back
+      // to SwiftShader for pages. The engine keeps that fallback unless this feature is off.
+      if (softwareHost && this.hostPlatform === "linux") features.push("AllowSwiftShaderFallback");
       for (const arg of forwardedArgs) if (arg.startsWith(disableFeatures)) features.push(arg.slice(disableFeatures.length));
       args.push(`${disableFeatures}${features.join(",")}`);
       // A Google web login also signs Chromium 155 itself in (Dice). The build has no OAuth client,
@@ -2179,7 +2215,7 @@ export class Launcher {
     const geolocation = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform) ? this.exitGeolocation(profile, exit) : undefined;
     // Without the fonts of its OS, the browser shows this computer's fonts in place of them.
     const fontPack = this.fontPack(profile);
-    const fontconfigFile = fontPack
+    let fontconfigFile = fontPack
       ? chromiumFontconfigFile(await this.installFontPack(fontPack), process.env.FONTCONFIG_FILE || undefined)
       : undefined;
 
@@ -2193,6 +2229,8 @@ export class Launcher {
       throw new BrowserLaunchError("binary_verification");
     }
     const launchBinaryPath = verifiedBinary.path;
+    const softwareHost = await this.softwareHost(profile, "chromium", launchBinaryPath);
+    if (softwareHost && this.hostPlatform === "linux") fontconfigFile = this.textBucketFontconfig(profile);
 
     const userDataDir = this.userDataDir(profileId);
     const existingUserDataDir = existsSync(userDataDir);
@@ -2300,6 +2338,7 @@ export class Launcher {
       }
       const args = this.buildArgs(
         profile, port, userDataDir, chromeArgs, relayPort, headless, restoreLastSession, webRtcIp, opts.keepAliveWithoutWindows, geolocation,
+        softwareHost,
       );
       this.log(`launching ${profileId} on port ${port} (seed ${profile.fingerprintSeed})`);
       launchStartedAt = Date.now();
@@ -2682,6 +2721,7 @@ export class Launcher {
     let binary: { path: string; sha256: string };
     try { binary = await this.verifyConfiguredBinary(true, "firefox"); }
     catch { throw new BrowserLaunchError("binary_verification"); }
+    const softwareHost = await this.softwareHost(profile, "firefox", binary.path);
     await this.cacheClears.get(profileId);
     // A profile of another OS never opens without that OS's fonts: it would show this
     // computer's font list. The first open waits for the download when no prefetch did it.
@@ -2761,10 +2801,13 @@ export class Launcher {
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,
         config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit),
-          this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform)),
+          this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform), softwareHost),
+        // On a computer that draws in software, the profile's text bucket (real-variation.ts).
+        ...(softwareHost && this.hostPlatform === "linux" ? { fontconfigFile: this.textBucketFontconfig(profile) } : {}),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),
+          ...(softwareHost && this.hostPlatform === "win32" ? firefoxTextBucketPrefs(textBucket(profile.fingerprintSeed, "windows")) : {}),
           // Firefox outlives its last window on macOS anyway; elsewhere the engine keeps running for this pref.
           ...(opts.keepAliveWithoutWindows && this.hostPlatform !== "darwin" ? { "aliasmode.keepAliveWithoutWindows": true } : {}),
         },

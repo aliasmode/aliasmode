@@ -315,12 +315,14 @@ export function hostPersonaOs(platform: string): PersonaOs {
  * exact shape. A value the profile stores itself is kept, unless no real desktop of its system
  * shows it (fitDesktopPersona, a macOS card that is not Apple's). On a display smaller than the
  * profile's screen the window fits `hostAvail`, the display's available area, and the screen keeps
- * its size: a window smaller than its screen is normal.
+ * its size: a window smaller than its screen is normal. On a computer that draws in software
+ * (`softwareHost`, software-host.ts) the profile shows that computer's software renderer and draws
+ * without noise, as stock Firefox there does; its text bucket comes with the launch (real-variation.ts).
  */
 export function firefoxLaunchConfig(
   profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
   hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
-  closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform),
+  closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform), softwareHost = false,
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
@@ -383,6 +385,10 @@ export function firefoxLaunchConfig(
   if (!profile.proxy) config["network:ipv4Only"] ??= true;
   fitDesktopPersona(config, os);
   fitFirefoxWindow(config, hostAvail);
+  if (softwareHost) {
+    for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
+    config["aliasmode:canvasSeed"] = 0;
+  }
   return config;
 }
 

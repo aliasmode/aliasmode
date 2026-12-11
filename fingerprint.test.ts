@@ -187,3 +187,18 @@ test("with neither, no platform flag is emitted", () => {
 test("hostPlatformOs reports one of the three CloakBrowser understands", () => {
   expect(["windows", "macos", "linux"]).toContain(hostPlatformOs());
 });
+
+test("on a computer that draws in software, AliasMode Chromium shows the host's renderer and adds no noise", () => {
+  const p = profile({ chromiumRuntime: "aliasmode", identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" } } });
+  const normal = deriveFingerprintFlags(p, 16);
+  expect(normal).toContain("--fingerprint-noise");
+  expect(normal).toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");
+  const software = deriveFingerprintFlags(p, 16, true);
+  expect(software).toContain("--fingerprint-gpu-host");
+  expect(software).not.toContain("--fingerprint-noise");
+  expect(software.some((flag) => flag.startsWith("--fingerprint-anchor"))).toBe(false);
+  // The rest of the identity is the same launch's.
+  expect(software.filter((flag) => flag !== "--fingerprint-gpu-host")).toEqual(normal.filter((flag) => flag !== "--fingerprint-noise" && !flag.startsWith("--fingerprint-anchor")));
+  // CloakBrowser keeps its flags.
+  expect(deriveFingerprintFlags(profile(), 16, true)).toEqual(deriveFingerprintFlags(profile(), 16));
+});
