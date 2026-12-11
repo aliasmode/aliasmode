@@ -325,7 +325,7 @@ test("dashboard selects browser for new profiles", () => {
   for (const hint of hints) expect(app).toContain(`t("${hint}")`);
   expect(app).not.toContain("CloakBrowser keeps the locked values");
   expect(app).not.toContain("CloakBrowser controls the other values");
-  for (const locale of ["ru-RU", "zh-CN"]) {
+  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
     const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
     expect(catalog[note]).toContain("AliasMode Chromium");
     for (const hint of hints) expect(catalog[hint]).toBeTruthy();
@@ -349,7 +349,7 @@ test("both engines offer OS choices at creation and only Chromium allows later O
   expect(settings).toContain(`{platformOs && hostOs && platformOs !== hostOs && <small>{t("${warning}")}</small>}`);
   expect(app).toContain('onPlatformOsChange={(value) => setF("platformOs", value)} hostOs={appMode?.hostOs} />');
   expect(app.match(/hostOs=\{appMode\?\.hostOs\}/g)).toHaveLength(2);
-  for (const locale of ["ru-RU", "zh-CN"]) {
+  for (const locale of ["ru-RU", "zh-CN", "zh-TW"]) {
     const catalog = JSON.parse(readFileSync(join(import.meta.dir, "web", "locales", `${locale}.json`), "utf8"));
     expect(catalog[warning]).toBeTruthy();
     expect(catalog["CloakBrowser 145 (default)"]).toContain("CloakBrowser 145");
@@ -1147,4 +1147,12 @@ test("Agent page sits under All profiles, takes selected profiles, and tops up t
   expect(agent).toContain('t("Ask the workspace owner to add funds.")');
   expect(agent).toContain('conversation.pauseReason === "credits"');
   expect(agent).toContain('t("Page content the agent reads is sent to the model you choose.")');
+});
+
+test("a full proxy string pasted into Host, Port or User fills every proxy field in New profile", () => {
+  expect(app).toContain("onPaste={onProxyFieldPaste}");
+  expect(app.match(/onPaste=\{onProxyFieldPaste\}/g)).toHaveLength(3);
+  // Only text that parses as a whole proxy is taken over; the password field never is.
+  expect(app).toContain("parsePastedProxy(pasted,");
+  expect(app).not.toMatch(/value=\{form\.pass\}[^>]*onPaste=\{onProxyFieldPaste\}/);
 });

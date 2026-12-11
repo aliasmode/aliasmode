@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   completeProfileFingerprint, createFirefoxProfileConfig, firefoxGraphicsRenderer, firefoxLaunchConfig, firefoxStartupPrefs, fitFirefoxWindow, graphicsIdentity,
-  intelMacGraphicsVendor, setFirefoxScreen,
+  hostPersonaOs, intelMacGraphicsVendor, setFirefoxScreen,
 } from "./firefox-config.ts";
 import macVoiceLists from "./firefox-data/mac-voices.json";
 import { encodePortableProfile, decodePortableProfile } from "./portable-profile.ts";
@@ -21,8 +21,9 @@ const isStrings = (value: JsonValue | undefined) => Array.isArray(value) && valu
 
 /** The engine crashes on a value of the wrong type (settings/properties.json of the 156 engine). */
 function expectEngineTypes(config: Record<string, JsonValue>) {
-  for (const key of ["aliasmode:canvasSeed", "aliasmode:textSeed"]) expect(isUint(config[key])).toBe(true);
-  expect(config["voices:blockIfNotDefined"]).toBeBoolean();
+  expect(isUint(config["aliasmode:canvasSeed"])).toBe(true);
+  expect(config).not.toHaveProperty("aliasmode:textSeed");
+  if (config.voices !== undefined) expect(config["voices:blockIfNotDefined"]).toBeBoolean();
   expect(config["mediaDevices:enabled"]).toBeBoolean();
   for (const kind of ["micros", "webcams", "speakers"]) expect(isUint(config[`mediaDevices:${kind}`])).toBe(true);
   for (const [count, list] of [["micros", "microphone"], ["webcams", "webcam"], ["speakers", "speaker"]]) {
@@ -32,31 +33,34 @@ function expectEngineTypes(config: Record<string, JsonValue>) {
       expect((values as string[]).length).toBe(config[`mediaDevices:${count}`] as number);
     }
   }
-  expect(Array.isArray(config.voices)).toBe(true);
-  for (const voice of config.voices as Record<string, JsonValue>[]) {
+  for (const voice of (config.voices ?? []) as Record<string, JsonValue>[]) {
     expect(Object.keys(voice).sort()).toEqual(["isDefault", "isLocalService", "lang", "name", "voiceUri"]);
     for (const key of ["lang", "name", "voiceUri"]) expect(voice[key]).toBeString();
     for (const key of ["isDefault", "isLocalService"]) expect(voice[key]).toBeBoolean();
   }
 }
 
+/** Voices depend on the computer's OS (a persona of the computer's own OS sends none), so these tests run as a Linux computer. */
+const onLinux = (p: Profile) => firefoxLaunchConfig(p, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "linux");
+
 test("each Firefox launch gets canvas and text seeds, voices and media devices from its profile seed, never stored, and no audio seed", () => {
   const one = profile(3983315515, { "navigator.globalPrivacyControl": true, "canvas:seed": 7, "fonts:spacing_seed": 8, "audio:seed": 9 });
   const saved = structuredClone(one.firefox);
-  const first = firefoxLaunchConfig(one);
+  const first = onLinux(one);
   expectEngineTypes(first);
+  // A Windows persona on a Linux computer gets a Windows voice list.
   expect((first.voices as JsonValue[]).length).toBeGreaterThan(0);
   expect(first["voices:blockIfNotDefined"]).toBe(true);
   expect(first["mediaDevices:enabled"]).toBe(true);
   // 156 ignores the canvas and font seeds; privacy control without its Sec-GPC header is a tell. Stock
   // Firefox renders audio the same on every OS, and an audio seed only added noise to exact signals.
-  for (const key of ["canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "aliasmode:windowLabel", "audio:seed"]) {
+  for (const key of ["canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "aliasmode:windowLabel", "aliasmode:windowBadge", "audio:seed"]) {
     expect(first).not.toHaveProperty(key);
   }
-  expect(firefoxLaunchConfig(structuredClone(one))).toEqual(first);
+  expect(onLinux(structuredClone(one))).toEqual(first);
   expect(one.firefox).toEqual(saved);
-  const other = firefoxLaunchConfig(profile(2354318635));
-  for (const key of ["aliasmode:canvasSeed", "aliasmode:textSeed"]) expect(other[key]).not.toBe(first[key]);
+  const other = onLinux(profile(2354318635));
+  expect(other["aliasmode:canvasSeed"]).not.toBe(first["aliasmode:canvasSeed"]);
 });
 
 test("a Firefox launch keeps a seed, voice list or media device set that the profile stores", () => {
@@ -66,18 +70,44 @@ test("a Firefox launch keeps a seed, voice list or media device set that the pro
 });
 
 test.each([
-  ["Win32", "de-DE", /^urn:moz-tts:sapi:Microsoft [A-Za-z]+ - German \(Germany\)\?de-DE$/],
-  ["MacIntel", "en-US", /^urn:moz-tts:osx:com\.apple\./],
-  ["Linux x86_64", "en-US", /^urn:moz-tts:speechd:[^ ]+\?[a-z]/],
-] as const)("Firefox voices and media devices follow the %s persona and %s locale", (platform, locale, uri) => {
-  const config = firefoxLaunchConfig({ ...profile(11, { "navigator.platform": platform, "navigator.language": locale }), locale });
+  ["Win32", "de-DE", /^urn:moz-tts:sapi:Microsoft [A-Za-z]+ - German \(Germany\)\?de-DE$/, "macos"],
+  ["MacIntel", "en-US", /^urn:moz-tts:osx:com\.apple\./, "windows"],
+] as const)("Firefox voices and media devices follow the %s persona and %s locale on another OS", (platform, locale, uri, host) => {
+  const config = firefoxLaunchConfig({ ...profile(11, { "navigator.platform": platform, "navigator.language": locale }), locale },
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host);
   expectEngineTypes(config);
   const voices = config.voices as Array<{ voiceUri: string; isDefault: boolean }>;
   expect(voices.some((voice) => uri.test(voice.voiceUri))).toBe(true);
+  expect(config["voices:blockIfNotDefined"]).toBe(true);
   // Stock Firefox marks the system voice of the display language as the default on macOS only.
   expect(voices.filter((voice) => voice.isDefault).map((voice) => voice.voiceUri))
     .toEqual(platform === "MacIntel" ? [expect.stringMatching(/^urn:moz-tts:osx:com\.apple\.voice\.(super-)?compact\.en-US\.Samantha$/)] : []);
-  if (platform === "Linux x86_64") expect(config["mediaDevices:microphoneLabels"]).toContainEqual(expect.stringMatching(/^Monitor of /));
+});
+
+test.each([["Win32", "windows"], ["MacIntel", "macos"], ["Linux x86_64", "linux"]] as const)(
+  "a %s persona on a %s computer sends no voice list, so the engine shows the computer's own voices", (platform, host) => {
+    const config = firefoxLaunchConfig(profile(11, { "navigator.platform": platform }), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host);
+    expectEngineTypes(config);
+    for (const key of ["voices", "voices:blockIfNotDefined", "voices:speechd"]) expect(config).not.toHaveProperty(key);
+    expect(hostPersonaOs(host === "windows" ? "win32" : host === "macos" ? "darwin" : "linux")).toBe(host);
+  });
+
+test("a Linux persona on another OS sends the speech-dispatcher voice grid of a stock Ubuntu, one release per seed", () => {
+  const launch = (seed: number, host: "windows" | "macos") => firefoxLaunchConfig(profile(seed, { "navigator.platform": "Linux x86_64" }),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host);
+  const grids = new Set<string>();
+  for (let seed = 1; seed <= 40; seed++) {
+    const config = launch(seed, seed % 2 ? "windows" : "macos");
+    expectEngineTypes(config);
+    expect(config).not.toHaveProperty("voices");
+    const grid = config["voices:speechd"] as { languages: string[][]; variants: string[] };
+    expect(grid.languages.length).toBeGreaterThan(100);
+    expect(grid.variants.length).toBeGreaterThan(100);
+    expect(grid.languages.every((entry) => entry.length === 2)).toBe(true);
+    grids.add(JSON.stringify(grid));
+    expect(config["voices:speechd"]).toEqual(launch(seed, "windows")["voices:speechd"]);
+  }
+  expect(grids.size).toBe(2);
 });
 
 test("a proxied Firefox launch shows the proxy exit IP as WebRTC's public address in its own family", () => {
@@ -109,9 +139,11 @@ test("a Firefox launch without a proxy keeps the computer's IPv6 address from pa
   expect(firefoxLaunchConfig({ ...profile(9), proxy })).not.toHaveProperty("network:ipv4Only");
 });
 
-test("a Firefox launch shows the window label in the native title and starts in the profile's language", () => {
+test("a Firefox launch shows the window label and badge and starts in the profile's language", () => {
   const german = { ...profile(5, { "locale:language": "de", "locale:region": "DE", "navigator.language": "de-DE" }), locale: "de-DE" };
-  expect(firefoxLaunchConfig(german, "Shop · #3 — ")["aliasmode:windowLabel"]).toBe("Shop · #3 — ");
+  expect(firefoxLaunchConfig(german, { text: "Shop · #3", badge: "3" })).toMatchObject({ "aliasmode:windowLabel": "Shop · #3", "aliasmode:windowBadge": "3" });
+  // A profile with no number known has a label and no badge.
+  expect(firefoxLaunchConfig(german, { text: "Shop" })).not.toHaveProperty("aliasmode:windowBadge");
   expect(firefoxStartupPrefs(german)).toEqual({
     "intl.locale.requested": "de-DE", "dom.webgpu.enabled": true, "dom.webgpu.service-workers.enabled": true, "gfx.blacklist.webgpu": 4, "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
@@ -425,7 +457,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     expect(lists.some((list) => list.length < stock.length)).toBe(true);
     for (const list of lists) {
       for (const font of kept) expect(list).toContain(font);
-      expect(list.every((font) => stock.includes(font))).toBe(true);
+      expect(list.every((font) => stock.includes(font) || (platform === "Linux x86_64" && font === "Noto Color Emoji"))).toBe(true);
     }
     expect(firefoxLaunchConfig(stocked(1, platform)).fonts).toEqual(lists[0]!);
   }
@@ -448,10 +480,14 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   for (let seed = 1; seed <= 12; seed++) {
     const own = firefoxLaunchConfig(stocked(seed, "Linux x86_64")).fonts as string[];
     const other = firefoxLaunchConfig(stocked(seed, "Linux x86_64"), undefined, "/data/runtimes/firefox-fonts/linux-1/fonts").fonts as string[];
-    expect(other).toEqual([...own, ...aliased]);
+    // Noto Color Emoji is Linux's first emoji family: named on a Linux computer, absent from the font pack.
+    expect(own).toContain("Noto Color Emoji");
+    expect(other).toEqual([...own.filter((font) => font !== "Noto Color Emoji"), ...aliased]);
     expect(own.some((font) => aliased.includes(font))).toBe(false);
     expect(other.every((font) => linuxStock.includes(font) || aliased.includes(font))).toBe(true);
   }
+  // Other OSes never name it.
+  for (const platform of ["Win32", "MacIntel"]) expect(firefoxLaunchConfig(stocked(1, platform)).fonts).not.toContain("Noto Color Emoji");
   // The stored list is unchanged, and a list the user changed is shown as stored.
   const one = stocked(5, "Win32");
   const saved = structuredClone(one.firefox!.config.fonts);
@@ -461,7 +497,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
 });
 
 test("most Windows Firefox profiles list voices beyond the stock set, macOS profiles a stock set, each the same on every launch", () => {
-  const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => firefoxLaunchConfig(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
+  const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => onLinux(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
   const windows = lists("Win32");
   const share = windows.filter((list) => list.length > Math.min(...windows.map((other) => other.length))).length / windows.length;
   expect(share).toBeGreaterThan(0.5);
@@ -470,7 +506,7 @@ test("most Windows Firefox profiles list voices beyond the stock set, macOS prof
   for (const list of lists("MacIntel")) {
     expect(list.some((voice) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri))).toBe(false);
   }
-  expect(firefoxLaunchConfig(profile(9)).voices).toEqual(firefoxLaunchConfig(profile(9)).voices!);
+  expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
 });
 
 test("a macOS profile on another computer lists only the Hiragino faces its font pack holds", () => {
@@ -604,7 +640,7 @@ test("an existing profile opens with stock Firefox's usable area and no touch po
 });
 
 test("a macOS profile lists one macOS version's stock voices in stock order, and the system voice of its locale is the default", () => {
-  const voices = (locale: string, seed: number, platform = "MacIntel") => firefoxLaunchConfig({ ...profile(seed, { "navigator.platform": platform }), locale })
+  const voices = (locale: string, seed: number, platform = "MacIntel") => onLinux({ ...profile(seed, { "navigator.platform": platform }), locale })
     .voices as Array<{ name: string; lang: string; voiceUri: string; isDefault: boolean; isLocalService: boolean }>;
   const defaults = (locale: string, seed: number, platform = "MacIntel") =>
     voices(locale, seed, platform).filter((voice) => voice.isDefault).map((voice) => `${voice.name} ${voice.lang}`);
@@ -674,4 +710,13 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
   }
   // macOS has no Lithuanian voice, so it gives none for that language.
   expect(defaults("lt-LT", 1)).toEqual([]);
+});
+
+test("a Firefox launch carries the closed loopback ports of that launch and never stores them", () => {
+  const p = profile(1, {});
+  expect(firefoxLaunchConfig(p, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "50400,9333-9999")).toMatchObject({ "aliasmode:closedLoopbackPorts": "50400,9333-9999" });
+  expect(firefoxLaunchConfig(p)).not.toHaveProperty("aliasmode:closedLoopbackPorts");
+  expect(p.firefox!.config).not.toHaveProperty("aliasmode:closedLoopbackPorts");
+  const stored = profile(1, { "aliasmode:closedLoopbackPorts": "1" });
+  expect(firefoxLaunchConfig(stored)).not.toHaveProperty("aliasmode:closedLoopbackPorts");
 });

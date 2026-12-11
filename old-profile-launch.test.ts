@@ -92,7 +92,8 @@ test("old Firefox profiles launch with an identical config", () => {
         },
       },
     });
-    return firefoxLaunchConfig(profile, `Old ${index}`, undefined, "203.0.113.9", undefined, undefined, 16);
+    return firefoxLaunchConfig(profile, { text: `Old ${index}` }, undefined, "203.0.113.9", undefined, undefined, 16, undefined, undefined, "windows");
   });
+  // Pinned to a Windows computer: the voice list depends on the computer's OS (a persona of its own OS sends none).
   expect(configs).toMatchSnapshot();
 });

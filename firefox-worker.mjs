@@ -469,6 +469,12 @@ async function run() {
       pageTargets: pageTargets(),
       hasPages: hasPages(),
     };
+    if (name === "list-tabs") {
+      const targets = pageTargets();
+      return Promise.all(context.pages().map(async (page, index) => ({
+        ...targets[index], title: await page.title().catch(() => ""),
+      })));
+    }
     if (name === "bring-to-front") {
       const pageFor = (target) => target && context.pages().find((item) => pageIds.get(item) === target.id);
       const targets = pageTargets();

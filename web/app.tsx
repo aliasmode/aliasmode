@@ -3067,6 +3067,14 @@ function App() {
       setCreateErr(error instanceof Error ? error.message : String(error));
     }
   };
+  // A full proxy string pasted into Host, Port or User fills every proxy field. Anything else pastes as usual.
+  const onProxyFieldPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text");
+    if (!/[:@\s]/.test(pasted.trim())) return;
+    try { parsePastedProxy(pasted, form.proxyType === "socks5" ? "socks5" : "http"); } catch { return; }
+    e.preventDefault();
+    applyProxyPaste(pasted);
+  };
   const checkCreateProxy = async () => {
     const generation = ++createProxyCheckGeneration.current;
     if (form.proxyType === "https") {
@@ -5466,15 +5474,15 @@ function App() {
                     </label>
                     <label className="fld grow">
                       <span>{t("Host")}</span>
-                      <input value={form.host} placeholder={t("blank = no proxy")} onChange={(e) => setF("host", e.target.value)} />
+                      <input value={form.host} placeholder={t("blank = no proxy")} onPaste={onProxyFieldPaste} onChange={(e) => setF("host", e.target.value)} />
                     </label>
                     <label className="fld port">
                       <span>{t("Port")}</span>
-                      <input value={form.port} inputMode="numeric" placeholder="8080" onChange={(e) => setF("port", e.target.value)} />
+                      <input value={form.port} inputMode="numeric" placeholder="8080" onPaste={onProxyFieldPaste} onChange={(e) => setF("port", e.target.value)} />
                     </label>
                   </div>
                   <div className="fld-row">
-                    <label className="fld grow"><span>{t("Proxy user")}</span><input value={form.user} onChange={(e) => setF("user", e.target.value)} /></label>
+                    <label className="fld grow"><span>{t("Proxy user")}</span><input value={form.user} onPaste={onProxyFieldPaste} onChange={(e) => setF("user", e.target.value)} /></label>
                     <label className="fld grow"><span>{t("Proxy pass")}</span><input type="password" value={form.pass} onChange={(e) => setF("pass", e.target.value)} /></label>
                   </div>
                   <div className="proxy-check-actions">
@@ -5629,7 +5637,11 @@ function App() {
                     </label>
                     <label className="fld grow">
                       <span>Proxy</span>
-                      <input value={editForm.proxy ?? ""} placeholder="host:port:username:password" onChange={(e) => setEF("proxy", e.target.value)} />
+                      <input value={editForm.proxy ?? ""} placeholder="host:port:username:password" onPaste={(e) => {
+                        // A pasted socks5:// or http:// address also sets the type selector; the text itself pastes as usual.
+                        const scheme = e.clipboardData.getData("text").trim().match(/^(socks5?|http)(:\/\/|\s)/i)?.[1]?.toLowerCase();
+                        if (scheme) setEF("proxyType", scheme === "http" ? "http" : "socks5");
+                      }} onChange={(e) => setEF("proxy", e.target.value)} />
                       <small>{t("Leave blank to launch on a direct connection.")}</small>
                     </label>
                   </div>

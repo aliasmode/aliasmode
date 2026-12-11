@@ -37,3 +37,13 @@ test("proxy paste supports bracketed IPv6 and rejects malformed input", () => {
   expect(() => parsePastedProxy("proxy.example:not-a-port:user:pass", "http")).toThrow("invalid proxy port");
   expect(() => parsePastedProxy("https://u:p@proxy.example:8443", "http")).toThrow("unsupported proxy type");
 });
+
+test("proxy paste accepts the other common formats the server accepts", () => {
+  const expected = { type: "http" as const, host: "1.2.3.4", port: "8080", user: "user", pass: "pa:ss" };
+  expect(parsePastedProxy("user:pa:ss@1.2.3.4:8080", "http")).toEqual(expected);
+  expect(parsePastedProxy("1.2.3.4 8080 user pa:ss", "http")).toEqual(expected);
+  expect(parsePastedProxy("1.2.3.4:8080\tuser:pa:ss", "http")).toEqual(expected);
+  expect(parsePastedProxy("​http 1.2.3.4:8080:user:pa:ss ", "socks5")).toEqual(expected);
+  expect(parsePastedProxy("socks5 1.2.3.4:1080", "http")).toEqual({ type: "socks5", host: "1.2.3.4", port: "1080", user: "", pass: "" });
+  expect(() => parsePastedProxy("example.com", "http")).toThrow("host:port");
+});

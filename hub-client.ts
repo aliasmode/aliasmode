@@ -107,6 +107,8 @@ export class HubClient {
     if (upstreamSignal?.aborted) abortFromUpstream();
     else upstreamSignal?.addEventListener("abort", abortFromUpstream, { once: true });
 
+    // The timer stays referenced: while a request is pending it is the only thing that can end it,
+    // and an unreferenced timer lets the event loop go idle (Bun on Windows then waits forever).
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -114,7 +116,6 @@ export class HubClient {
         controller.abort(error);
         reject(error);
       }, this.requestTimeoutMs);
-      if (timer && typeof timer === "object" && "unref" in timer) timer.unref();
     });
 
     try {

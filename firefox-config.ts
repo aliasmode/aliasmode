@@ -13,7 +13,7 @@ import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, Profile
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
-import { firefoxMediaDevices, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
+import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
 import type { ProfileGeolocation } from "./geoip.ts";
 
 const generatorAssetInputs = [
@@ -296,11 +296,18 @@ export function fitFirefoxWindow(config: Record<string, JsonValue>, display?: { 
  * real window position) or that are a tell: navigator.globalPrivacyControl is true without the
  * Sec-GPC header stock Firefox sends with it, and audio:seed adds noise to audio that stock Firefox
  * renders the same on every computer and OS, so it changed signals that must stay exact (a constant
- * 0.5 signal, silence) and gave sums no stock Firefox gives.
+ * 0.5 signal, silence) and gave sums no stock Firefox gives. aliasmode:textSeed changes glyph widths
+ * no stock Firefox has, so text must measure as in stock; the engine reads the key only if present.
  */
 const DROPPED_LAUNCH_KEYS = [
   "canvas:seed", "fonts:spacing_seed", "window.screenX", "window.screenY", "navigator.globalPrivacyControl", "audio:seed",
+  "aliasmode:textSeed",
 ];
+
+/** The persona OS of a computer: its Node platform name. */
+export function hostPersonaOs(platform: string): PersonaOs {
+  return platform === "win32" ? "windows" : platform === "darwin" ? "macos" : "linux";
+}
 
 /**
  * The config one launch sends to the engine. Seeds, voices, media devices, the window label and
@@ -311,19 +318,22 @@ const DROPPED_LAUNCH_KEYS = [
  * its size: a window smaller than its screen is normal.
  */
 export function firefoxLaunchConfig(
-  profile: Profile, windowLabel?: string, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
+  profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
   hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
+  closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform),
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
+  // The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). An engine
+  // without the key ignores it; it is a launch value of this run and never stored.
+  if (closedLoopbackPorts) config["aliasmode:closedLoopbackPorts"] = closedLoopbackPorts;
+  else delete config["aliasmode:closedLoopbackPorts"];
   // The font pack of the profile's OS, when it is not this computer's OS (firefox-fonts.ts).
   if (fontsDir) config["aliasmode:fontsDir"] = fontsDir;
   else delete config["aliasmode:fontsDir"];
   const seed = (key: string) => deterministicSeed(`${profile.fingerprintSeed}:${key}`);
-  // Without these, profiles on one computer read back the same canvas and WebGL pixels and
-  // measure the same text widths.
+  // Without these, profiles on one computer read back the same canvas and WebGL pixels.
   config["aliasmode:canvasSeed"] ??= seed("aliasmode:canvasSeed");
-  config["aliasmode:textSeed"] ??= seed("aliasmode:textSeed");
   const os = firefoxPersonaOs(profile, config);
   const graphics = replacedGraphics(profile, config, intelMac);
   if (graphics) {
@@ -342,14 +352,24 @@ export function firefoxLaunchConfig(
   if (fontsDir && os === "macos" && isStrings(config.fonts)) {
     config.fonts = config.fonts.filter((font) => !/^\.?(Hiragino|ヒラギノ)/.test(font) || /Sans GB|^ヒラギノ角ゴ 簡体中文/.test(font));
   }
-  // Without its own list the engine shows this computer's voices.
-  config.voices ??= firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
-  config["voices:blockIfNotDefined"] ??= true;
+  // A persona of this computer's OS gets this computer's own voices, as stock Firefox shows them (a
+  // list of our own is a tell: sites read the Camoufox voice list alone). Another OS's persona gets a
+  // list measured on that OS: a speech-dispatcher grid for Linux, the voice lists for Windows and macOS.
+  if (os !== hostOs && config.voices === undefined && config["voices:speechd"] === undefined) {
+    if (os === "linux") config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
+    else {
+      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
+      config["voices:blockIfNotDefined"] ??= true;
+    }
+  }
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }
-  // The engine shows the label in the native window title only, adding its own separator.
-  if (windowLabel) config["aliasmode:windowLabel"] = windowLabel;
+  // The engine shows the label in the native window title, adding its own separator, and next to the
+  // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
+  // icon. An engine without the badge ignores the key.
+  if (windowLabel) config["aliasmode:windowLabel"] = windowLabel.text;
+  if (windowLabel?.badge) config["aliasmode:windowBadge"] = windowLabel.badge;
   // Behind a proxy the engine shows the proxy's exit IP as WebRTC's public address, as a browser
   // at that exit would, in place of no address. The current exit replaces any stored one.
   if (profile.proxy && webRtcIp) config[isIP(webRtcIp) === 6 ? "webrtc:ipv6" : "webrtc:ipv4"] = webRtcIp;
@@ -449,6 +469,15 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
 const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
+ * Noto Color Emoji is the first family of Linux's stock emoji list (font.name-list.emoji), and the
+ * engine shows a family only when the font list names it, so a Linux profile on a Linux computer
+ * drew emoji in Twemoji Mozilla while that computer's stock Firefox draws them in Noto Color Emoji.
+ * The Linux font pack has no such font, so on another OS the name stays out: a listed font that
+ * never loads is a tell.
+ */
+const OWN_OS_EMOJI_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Noto Color Emoji"] };
+
+/**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
  * stock families that list lacks on that OS itself (on another OS, the font pack's aliased families),
  * less the optional groups this profile does not draw. A list the user changed is shown as stored.
@@ -459,7 +488,7 @@ function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: 
   const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
   const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
     && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? MISSING_STOCK_FONTS : ALIASED_PACK_FONTS)[os] ?? []])].filter((font) => !inHidden(font));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_EMOJI_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */

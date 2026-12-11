@@ -1,6 +1,7 @@
 /**
  * Speech voices and media devices for an AliasMode Firefox profile. Without its own list the
- * engine shows this computer's voices, and a desktop with no media devices is a headless tell.
+ * engine shows this computer's voices (the launch sends none for a persona of this computer's OS),
+ * and a desktop with no media devices is a headless tell.
  * The models and data come from the Camoufox launcher (firefox-data/, MIT, see LICENSE there):
  * the voices a stock Windows or Linux desktop has for its display language, macOS's optional
  * voice downloads, and the sound cards, headsets, displays and cameras common on each system.
@@ -8,6 +9,7 @@
  */
 import voiceManifests from "./firefox-data/voice-manifests.json";
 import macVoiceLists from "./firefox-data/mac-voices.json";
+import speechdLists from "./firefox-data/speechd-voices.json";
 import mediaCatalogue from "./firefox-data/media-devices.json";
 import { seedFraction } from "./fingerprint.ts";
 import type { JsonValue } from "./types.ts";
@@ -116,6 +118,17 @@ function macDefaultVoice(voices: Array<{ lang: string; voiceUri: string }>, loca
   return system.find((index) => region(index) === tag.region)
     ?? system.find((index) => region(index) === MAC_MAIN_REGION[tag.language])
     ?? system[0];
+}
+
+/**
+ * A Linux desktop's voices are speech-dispatcher's: every espeak-ng language, alone and with each
+ * variant, as the languages x variants grid the engine expands (`voices:speechd`). The grids were
+ * measured on stock Ubuntu 24.04 and 26.04 installs; a profile gets one release by its seed. Only a
+ * Linux persona on another OS needs it: on a Linux computer the engine shows the real voices.
+ */
+export function firefoxSpeechdGrid(seed: number): JsonValue {
+  const releases = Object.values(speechdLists as Record<string, { speechd: JsonValue }>);
+  return releases[Math.floor(draws(seed)() * releases.length)]!.speechd;
 }
 
 /**

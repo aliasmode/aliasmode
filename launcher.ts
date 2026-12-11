@@ -59,7 +59,7 @@ import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, FirefoxOwnerError
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { isDeepStrictEqual } from "node:util";
 import {
-  completeProfileFingerprint, FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, firefoxStartupPrefs, intelMacGraphicsVendor,
+  completeProfileFingerprint, FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, hostPersonaOs, firefoxStartupPrefs, intelMacGraphicsVendor,
   type MacGraphicsVendor, syncFirefoxTimezone, SITE_CACHE_CAP_BYTES,
 } from "./firefox-config.ts";
 import {
@@ -651,6 +651,8 @@ export interface LauncherOptions {
   resetStorageOnUncleanExit?: boolean;
   /** Poll budget for the CDP /json/version endpoint after spawn. */
   cdpReadyTimeoutMs?: number;
+  /** How often a Local browser on macOS is checked for a closed last window. */
+  windowCheckMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -690,6 +692,10 @@ export type LaunchGeneration = Pick<LaunchInfo, "debugPort" | "startedAt">;
 
 const DEFAULT_DATA_ROOT = "profiles";
 const DEFAULT_CDP_READY_TIMEOUT_MS = 180_000;
+/** A Local macOS browser is checked this often for a closed last window. */
+const WINDOW_CHECK_MS = 2_000;
+/** Checks in a row without a page before the last window counts as closed (about 6 s). */
+const WINDOW_CLOSED_CHECKS = 3;
 const DEFAULT_PID_RECOVERY_GRACE_MS = 30_000;
 const SESSION_PID_RECOVERY_TIMEOUT_MS = 30_000;
 const WINDOWS_PROCESS_SCAN_TIMEOUT_MS = 60_000;
@@ -960,6 +966,9 @@ export class Launcher {
   private browserCloseFn: (ws: string, timeoutMs: number) => Promise<boolean>;
   private gracefulStopMs: number;
   private cdpReadyTimeoutMs: number;
+  private windowCheckMs: number;
+  /** Local macOS launches watched for their last window closing; see watchLastWindow. */
+  private lastWindowWatches = new Map<string, { timer: ReturnType<typeof setInterval>; generation: LaunchGeneration; misses: number; checking: boolean }>();
   private resetStorageOnUncleanExit: boolean;
   private log: (msg: string) => void;
 
@@ -1086,6 +1095,7 @@ export class Launcher {
     this.browserCloseFn = opts.browserClose ?? defaultBrowserClose;
     this.gracefulStopMs = opts.gracefulStopMs ?? 4000;
     this.cdpReadyTimeoutMs = opts.cdpReadyTimeoutMs ?? DEFAULT_CDP_READY_TIMEOUT_MS;
+    this.windowCheckMs = opts.windowCheckMs ?? WINDOW_CHECK_MS;
     this.resetStorageOnUncleanExit = opts.resetStorageOnUncleanExit ?? false;
     this.log = opts.log ?? ((m) => console.log(`[aliasmode] ${m}`));
   }
@@ -1538,6 +1548,9 @@ export class Launcher {
       const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profile.id));
       // Windows drops trailing spaces from switch values, so the engine adds the space itself.
       args.push(`--aliasmode-window-label=${buildWindowLabel(profile.name, displayNo).trimEnd()}`);
+      // The engine draws the profile number on the Windows taskbar button of each window; an
+      // engine without the switch ignores it.
+      if (displayNo != null) args.push(`--aliasmode-window-badge=${displayNo}`);
     }
     args.push(`--force-webrtc-ip-handling-policy=${webRtcPolicy(profile)}`);
     // The engine sends no WebRTC packet behind the proxy, and shows a page the proxy's exit IP as
@@ -1873,6 +1886,7 @@ export class Launcher {
         }
         this.startWarnings.delete(profileId);
         const result = await this.doStart(profileId, launchArgs, opts);
+        this.watchLastWindow(profileId, opts, requestedHeadless);
         const warning = this.startWarnings.get(profileId);
         this.startWarnings.delete(profileId);
         return warning ? { ...result, warning } : result;
@@ -2739,12 +2753,15 @@ export class Launcher {
         ? { server: `http://127.0.0.1:${launch.relayPort}` }
         : profile.proxy ? { server: `${profile.proxy.type}://${profile.proxy.host}:${profile.proxy.port}` } : undefined;
       // The engine shows the label in the native window title and adds the " — " separator itself,
-      // so no page script edits document.title.
-      const windowLabel = buildWindowLabel(profile.name, profileDisplayNo(profile.customNo, this.store.getSerial(profileId))).replace(/ \u2014 $/, "");
+      // so no page script edits document.title. It draws the badge, the profile number, on the
+      // window's icon, as AliasMode Chromium does with --aliasmode-window-badge.
+      const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profileId));
+      const windowLabel = { text: buildWindowLabel(profile.name, displayNo).replace(/ \u2014 $/, ""), badge: displayNo ?? undefined };
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,
-        config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit)),
+        config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit),
+          this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform)),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),
@@ -3533,6 +3550,54 @@ export class Launcher {
   }
 
   /**
+   * On macOS a browser keeps running after its last window closes, so a Local profile stayed
+   * "running" with no window, unlike on Windows and Linux. Stop it as the app's Close does once no
+   * page is left for several checks in a row. A script that closes every page and opens a new one
+   * at once keeps its browser. A browser with no page ends on Windows and Linux too, so scripts and
+   * reattached browsers get the same rule there and here. Cloud keeps its browser alive and saves it
+   * itself, and remote mode restores its own session, so only Local launches are watched.
+   */
+  private watchLastWindow(profileId: string, opts: LaunchStartOptions, headless: boolean): void {
+    if (this.hostPlatform !== "darwin" || headless || opts.keepAliveWithoutWindows || opts.restoreLocalSession === false) return;
+    const launch = this.store.getLaunch(profileId);
+    if (!launch) return;
+    const generation = { debugPort: launch.debugPort, startedAt: launch.startedAt };
+    const existing = this.lastWindowWatches.get(profileId);
+    if (existing && existing.generation.debugPort === generation.debugPort && existing.generation.startedAt === generation.startedAt) return;
+    this.unwatchLastWindow(profileId);
+    const watch = { generation, misses: 0, checking: false, timer: undefined as unknown as ReturnType<typeof setInterval> };
+    watch.timer = setInterval(() => { void this.checkLastWindow(profileId, watch).catch(() => {}); }, this.windowCheckMs);
+    (watch.timer as { unref?: () => void }).unref?.();
+    this.lastWindowWatches.set(profileId, watch);
+  }
+
+  private unwatchLastWindow(profileId: string): void {
+    const watch = this.lastWindowWatches.get(profileId);
+    if (!watch) return;
+    clearInterval(watch.timer);
+    this.lastWindowWatches.delete(profileId);
+  }
+
+  private async checkLastWindow(
+    profileId: string,
+    watch: { generation: LaunchGeneration; misses: number; checking: boolean },
+  ): Promise<void> {
+    if (watch.checking || this.lastWindowWatches.get(profileId) !== watch) return;
+    if (!this.launchGenerationMatches(profileId, watch.generation)) { this.unwatchLastWindow(profileId); return; }
+    if (this.startsInFlight.has(profileId) || this.stopsInFlight.has(profileId)) return;
+    watch.checking = true;
+    try {
+      watch.misses = await this.hasPageTargets(profileId) ? 0 : watch.misses + 1;
+      if (watch.misses < WINDOW_CLOSED_CHECKS || this.lastWindowWatches.get(profileId) !== watch) return;
+      this.unwatchLastWindow(profileId);
+      this.log(`${profileId}: last browser window closed; stopping the browser`);
+      await this.stop(profileId, watch.generation);
+    } finally {
+      watch.checking = false;
+    }
+  }
+
+  /**
    * Stop the browser for `profileId`; true only when teardown is confirmed.
    * When `expected` is set, refuse a replacement launch generation.
    * Concurrent stops coalesce, and start() will wait for this full transition
@@ -3540,6 +3605,7 @@ export class Launcher {
    */
   async stop(profileId: string, expected?: LaunchGeneration): Promise<boolean> {
     if (expected && !this.launchGenerationMatches(profileId, expected)) return false;
+    this.unwatchLastWindow(profileId);
     const existingStop = this.stopsInFlight.get(profileId);
     const starting = this.startsInFlight.get(profileId);
     const startQueuedAfterExistingStop = !!existingStop && !!starting &&
@@ -4165,17 +4231,45 @@ export class Launcher {
    * window among many open profiles. Uses CDP Browser.setWindowBounds: a
    * minimize→normal cycle which forces the window manager to re-raise + focus.
    */
-  async bringToFront(profileId: string): Promise<{ browserPid?: number }> {
+  async listTrayTabs() {
+    return Promise.all(this.store.listLaunches().map(async (launch) => {
+      const group = { profileId: launch.profileId, name: this.store.getProfile(launch.profileId)?.name || launch.profileId, startedAt: launch.startedAt };
+      try {
+        let pages: Array<{ id: string; title: string; url: string }>;
+        if (launch.firefoxOwner) {
+          await this.firefoxStatus(launch);
+          pages = await this.firefoxRuntime.call(launch.firefoxOwner, "list-tabs", {}, { timeoutMs: 1500 });
+        } else {
+          const response = await this.fetchFn(`http://127.0.0.1:${launch.debugPort}/json/list`);
+          if (!response.ok) throw new Error("Cannot read tabs");
+          const targets = await response.json() as Array<{ type: string; id: string; title: string; url: string }>;
+          pages = targets.filter(target => target.type === "page");
+        }
+        if (!this.launchGenerationMatches(launch.profileId, launch)) throw new Error("Browser restarted");
+        const tabs = pages.map(({ id, title, url }) => {
+          const location = URL.canParse(url) ? new URL(url) : null;
+          const domain = location?.hostname || location?.protocol || "";
+          return { id, title: title || domain || "Untitled", domain };
+        });
+        return { ...group, tabs, unavailable: false };
+      } catch {
+        return { ...group, tabs: [], unavailable: true };
+      }
+    }));
+  }
+
+  async bringToFront(profileId: string, tab?: { id: string; startedAt: number }): Promise<{ browserPid?: number }> {
     const launch = this.store.getLaunch(profileId);
     if (!launch) throw new Error("profile is not running");
+    if (tab && launch.startedAt !== tab.startedAt) throw new Error("Browser restarted");
     if (launch.engine === "firefox" && launch.firefoxOwner) {
       await this.firefoxStatus(launch);
-      await this.firefoxRuntime.call(launch.firefoxOwner, "bring-to-front", {});
+      await this.firefoxRuntime.call(launch.firefoxOwner, "bring-to-front", tab ? { targetId: tab.id } : {});
       // The desktop app raises the window by this process on Windows (see raise_window).
-      return this.hostPlatform === "win32" ? { browserPid: launch.firefoxOwner.browserPid } : {};
+      return this.hostPlatform === "win32" || tab ? { browserPid: launch.firefoxOwner.browserPid } : {};
     }
-    await raiseWindow(launch.ws);
-    return {};
+    await raiseWindow(launch.ws, tab?.id);
+    return tab ? { browserPid: launch.pid } : {};
   }
 
   /**
@@ -4722,7 +4816,7 @@ export class Launcher {
  * JSON-RPC directly (rather than Playwright) because the raise uses Browser-domain
  * commands: find a page target, get its window, then minimize→normal it.
  */
-function raiseWindow(browserWsUrl: string): Promise<void> {
+function raiseWindow(browserWsUrl: string, targetId?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(browserWsUrl);
     let nextId = 1;
@@ -4752,13 +4846,15 @@ function raiseWindow(browserWsUrl: string): Promise<void> {
     ws.onopen = async () => {
       try {
         const { targetInfos } = await send("Target.getTargets");
-        const page = (targetInfos as any[]).find((t) => t.type === "page") ?? (targetInfos as any[])[0];
+        const page = targetId
+          ? targetInfos.find((t: { type: string; targetId: string }) => t.type === "page" && t.targetId === targetId)
+          : targetInfos.find((t: { type: string }) => t.type === "page") ?? targetInfos[0];
         if (!page) throw new Error("no window to raise");
         const win = await send("Browser.getWindowForTarget", { targetId: page.targetId });
         const windowId = win?.windowId;
         if (windowId == null) throw new Error("no window to raise");
         // Restore first if it was minimized.
-        if (win?.bounds?.windowState && win.bounds.windowState !== "normal") {
+        if (win?.bounds?.windowState && win.bounds.windowState !== "normal" && (!targetId || win.bounds.windowState === "minimized")) {
           await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
         }
         if (process.platform === "linux") {
@@ -4772,7 +4868,7 @@ function raiseWindow(browserWsUrl: string): Promise<void> {
             await sleep(200);
             await send("Browser.setWindowBounds", { windowId, bounds: { width: b.width, height: b.height } });
           }
-        } else {
+        } else if (!targetId || process.platform !== "darwin") {
           // Windows/macOS: a background app can't call SetForegroundWindow at will, but RESTORING a
           // window FROM minimized is the OS-sanctioned exception that brings it to the front + focuses
           // it. A quick minimize→normal cycle is the reliable raise on the operator's Windows desktop.

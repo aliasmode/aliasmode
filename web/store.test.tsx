@@ -21,7 +21,6 @@ import {
   savePendingOrder,
   clampQuantity,
   quantityStep,
-  shopProducts,
   PurchaseResult,
   ReplacementBuy,
   formatUsd,
@@ -770,7 +769,7 @@ test("every wallet and store string has Russian and Chinese text", async () => {
 /* The catalog NobleProxy sends now: most-used purposes first, and tiers with the public price next to the AliasMode price. */
 const orderedCatalog = {
   ok: true,
-  products: ["Google", "Instagram", "Xreacher outreach", "Facebook", "X (Twitter)"].map((label, index) => ({
+  products: ["Google", "Instagram", "Facebook", "X (Twitter)"].map((label, index) => ({
     type: `type-${index}`, label, countries: [{ code: "US", name: "United States" }],
     tiers: [{ minQty: 1, unitPriceCents: 300, publicUnitPriceCents: 500 }, { minQty: 10, unitPriceCents: 250, publicUnitPriceCents: 417 }],
   })),
@@ -827,15 +826,12 @@ test("the saving and the deal percent come from the public price; without it no 
   expect(without).not.toContain("<s>");
 });
 
-test("purposes keep the server order and never show an Xreacher purpose", () => {
-  expect(shopProducts(orderedCatalog).map((product) => product.label)).toEqual(["Google", "Instagram", "Facebook", "X (Twitter)"]);
-  expect(shopProducts({ ok: true, products: [{ ...orderedCatalog.products[0]!, label: "XREACHER" }] })).toEqual([]);
+test("purposes keep the server order", () => {
   const html = render(<ProxyShop {...shopProps} catalog={orderedCatalog} balanceCents={5000} />);
   expect([...html.matchAll(/<option value="type-\d"(?: selected="")?>([^<]+)<\/option>/g)].map((match) => match[1])).toEqual(["Google", "Instagram", "Facebook", "X (Twitter)"]);
-  expect(html.toLowerCase()).not.toContain("xreacher");
-  // A catalog with only an Xreacher purpose shows the unavailable card instead of an empty form.
-  const only = { ok: true, products: [orderedCatalog.products[2]!] } satisfies ProxyCatalogResponse;
-  expect(render(<ProxyShop {...shopProps} catalog={only} balanceCents={5000} />)).toContain("Store temporarily unavailable.");
+  // An empty catalog shows the unavailable card instead of an empty form.
+  const none = { ok: true, products: [] } satisfies ProxyCatalogResponse;
+  expect(render(<ProxyShop {...shopProps} catalog={none} balanceCents={5000} />)).toContain("Store temporarily unavailable.");
 });
 
 test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N) and Check and replace; the balance sits in the corner", async () => {

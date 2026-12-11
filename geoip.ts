@@ -69,12 +69,14 @@ export async function openSocks5Tunnel(
   port: number,
   timeoutMs: number,
   onSocket?: (socket: Socket) => void,
+  /** Gives an already connected socket to the proxy (the relay's route through proxy software). */
+  dial?: () => Promise<Socket>,
 ): Promise<Socket> {
-  const socket = netConnect({ host: proxy.host, port: Number(proxy.port) });
+  const socket = dial ? await dial() : netConnect({ host: proxy.host, port: Number(proxy.port) });
   onSocket?.(socket);
   socket.setNoDelay(true);
   try {
-    await new Promise<void>((resolve, reject) => {
+    if (!dial) await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("SOCKS5 proxy connection timed out")), timeoutMs);
       socket.once("connect", () => { clearTimeout(timer); resolve(); });
       socket.once("error", (error) => { clearTimeout(timer); reject(error); });

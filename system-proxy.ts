@@ -100,12 +100,17 @@ export function getSystemProxy(): SystemProxy | null {
 
 export type SystemProxyFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
-let cachedSystemProxy: SystemProxy | null | undefined;
+let cachedSystemProxy: SystemProxy | null = null;
+let lastMissAt = -Infinity;
 
-/** Detect once per process: the setting rarely changes mid-session, and on
- *  Windows detection shells out to `reg query`. */
-export function detectSystemProxy(): SystemProxy | null {
-  if (cachedSystemProxy === undefined) cachedSystemProxy = getSystemProxy();
+/** A found proxy is kept for the session: the setting rarely changes once
+ *  present. A miss is looked up again after a few seconds, because proxy
+ *  software is often started after the app. The pause matters: on Windows
+ *  detection shells out to `reg query`, and the relay asks per connection. */
+export function detectSystemProxy(read: () => SystemProxy | null = getSystemProxy, now = Date.now()): SystemProxy | null {
+  if (cachedSystemProxy || now - lastMissAt < 5000) return cachedSystemProxy;
+  cachedSystemProxy = read();
+  if (!cachedSystemProxy) lastMissAt = now;
   return cachedSystemProxy;
 }
 

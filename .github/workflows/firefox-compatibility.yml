@@ -7,6 +7,7 @@ on:
       - scripts/firefox-compatibility-smoke.mjs
       - scripts/firefox-cli-source-smoke.mjs
       - scripts/firefox-launcher-acceptance.ts
+      - scripts/firefox-last-window-acceptance.ts
       - scripts/firefox-owner-smoke.mjs
       - scripts/firefox-owner-bridge-smoke-runner.mjs
       - scripts/firefox-owner-smoke-manager.mjs
@@ -38,6 +39,7 @@ on:
       - scripts/firefox-compatibility-smoke.mjs
       - scripts/firefox-cli-source-smoke.mjs
       - scripts/firefox-launcher-acceptance.ts
+      - scripts/firefox-last-window-acceptance.ts
       - scripts/firefox-owner-smoke.mjs
       - scripts/firefox-owner-bridge-smoke-runner.mjs
       - scripts/firefox-owner-smoke-manager.mjs
@@ -447,6 +449,12 @@ jobs:
           set -euo pipefail
           proof="$RUNNER_TEMP/firefox launcher source-$(uuidgen | tr '[:upper:]' '[:lower:]')"
           bun scripts/firefox-launcher-acceptance.ts "$ALIASMODE_FIREFOX_BINARY_PATH" "$proof" "$ALIASMODE_FIREFOX_BINARY_SHA256" "$ALIASMODE_SOURCE_RUNTIME_ROOT"
+      - name: Prove a Local Firefox stops after its last window closes
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun scripts/firefox-last-window-acceptance.ts "$ALIASMODE_FIREFOX_BINARY_PATH" "$RUNNER_TEMP/firefox-last-window-$(uuidgen | tr '[:upper:]' '[:lower:]')" "$ALIASMODE_FIREFOX_BINARY_SHA256"
       - name: Prove source CLI and script runners
         shell: bash
         run: |
