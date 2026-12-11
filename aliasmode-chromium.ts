@@ -31,14 +31,14 @@ const PINS = {
     executableSha256: "TODO-PIN-160",
   },
   macosArm64: {
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "ff21c0a1be2939c84d78804f39f32e2114ecf2461d3e303203f269e527d04850",
+    size: 169683557,
+    executableSha256: "35400d91498c0c8ce973e04ae12704ee235f0a8dc57cc93189d3c4afad1c015a",
   },
   macosX64: {
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "737c5c79a3a619d28d9fac2ff45a59c0ea30cf7349703d669550363d9f704c07",
+    size: 180348080,
+    executableSha256: "c60f27d627c5b1705a16cdee72859a88c0ccf09ba6cb56d1cd3d319195d8a4f1",
   },
   linux: {
     archiveSha256: "TODO-PIN-160",
