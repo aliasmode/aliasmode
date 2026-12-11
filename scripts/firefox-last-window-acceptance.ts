@@ -51,7 +51,11 @@ async function windowCount(pid: number): Promise<number> {
   const { stdout } = await run("osascript", ["-e", `tell application "System Events"
   set p to every application process whose unix id is ${pid}
   if (count of p) is 0 then return -1
-  return count of windows of item 1 of p
+  try
+    return count of windows of item 1 of p
+  on error number -1728
+    return -1
+  end try
 end tell`]);
   return Number(stdout.trim());
 }
