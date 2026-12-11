@@ -163,11 +163,6 @@ export function catalogSavingPercent(product: CloudProxyProduct | undefined): nu
   return savingPercent(product && [...product.tiers].sort((a, b) => a.minQty - b.minQty)[0]);
 }
 
-/** Purposes in the order the provider sends them, without a purpose that is made for another product. */
-export function shopProducts(catalog: ProxyCatalogResponse): CloudProxyProduct[] {
-  return catalog.products.filter((product) => !/xreacher/i.test(product.label));
-}
-
 export const MAX_QUANTITY = 1000;
 /** Slider stops from 1 to 1,000: single steps first, then wider ones. The number field takes any value. */
 export const QUANTITY_STEPS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 750, 1000];
@@ -773,7 +768,7 @@ export function ProxyShop({ catalog, orders = [], balanceCents, initialQuantity 
   onBuyMore?: () => void;
 }) {
   const { t, language } = useTranslation();
-  const products = shopProducts(catalog);
+  const products = catalog.products;
   const [type, setType] = useState(products[0]?.type ?? "");
   const product = products.find((candidate) => candidate.type === type) ?? products[0];
   const [country, setCountry] = useState(product?.countries[0]?.code ?? "");
