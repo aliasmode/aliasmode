@@ -3688,6 +3688,30 @@ test("Cloud workspace forwards hierarchy and direct profile grants without local
   } finally { s.close(); }
 });
 
+test("Cloud workspace invite sends folder grants, and invites without them on a Cloud that rejects the field", async () => {
+  const s = store();
+  const calls: unknown[][] = [];
+  let acceptsGrants = true;
+  const client = {
+    async createInvitation(...args: unknown[]) {
+      calls.push(args);
+      if (!acceptsGrants && (args[2] as unknown[] | undefined)?.length) throw new CloudApiError("Unrecognized key: grants", "validation_failed", 400);
+      return { ok: true, invitation: { id: "i1" } };
+    },
+  };
+  const invite = async () => (await handleUiRequest(new Request("http://x/ui/api/cloud-workspace", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "invite", email: "va@example.com", role: "member", grants: [{ folderName: "Sales", permission: "edit" }, { folderName: "", permission: "view" }] }),
+  }), {} as any, s, null, { cloudConnection: { client } as unknown as CloudConnectionRuntime }))!.json();
+  try {
+    expect(await invite()).toEqual({ ok: true, invitation: { id: "i1" } });
+    acceptsGrants = false;
+    expect(await invite()).toEqual({ ok: true, invitation: { id: "i1" }, grantsSkipped: true });
+    const grants = [{ folderName: "Sales", permission: "edit" }];
+    expect(calls).toEqual([["va@example.com", "member", grants], ["va@example.com", "member", grants], ["va@example.com", "member"]]);
+  } finally { s.close(); }
+});
+
 test("Cloud workspace API forwards member password resets", async () => {
   const s = store();
   const resets: string[] = [];

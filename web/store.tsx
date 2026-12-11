@@ -741,6 +741,78 @@ function PoweredBy() {
   return <p className="store-powered"><NobleProxyMark /><span>{t("Powered by NobleProxy")}</span></p>;
 }
 
+/**
+ * In Replace proxies: buys the proxies a replacement still needs, paid from the
+ * balance, and hands their lines to the dialog. An order that the balance does
+ * not cover goes to the shop, which takes the payment first.
+ */
+export function ReplacementBuy({ catalog, balanceCents, quantity, pending = 0, src = "proxies-check-failed", onProxies, onReload, onShop }: {
+  catalog: ProxyCatalogResponse;
+  balanceCents: number;
+  /** The number of proxies the replacement still needs. */
+  quantity: number;
+  /** Proxies of orders that are paid and not delivered yet. */
+  pending?: number;
+  src?: ProxySrc;
+  onProxies: (lines: string[]) => void;
+  onReload: () => Promise<void>;
+  /** Opens the shop with this quantity. */
+  onShop: (quantity: number) => void;
+}) {
+  const { t, language } = useTranslation();
+  const products = catalog.products;
+  const [type, setType] = useState(products[0]?.type ?? "");
+  const product = products.find((candidate) => candidate.type === type) ?? products[0];
+  const [country, setCountry] = useState(product?.countries[0]?.code ?? "");
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<PurchaseOutcome | null>(null);
+  const attempts = useRef(new PurchaseAttempts());
+  if (!product) return null;
+  const countryCode = product.countries.some((candidate) => candidate.code === country) ? country : product.countries[0]?.code ?? "";
+  const minimum = Math.min(...product.tiers.map((tier) => tier.minQty));
+  const amount = clampQuantity(Math.max(quantity, minimum));
+  const quote = quoteProxyPrice(product, amount);
+  const plan = quote ? payPlan(quote.totalCents, balanceCents) : null;
+  const waiting = outcome?.kind === "pending" || outcome?.kind === "review";
+
+  const buy = async () => {
+    if (!quote || plan?.kind !== "balance" || busy) return;
+    trackStoreEvent("pay_click", src);
+    setBusy(true); setOutcome(null);
+    const next = await buyProxies(attempts.current, { type: product.type, country: countryCode, quantity: amount, src });
+    setBusy(false);
+    if (next.kind === "active") onProxies((next.result.order?.proxies ?? []).map(proxyLine));
+    setOutcome(next.kind === "active" ? null : next);
+    if (next.kind !== "error" || next.error.kind === "insufficient") await onReload().catch(() => {});
+  };
+
+  return <div className="store-replace">
+    <span className="store-replace-icon"><Glyph name="box" /></span>
+    <div className="store-replace-text">
+      <strong>{amount === 1 ? t("Buy 1 replacement proxy") : t("Buy {count} replacement proxies", { count: amount.toLocaleString() })}{quote?.savingPercent ? <span className="proxy-referral-tag">{t("{percent}% off", { percent: quote.savingPercent })}</span> : null}</strong>
+      <div className="store-replace-pick">
+        {products.length > 1 && <select className="select" aria-label={t("Proxy type")} value={product.type} disabled={busy} onChange={(event) => { setType(event.target.value); setOutcome(null); }}>
+          {products.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}
+        </select>}
+        {product.countries.length > 1 && <select className="select" aria-label={t("Country")} value={countryCode} disabled={busy} onChange={(event) => { setCountry(event.target.value); setOutcome(null); }}>
+          {product.countries.map((item) => <option key={item.code} value={item.code}>{countryName(item.code, item.name, t, language)}</option>)}
+        </select>}
+        {products.length === 1 && product.countries.length === 1 && <span>{product.label} · {countryName(countryCode, product.countries[0]?.name, t, language)}</span>}
+      </div>
+      <small role="status">{outcome?.kind === "error" ? t(outcome.error.message)
+        : outcome?.kind === "failed" ? t("We could not deliver this order. {amount} was refunded to your balance.", { amount: formatUsd(outcome.result.purchase.totalCents, language) })
+        : outcome?.kind === "review" ? t("We're checking this order. You'll see the proxies or a refund soon.")
+        : outcome?.kind === "pending" ? t("Your order is being prepared. The proxies appear under My proxies in a few minutes.")
+        : pending > 0 ? t("An order of {count} proxies is being prepared. It appears under My proxies.", { count: pending.toLocaleString() })
+        : plan?.kind === "balance" ? t("Paid from your balance of {balance}. The new proxies go into the list.", { balance: formatUsd(balanceCents, language) })
+        : t("Your balance is {balance}. Pay in the shop, then replace the proxies.", { balance: formatUsd(balanceCents, language) })}</small>
+    </div>
+    {quote && !waiting && (plan?.kind === "balance"
+      ? <button type="button" className="btn primary" disabled={busy} onClick={() => void buy()}>{busy ? t("Buying…") : t("Buy for {amount}", { amount: formatUsd(quote.totalCents, language) })}</button>
+      : <button type="button" className="btn primary" disabled={busy} onClick={() => onShop(amount)}>{t("Pay {amount} in the shop", { amount: formatUsd(quote.totalCents, language) })}</button>)}
+  </div>;
+}
+
 type Checkout =
   /** The user clicked Pay: the purchase key exists, the payment method is not chosen yet. */
   | { step: "choose"; order: Omit<PendingOrder, "depositId">; payCents: number; extraCents: number }
@@ -1109,7 +1181,7 @@ function ManageOnNobleProxy() {
 export type StoreTab = "buy" | "owned" | "tools";
 
 /** The Cloud Proxies page: Buy proxies, My proxies and the proxy tools as tabs, with the balance in the corner. */
-export function StorePage({ state, role, selectedProfileIds, requestedQuantity = 0, focusKey = 0, active = true, src = "direct", entryKey = 0, tools, initialTab, onReload, onProfilesChanged, onEnter, onSupport }: {
+export function StorePage({ state, role, selectedProfileIds, requestedQuantity = 0, focusKey = 0, active = true, src = "direct", entryKey = 0, tools, initialTab, toolsKey = 0, problems = 0, onReload, onProfilesChanged, onEnter, onSupport }: {
   state: StoreSnapshot;
   role?: string;
   selectedProfileIds: string[];
@@ -1120,9 +1192,13 @@ export function StorePage({ state, role, selectedProfileIds, requestedQuantity =
   /** The placement that opened the store, and a number that changes with each opening. */
   src?: ProxySrc;
   entryKey?: number;
-  /** The Check and Replace proxy tools. */
+  /** The proxy list, with its checks and replacements. */
   tools?: ReactNode;
   initialTab?: StoreTab;
+  /** Changes when another page asks for the proxy list. */
+  toolsKey?: number;
+  /** Proxies that failed their last check: a number on the list's tab. */
+  problems?: number;
   onReload: () => Promise<void>;
   onProfilesChanged: () => Promise<void>;
   /** A button on this page opens the shop: records the entry and makes `src` its placement. */
@@ -1136,15 +1212,16 @@ export function StorePage({ state, role, selectedProfileIds, requestedQuantity =
   const [tab, setTab] = useState<StoreTab>(initialTab ?? (owner ? "buy" : "owned"));
   const [funds, setFunds] = useState(false);
   useEffect(() => { if (focusKey) setTab("buy"); }, [focusKey]);
+  useEffect(() => { if (toolsKey) setTab("tools"); }, [toolsKey]);
   const shopShown = active && tab === "buy" && owner && !!state.catalog;
   useEffect(() => { if (shopShown) trackStoreEvent("store_view", src); }, [shopShown, src, entryKey]);
   const owned = state.proxies.orders.reduce((total, order) => total + order.quantity, 0);
-  const tabs: Array<[StoreTab, string]> = [["buy", t("Buy proxies")], ["owned", owned ? t("My proxies ({count})", { count: owned }) : t("My proxies")], ["tools", t("Tools")]];
+  const tabs: Array<[StoreTab, string]> = [["buy", t("Buy proxies")], ["owned", owned ? t("My proxies ({count})", { count: owned }) : t("My proxies")], ["tools", t("Check and replace")]];
   return <div className="store-page">
     <div className="store-bar">
       <div className="store-tabs" role="tablist" aria-label={t("Proxies")}>
         {tabs.map(([value, label]) => <button key={value} type="button" role="tab" id={`store-tab-${value}`} aria-selected={tab === value} aria-controls={`store-panel-${value}`}
-          className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>)}
+          className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}{value === "tools" && problems > 0 && <span className="store-tab-problems" title={t("Proxies with a problem")}>{problems.toLocaleString()}</span>}</button>)}
       </div>
       <div className="store-balance-chip">
         <span className="store-label">{t("Balance")}</span>

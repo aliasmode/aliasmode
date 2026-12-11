@@ -108,6 +108,17 @@ test("Cloud client sends explicit folder parents and encoded profile grants", as
   ]);
 });
 
+test("Cloud client sends invitation folder grants only when there are some", async () => {
+  const bodies: unknown[] = [];
+  const cloud = client(async (_url, init) => { bodies.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }); });
+  await cloud.createInvitation("va@example.com", "member", [{ folderName: "Sales", permission: "view" }]);
+  await cloud.createInvitation("va@example.com", "member", []);
+  expect(bodies).toEqual([
+    { email: "va@example.com", role: "member", grants: [{ folderName: "Sales", permission: "view" }] },
+    { email: "va@example.com", role: "member" },
+  ]);
+});
+
 test("Cloud client uses invitation and move request shapes", async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const cloud = client(async (url, init) => {

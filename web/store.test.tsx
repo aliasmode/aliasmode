@@ -22,6 +22,8 @@ import {
   clampQuantity,
   quantityStep,
   PurchaseResult,
+  ReplacementBuy,
+  formatUsd,
   StorePage,
   assignProxiesToProfiles,
   buyProxies,
@@ -756,7 +758,7 @@ test("every wallet and store string has Russian and Chinese text", async () => {
     ...[...source.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]!),
     ...[...source.matchAll(/StoreError\("([^"]+)"/g)].map((match) => match[1]!),
     ...[...source.slice(source.indexOf("const ENTRY_LABELS"), source.indexOf("};", source.indexOf("const ENTRY_LABELS"))).matchAll(/: "([^"]+)"/g)].map((match) => match[1]!),
-    "Proxy tools", "Buy proxies", "Buy static residential proxies in the app and give each profile its own IP.",
+    "Buy proxies", "Buy static residential proxies in the app and give each profile its own IP.",
   ]);
   expect(keys.size).toBeGreaterThan(60);
   for (const catalog of [ruRU, zhCN] as Array<Record<string, string>>) {
@@ -832,23 +834,23 @@ test("purposes keep the server order", () => {
   expect(render(<ProxyShop {...shopProps} catalog={none} balanceCents={5000} />)).toContain("Store temporarily unavailable.");
 });
 
-test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N) and Tools; the balance sits in the corner", async () => {
+test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N) and Check and replace; the balance sits in the corner", async () => {
   liveCloud();
   const state = await loadStoreState() as StoreSnapshot;
   const page = (role: string) => render(<ProxiesPage active groups={["", "Team"]} onChanged={noop}
     store={(tools) => <StorePage state={state} role={role} tools={tools} selectedProfileIds={[]} onReload={noop} onProfilesChanged={noop} />} />);
   const tabsOf = (html: string) => [...html.matchAll(/role="tab"[^>]*aria-selected="(true|false)"[^>]*>([^<]+)</g)].map((match) => [match[2], match[1]]);
   const owner = page("owner");
-  expect(tabsOf(owner)).toEqual([["Buy proxies", "true"], ["My proxies (2)", "false"], ["Tools", "false"]]);
+  expect(tabsOf(owner)).toEqual([["Buy proxies", "true"], ["My proxies (2)", "false"], ["Check and replace", "false"]]);
   expect(owner).toContain('class="store-balance">$12.50</strong>');
   expect(owner).toContain(">Add funds</button>");
   expect(owner).toContain('id="store-panel-buy" aria-labelledby="store-tab-buy" class="store-panel">');
   expect(owner).toContain('id="store-panel-owned" aria-labelledby="store-tab-owned" class="store-panel" hidden=""');
-  // The tools live, unchanged, in the hidden Tools panel, after the shop and the owned proxies.
+  // The proxy list lives in the hidden third panel, after the shop and the owned proxies.
   const tools = owner.indexOf('id="store-panel-tools"');
   expect(owner.slice(tools, tools + 120)).toContain('hidden=""');
-  expect(owner.indexOf("Check proxies")).toBeGreaterThan(tools);
-  expect(owner.indexOf("Replace proxies")).toBeGreaterThan(tools);
+  expect(owner.indexOf('class="tools-panel proxy-list"')).toBeGreaterThan(tools);
+  expect(owner.indexOf("Check all")).toBeGreaterThan(tools);
   expect(owner.indexOf("store-shop")).toBeLessThan(owner.indexOf("store-orders"));
   // One purchase card and one primary purchase button: no balance card, no extra buy cards, no outside link.
   expect(owner).not.toContain("store-funds");
@@ -862,12 +864,12 @@ test("one Proxies page with tabs: Buy proxies (owners start here), My proxies (N
   expect(offered).toContain('aria-valuetext="7"');
 
   const member = page("member");
-  expect(tabsOf(member)).toEqual([["Buy proxies", "false"], ["My proxies (2)", "true"], ["Tools", "false"]]);
+  expect(tabsOf(member)).toEqual([["Buy proxies", "false"], ["My proxies (2)", "true"], ["Check and replace", "false"]]);
   expect(member).toContain('class="store-balance">$12.50</strong>');
   expect(member).toContain(">History</button>");
   expect(member).toContain("Only the workspace owner can add funds and buy proxies.");
   expect(member).toContain("1.2.3.4:8000:u:p");
-  expect(member).toContain("Check proxies");
+  expect(member).toContain("Check all");
   expect(member).not.toContain(">Add funds</button>");
   expect(member).not.toContain("store-shop");
   expect(member).not.toContain("Powered by NobleProxy");
@@ -884,10 +886,9 @@ test("My proxies without any order shows one calm empty state; owners get a Buy 
   expect(member).not.toContain('class="btn primary">Buy proxies</button>');
 });
 
-test("Local mode keeps the Proxies page as before: the tools and the NobleProxy link", () => {
+test("Local mode shows the proxy list under the NobleProxy link", () => {
   const local = render(<ProxiesPage active groups={["", "Team"]} onChanged={noop} profilesWithoutProxy={3} />);
-  expect(local).toContain("PROXY TOOLS");
-  expect(local).toContain("Keep your profiles connected.");
+  expect(local.indexOf('class="tools-panel proxy-list"')).toBeGreaterThan(local.indexOf('class="proxy-referral"'));
   expect(local).toContain('href="https://nobleproxy.com/t/aliasmode?src=proxies-no-proxy&amp;qty=3"');
   expect(local).toContain("3 profiles have no proxy");
   expect(local).not.toContain("store-page");
@@ -909,8 +910,8 @@ test("the sidebar has one Proxies item and no Wallet or Logs item; logs open fro
   expect(sidebar).not.toContain("fetchLogs");
   expect(app).not.toContain('"store"');
   expect(app).toContain('setView("proxies");\n    void cloudStore.reload();');
-  // Settings → Advanced keeps the detailed log, in Local and Cloud mode.
-  const advanced = app.slice(app.indexOf('settingsTab === "advanced"'));
+  // Settings → Developer keeps the detailed log, in Local and Cloud mode.
+  const advanced = app.slice(app.indexOf('settingsTab === "developer"'));
   expect(advanced).toContain('{t("View detailed logs")}</button>');
   expect(advanced).toContain("fetchLogs().then(setLogView)");
 });
@@ -1089,4 +1090,28 @@ test("Local mode sends no store events: without a Cloud connection the route ref
   storeEvents.track("entry_click", "sidebar-cart");
   await storeEvents.flush();
   expect(calls).toEqual([]);
+});
+
+test("Replace proxies buys the missing proxies from the balance, or sends a larger order to the shop", () => {
+  const product = cloudCatalog.products[0]!;
+  const quote = quoteProxyPrice(product, 3)!;
+  const props = { catalog: cloudCatalog, quantity: 3, onProxies: () => {}, onReload: noop, onShop: () => {} };
+  const covered = render(<ReplacementBuy {...props} balanceCents={quote.totalCents} />);
+  expect(covered).toContain("Buy 3 replacement proxies");
+  expect(covered).toContain(`>Buy for ${formatUsd(quote.totalCents)}</button>`);
+  expect(covered).toContain("The new proxies go into the list.");
+  expect(covered).not.toContain("in the shop</button>");
+  const short = render(<ReplacementBuy {...props} balanceCents={quote.totalCents - 1} />);
+  expect(short).toContain(`>Pay ${formatUsd(quote.totalCents)} in the shop</button>`);
+  expect(short).not.toContain(">Buy for ");
+  // An order that is paid and not delivered is named, so it is not bought twice by mistake.
+  expect(render(<ReplacementBuy {...props} balanceCents={quote.totalCents} pending={5} />)).toContain("An order of 5 proxies is being prepared.");
+  // Nothing to sell: no block.
+  expect(render(<ReplacementBuy {...props} catalog={{ ok: true, products: [] }} balanceCents={100000} />)).toBe("");
+});
+
+test("the list tab shows how many proxies have a problem, and another page can ask for it", () => {
+  const page = (problems: number) => render(<StorePage state={snapshot()} role="owner" selectedProfileIds={[]} problems={problems} onReload={noop} onProfilesChanged={noop} tools={<p>list</p>} />);
+  expect(page(4)).toContain('>Check and replace<span class="store-tab-problems" title="Proxies with a problem">4</span></button>');
+  expect(page(0)).not.toContain("store-tab-problems");
 });

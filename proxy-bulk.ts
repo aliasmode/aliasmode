@@ -4,7 +4,7 @@ import { fetchDirectEgress, type EgressInfo } from "./egress.ts";
 import { normalizeProxySpec, parseProxySpec, proxyHostPort, proxyIdentityKey } from "./proxy.ts";
 import { parseProxyReplacementCsv } from "./proxy-replacements.ts";
 import type { ProxySpec } from "./types.ts";
-import type { ProxyCheckView, ProxyPreviewInput, ProxyProgressEvent, ProxyReplacementView, ProxyScope } from "./proxy-tools-types.ts";
+import type { ProxyCheckView, ProxyPreviewInput, ProxyProgressEvent, ProxyReplacementView, ProxyScope, SavedProxyCheck } from "./proxy-tools-types.ts";
 
 export interface ProxyInventoryProfile {
   id: string;
@@ -46,8 +46,11 @@ export function replacementState(profile: ProxyInventoryProfile | undefined, nex
   return { status: "ready" };
 }
 
-export function buildProxyPreview(profiles: ProxyInventoryProfile[], input: ProxyPreviewInput): { rows: PlannedProxyReplacement[]; unusedProxies: number } {
-  if (!input || typeof input.input !== "string" || !input.input.trim()) throw new ProxyToolsError("Paste or upload replacement proxies");
+/** `saved`: the saved proxies that no profile uses, best first. They take the place of a pasted list when the input asks for them. */
+export function buildProxyPreview(profiles: ProxyInventoryProfile[], input: ProxyPreviewInput, saved: ProxySpec[] = []): { rows: PlannedProxyReplacement[]; unusedProxies: number } {
+  if (!input || typeof input.input !== "string" || (input.pool !== undefined && typeof input.pool !== "boolean")) throw new ProxyToolsError("Paste or upload replacement proxies");
+  const fromSaved = input.pool === true && input.mode === "list";
+  if (fromSaved ? !saved.length : !input.input.trim()) throw new ProxyToolsError(fromSaved ? "No saved proxy is free. Add proxies first." : "Paste or upload replacement proxies");
   const selected = selectProxyProfiles(profiles, input.scope).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const byId = new Map(selected.map((p) => [p.id, p]));
   const rows: PlannedProxyReplacement[] = [];
@@ -91,15 +94,27 @@ export function buildProxyPreview(profiles: ProxyInventoryProfile[], input: Prox
         else for (const profile of matches) add(profile, next);
       }
     } else if (input.mode === "list") {
-      const proxies = input.input.split(/\r?\n/).filter((line) => line.trim()).map((line) => {
+      const proxies = fromSaved ? saved : input.input.split(/\r?\n/).filter((line) => line.trim()).map((line) => {
         const proxy = parseProxySpec("http", line);
         if (!proxy) throw new Error("empty");
         return proxy;
       });
       const perProxy = input.profilesPerProxy ?? 1;
       if (!Number.isInteger(perProxy) || perProxy < 1) throw new Error("profilesPerProxy");
-      selected.forEach((profile, index) => add(profile, proxies[Math.floor(index / perProxy)]));
-      unusedProxies = Math.max(0, proxies.length - Math.ceil(selected.length / perProxy));
+      if (input.keepSharing !== undefined && typeof input.keepSharing !== "boolean") throw new Error("keepSharing");
+      if (input.keepSharing) {
+        // One new proxy per current proxy: profiles that share a proxy now share its replacement.
+        const shared = new Map<string, ProxyInventoryProfile[]>();
+        for (const profile of selected) {
+          const key = profile.proxy && !profile.proxyError ? proxyIdentityKey(profile.proxy) : JSON.stringify(["profile", profile.id]);
+          shared.set(key, [...(shared.get(key) ?? []), profile]);
+        }
+        [...shared.values()].forEach((group, index) => { for (const profile of group) add(profile, proxies[index]); });
+        unusedProxies = Math.max(0, proxies.length - shared.size);
+      } else {
+        selected.forEach((profile, index) => add(profile, proxies[Math.floor(index / perProxy)]));
+        unusedProxies = Math.max(0, proxies.length - Math.ceil(selected.length / perProxy));
+      }
     } else throw new Error("mode");
   } catch {
     throw new ProxyToolsError("Invalid proxy input. Check the selected format and proxy settings.");
@@ -119,9 +134,17 @@ export async function checkProfileProxies(
   deps: {
     direct?: () => Promise<EgressInfo | null>;
     check?: (proxy: ProxySpec, options: ProxyCheckOptions) => Promise<ProxyCheckResult>;
+    /** Send the same rows with no check run: the proxy list. */
+    listOnly?: boolean;
+    /** Saved proxies that no profile uses: each is a row of its own, under its own key. */
+    extra?: ReadonlyArray<{ key: string; proxy: ProxySpec }>;
+    /** A result that needs no new check: the kept one for the list, a recent one for a background check. */
+    known?: (proxy: ProxySpec) => SavedProxyCheck | undefined;
+    /** Called with each new result. */
+    onResult?: (proxy: ProxySpec, row: ProxyCheckView) => void;
   } = {},
 ): Promise<void> {
-  const unique = new Map<string, { proxy: ProxySpec; row: ProxyCheckView }>();
+  const unique = new Map<string, { proxy: ProxySpec; row: ProxyCheckView; known?: boolean }>();
   const excluded: ProxyCheckView[] = [];
   for (const profile of profiles) {
     const ref = { id: profile.id, name: profile.name, group: profile.group };
@@ -133,22 +156,43 @@ export async function checkProfileProxies(
     const key = proxyIdentityKey(profile.proxy);
     const group = unique.get(key);
     if (group) group.row.profiles.push(ref);
-    else unique.set(key, { proxy: profile.proxy, row: { ...base, status: profile.proxy.type === "https" ? "unsupported" : "unavailable" } });
+    else unique.set(key, { proxy: profile.proxy, row: { ...base, status: profile.proxy.type === "https" ? "unsupported" : deps.listOnly ? "unchecked" : "unavailable" } });
   }
-  send({ type: "summary", selectedProfiles: profiles.length, uniqueProxies: unique.size, duplicatesSkipped: profiles.length - excluded.length - unique.size });
+  const shared = profiles.length - excluded.length - unique.size;
+  for (const extra of deps.extra ?? []) {
+    const key = proxyIdentityKey(extra.proxy);
+    // A profile that uses the same proxy already has the row.
+    if (unique.has(key)) continue;
+    unique.set(key, { proxy: extra.proxy, row: {
+      key: extra.key, proxy: `${extra.proxy.type}://${proxyHostPort(extra.proxy)}`, profiles: [], pool: true, checkedAt: Date.now(),
+      status: extra.proxy.type === "https" ? "unsupported" : deps.listOnly ? "unchecked" : "unavailable",
+    } });
+  }
+  send({ type: "summary", selectedProfiles: profiles.length, uniqueProxies: unique.size, duplicatesSkipped: shared });
   for (const row of excluded) send({ type: "check", row });
   const items = [...unique.values()];
-  const direct = items.some((item) => item.row.status !== "unsupported") && !cancelled()
+  for (const item of items) {
+    const known = item.row.status === "unsupported" ? undefined : deps.known?.(item.proxy);
+    if (!known) continue;
+    item.row = { ...item.row, status: known.status, reason: known.reason, ip: known.ip, country: known.country, checkedAt: known.checkedAt };
+    item.known = true;
+  }
+  if (deps.listOnly) {
+    for (const item of items) send({ type: "check", row: item.row });
+    return;
+  }
+  const direct = items.some((item) => item.row.status !== "unsupported" && !item.known) && !cancelled()
     ? await (deps.direct ?? (() => fetchDirectEgress()))().catch(() => null) : null;
   let index = 0, completed = 0;
   send({ type: "progress", phase: "checking", completed, total: items.length });
   const worker = async () => {
     while (!cancelled() && index < items.length) {
       const item = items[index++]!;
-      if (item.row.status !== "unsupported") {
+      if (item.row.status !== "unsupported" && !item.known) {
         try {
           const result = await (deps.check ?? checkProxy)(item.proxy, { direct });
           item.row = { ...item.row, status: result.status, reason: result.reason, ip: result.ip, country: result.country, checkedAt: Date.now() };
+          deps.onResult?.(item.proxy, item.row);
         } catch { item.row = { ...item.row, status: "unavailable", reason: "check_unavailable", checkedAt: Date.now() }; }
       }
       send({ type: "check", row: item.row });

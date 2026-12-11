@@ -111,6 +111,18 @@ test("bulk checks stream redacted deduplicated results without opening a browser
   expect(JSON.stringify(output)).not.toContain("test-private-proxy");
 });
 
+test("the proxy list streams unchecked rows and runs no check", async () => {
+  const { request, options } = setup();
+  let calls = 0;
+  options.proxyCheck = async () => { calls++; return { status: "working", attempts: 3, successes: 3 }; };
+  const output = await events(await request("list", { scope: { all: true } }));
+  expect(calls).toBe(0);
+  const rows = output.flatMap((event) => event.type === "check" ? [event.row] : []);
+  expect(rows.map((row) => [row.status, row.proxy, row.profiles.map((item) => item.id)])).toEqual([["unchecked", "http://old.example:8080", ["p1", "p2"]]]);
+  expect(output.at(-1)).toEqual({ type: "done" });
+  expect(JSON.stringify(output)).not.toContain("test-private-proxy");
+});
+
 test("bulk routes enforce JSON origin checks and never use a remote launch cache", async () => {
   const { request, launcher, store } = setup();
   expect((await request("preview", {}, {}, { "Content-Type": "application/json", Origin: "https://other.example" } as any)).status).toBe(403);
@@ -242,4 +254,92 @@ test("a different Cloud account cannot apply an earlier preview", async () => {
   (options.cloudConnection!.client as any).status = async () => ({ account: { id: "account2" }, workspace: { id: "workspace2" } });
   (options.cloudConnection as any).accountId = () => "account2";
   expect((await request("apply", { previewId: result.previewId }, options)).status).toBe(409);
+});
+
+const rowsOf = (output: ProxyProgressEvent[]) => output.flatMap((event) => event.type === "check" ? [event.row] : []);
+
+test("a check result is kept: the next list shows it, and a new proxy starts unchecked", async () => {
+  const { store, request, options, launcher } = setup();
+  options.proxyCheck = async () => ({ status: "failed", attempts: 3, successes: 0, reason: "authentication_failed" });
+  await events(await request("check", { scope: { all: true } }));
+  const listed = rowsOf(await events(await request("list", { scope: { all: true } })));
+  expect(listed.map((row) => [row.status, row.reason])).toEqual([["failed", "authentication_failed"]]);
+  // The health view names the profiles and the proxy, never the address or the login.
+  const health = await (await handleUiRequest(new Request("http://localhost/ui/api/proxy-health"), launcher, store, null, options))!.json();
+  expect(Object.keys(health.profiles).sort()).toEqual(["p1", "p2"]);
+  expect(health.profiles.p1).toMatchObject({ status: "failed", reason: "authentication_failed" });
+  expect(health.profiles.p1.proxy).toBe(health.profiles.p2.proxy);
+  expect(JSON.stringify(health)).not.toContain("old.example");
+  expect(JSON.stringify(health)).not.toContain("test-private-proxy");
+  // An answer that is not a result leaves the kept result as it is.
+  options.proxyCheck = async () => { throw new Error("check service down"); };
+  await events(await request("check", { scope: { all: true } }));
+  expect(rowsOf(await events(await request("list", { scope: { all: true } })))[0]!.status).toBe("failed");
+  const profile = store.getProfile("p1")!;
+  store.upsertProfile({ ...profile, proxy: { ...proxy, host: "new.example" } });
+  const after = rowsOf(await events(await request("list", { scope: { all: true } })));
+  expect(after.map((row) => [row.proxy, row.status]).sort()).toEqual([["http://new.example:8080", "unchecked"], ["http://old.example:8080", "failed"]]);
+  expect(Object.keys((await (await handleUiRequest(new Request("http://localhost/ui/api/proxy-health"), launcher, store, null, options))!.json()).profiles)).toEqual(["p2"]);
+});
+
+test("a background check leaves recent results alone and checks the rest", async () => {
+  const { request, options } = setup();
+  let calls = 0;
+  options.proxyCheck = async () => { calls++; return { status: "working", attempts: 3, successes: 3, ip: "203.0.113.9", country: "US" }; };
+  await events(await request("check", { scope: { all: true } }));
+  expect(calls).toBe(1);
+  const recent = rowsOf(await events(await request("check", { scope: { all: true }, olderThanMs: 3_600_000 })));
+  expect(calls).toBe(1);
+  expect(recent.map((row) => [row.status, row.ip, row.country])).toEqual([["working", "203.0.113.9", "US"]]);
+  await events(await request("check", { scope: { all: true }, olderThanMs: 0 }));
+  expect(calls).toBe(2);
+  expect((await request("check", { scope: { all: true }, olderThanMs: "1" })).status).toBe(400);
+});
+
+test("saved proxies: added once, listed with no login, checked, handed to profiles best first, and gone from the spare list when used", async () => {
+  const { store, request, options } = setup(["p1", "p2", "p3"]);
+  const added = await (await request("pool-add", { input: "spare1.example:9000:u1:secret-one\nsocks5://u2:secret-two@spare2.example:1080\nspare1.example:9000:u1:secret-one\nold.example:8080:test-user:test-private-proxy\n::::\n" })).json();
+  expect(added).toMatchObject({ ok: true, added: 2, skipped: 1, invalid: 1 });
+  expect(added.keys).toHaveLength(2);
+  expect((await (await request("pool-add", { input: "spare1.example:9000:u1:secret-one" })).json()).added).toBe(0);
+  const listed = rowsOf(await events(await request("list", { scope: { all: true } })));
+  const spare = listed.filter((row) => row.pool);
+  expect(spare.map((row) => [row.proxy, row.status, row.profiles.length])).toEqual([["http://spare1.example:9000", "unchecked", 0], ["socks5://spare2.example:1080", "unchecked", 0]]);
+  expect(spare.map((row) => row.key)).toEqual(added.keys);
+  expect(JSON.stringify(listed)).not.toContain("secret-");
+  // Only the asked saved proxy is checked; the second one fails, so the first is handed out first.
+  const checked: string[] = [];
+  options.proxyCheck = async (target) => { checked.push(target.host); return target.host === "spare1.example" ? { status: "failed", attempts: 3, successes: 0, reason: "timeout" } : { status: "working", attempts: 3, successes: 3 }; };
+  await events(await request("check", { scope: { all: true, ids: [] }, pool: [added.keys[0]] }));
+  expect(checked).toEqual(["spare1.example"]);
+  await events(await request("check", { scope: { all: true, ids: [] }, pool: true }));
+  expect(checked.sort()).toEqual(["spare1.example", "spare1.example", "spare2.example"]);
+  const views = await (await request("pool-list", {})).json();
+  expect(views.proxies.map((item: { proxy: string; status: string }) => [item.proxy, item.status])).toEqual([["socks5://spare2.example:1080", "working"]]);
+  expect(JSON.stringify(views)).not.toContain("secret-");
+  expect((await (await request("pool-take", { key: views.proxies[0].key })).json()).proxy).toMatchObject({ type: "socks5", host: "spare2.example", user: "u2", pass: "secret-two" });
+  expect((await request("pool-take", { key: "pool:none" })).status).toBe(404);
+  // A replacement from the saved proxies: the dead one is never used, so one proxy goes to the three profiles that share the old one.
+  const preview = await (await request("preview", { scope: { all: true }, mode: "list", input: "", pool: true, keepSharing: true })).json() as ProxyPreview;
+  expect(preview.rows.map((row) => [row.proxy, row.status])).toEqual(Array(3).fill(["socks5://spare2.example:1080", "ready"]));
+  await events(await request("apply", { previewId: preview.previewId }));
+  expect(store.getProfile("p1")!.proxy).toMatchObject({ host: "spare2.example", pass: "secret-two" });
+  // A proxy that a profile has is offered to no other profile, also before the list is read again.
+  expect((await (await request("pool-list", {})).json()).proxies).toEqual([]);
+  expect(store.listPoolProxies().map((entry) => entry.proxy.host)).toEqual(["spare1.example"]);
+  const after = rowsOf(await events(await request("list", { scope: { all: true } })));
+  expect(after.filter((row) => row.pool).map((row) => row.proxy)).toEqual(["http://spare1.example:9000"]);
+  expect(after.find((row) => !row.pool)!.status).toBe("working");
+  expect((await (await request("pool-remove", { keys: [added.keys[0]] })).json()).removed).toBe(1);
+  expect(rowsOf(await events(await request("list", { scope: { all: true } }))).some((row) => row.pool)).toBe(false);
+  expect((await request("preview", { scope: { all: true }, mode: "list", input: "", pool: true })).status).toBe(400);
+});
+
+test("Cloud: a check alone is enough for the health view to name the profile", async () => {
+  const { store, request, launcher } = setup([]);
+  const options = cloudOptions();
+  options.proxyCheck = async () => ({ status: "failed", attempts: 3, successes: 0, reason: "timeout" });
+  await events(await request("check", { scope: { all: true } }, options));
+  const health = await (await handleUiRequest(new Request("http://localhost/ui/api/proxy-health"), launcher, store, null, options))!.json();
+  expect(health.profiles).toMatchObject({ p1: { status: "failed", reason: "timeout" } });
 });

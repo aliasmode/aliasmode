@@ -4,11 +4,13 @@ import { lookupExitLocation } from "./geoip.ts";
 import { localeAfterProxyExit } from "./profile-locale.ts";
 import { buildProxyPreview, checkProfileProxies, replacementState, selectProxyProfiles, ProxyToolsError, type PlannedProxyReplacement, type ProxyInventoryProfile } from "./proxy-bulk.ts";
 import { normalizeProxySpec, proxyHostPort, proxyIdentityKey } from "./proxy.ts";
+import { parsePoolInput, poolId, poolKey, proxyId, savedProxyViews, usablePoolProxies } from "./proxy-pool.ts";
 import { runProxyReplacements } from "./proxy-replacements.ts";
 import type { Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
 import type { UiRuntimeOptions } from "./ui.ts";
 import type { ProxyPreview, ProxyPreviewInput, ProxyProgressEvent, ProxyScope } from "./proxy-tools-types.ts";
+import type { ProxySpec } from "./types.ts";
 
 type Preview = { id: string; owner: string; scope: ProxyScope; rows: PlannedProxyReplacement[]; unusedProxies: number };
 const states = new WeakMap<ProfileStore, { preview?: Preview; applying: boolean }>();
@@ -71,9 +73,44 @@ export async function handleProxyToolsRequest(
       if (!preview || preview.owner !== owner || preview.id !== body.previewId) throw new ProxyToolsError("Preview expired. Preview the replacements again.", 409);
       return preview;
     };
-    if (state.applying && action !== "check") throw new ProxyToolsError("Replacement is still running", 409);
+    if (state.applying && action !== "check" && action !== "list") throw new ProxyToolsError("Replacement is still running", 409);
+    /** The proxies that profiles use now. A saved proxy among them is no longer a spare one. */
+    const used = (profiles: ProxyInventoryProfile[]) => {
+      const assigned = new Map(profiles.flatMap((p) => p.proxy && !p.proxyError ? [[p.id, proxyId(p.proxy)] as const] : []));
+      const inUse = new Set(assigned.values());
+      const taken = store.listPoolProxies().filter((entry) => inUse.has(entry.id)).map((entry) => entry.id);
+      if (taken.length) store.removePoolProxies(taken);
+      // Cloud profiles are not on this computer: the kept results reach them through this list.
+      if (cloud) store.setProxyCheckProfiles(assigned);
+      return inUse;
+    };
+    if (action === "pool-add") {
+      if (typeof body.input !== "string" || !body.input.trim()) throw new ProxyToolsError("Paste or upload proxies");
+      const parsed = parsePoolInput(body.input);
+      const inUse = used(await inventory());
+      assertCurrent();
+      const added = store.addPoolProxies(parsed.proxies.filter((entry) => !inUse.has(entry.id)));
+      return response({ ok: true, added: added.length, skipped: parsed.proxies.length - added.length, invalid: parsed.invalid, keys: added.map(poolKey) });
+    }
+    if (action === "pool-remove") {
+      if (!Array.isArray(body.keys) || body.keys.some((key: unknown) => typeof key !== "string")) throw new ProxyToolsError("Select saved proxies to delete");
+      return response({ ok: true, removed: store.removePoolProxies(body.keys.map(poolId)) });
+    }
+    if (action === "pool-list") {
+      used(await inventory());
+      return response({ ok: true, proxies: savedProxyViews(store) });
+    }
+    if (action === "pool-take") {
+      // One saved proxy for the New profile form, which shows every proxy field. The proxy stays saved until a profile has it.
+      const entry = typeof body.key === "string" ? store.listPoolProxies().find((item) => item.id === poolId(body.key)) : undefined;
+      if (!entry) throw new ProxyToolsError("This saved proxy is gone. Pick another one.", 404);
+      return response({ ok: true, proxy: entry.proxy });
+    }
     if (action === "preview") {
-      const built = buildProxyPreview(await inventory(), body as ProxyPreviewInput);
+      const profiles = await inventory();
+      used(profiles);
+      const free = body.pool === true ? usablePoolProxies(store.listPoolProxies(), store.listProxyChecks()).map((entry) => entry.proxy) : [];
+      const built = buildProxyPreview(profiles, body as ProxyPreviewInput, free);
       assertCurrent();
       state.preview = { id: crypto.randomUUID(), owner, scope: structuredClone(body.scope), ...built };
       return response(previewView(state.preview));
@@ -95,9 +132,11 @@ export async function handleProxyToolsRequest(
       state.preview = { ...previous, id: crypto.randomUUID(), rows };
       return response(previewView(state.preview));
     }
-    if (action !== "check" && action !== "apply") throw new ProxyToolsError("Unknown proxy operation", 404);
+    if (action !== "check" && action !== "list" && action !== "apply") throw new ProxyToolsError("Unknown proxy operation", 404);
     const preview = action === "apply" ? getPreview() : undefined;
     if (body.ids !== undefined && (!Array.isArray(body.ids) || body.ids.some((id: unknown) => typeof id !== "string"))) throw new ProxyToolsError("Invalid profile selection");
+    if (body.pool !== undefined && body.pool !== true && (!Array.isArray(body.pool) || body.pool.some((key: unknown) => typeof key !== "string"))) throw new ProxyToolsError("Invalid saved proxy selection");
+    if (body.olderThanMs !== undefined && !(Number.isFinite(body.olderThanMs) && body.olderThanMs >= 0)) throw new ProxyToolsError("Invalid check age");
     if (preview) state.applying = true;
     let clientGone = false;
     const cancelled = () => clientGone || !current();
@@ -113,9 +152,32 @@ export async function handleProxyToolsRequest(
           send({ type: "progress", phase: "loading", completed: 0, total: 1 });
           const profiles = await inventory();
           send({ type: "progress", phase: "loading", completed: 1, total: 1 });
-          if (action === "check") {
-            await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled,
-              options.proxyCheck ? { check: options.proxyCheck, direct: async () => null } : undefined);
+          if (action !== "apply") {
+            // A list or a check changes no profile, so it does not hold the account's turn while it runs.
+            transition?.release();
+            const inUse = used(profiles);
+            const saved = store.listProxyChecks();
+            const pool = store.listPoolProxies();
+            if (action === "list") {
+              store.keepProxyChecks(new Set([...inUse, ...pool.map((entry) => entry.id)]));
+              // The proxy list: the same rows as a check, with the kept results and no network use.
+              await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled, {
+                listOnly: true, extra: pool.map((entry) => ({ key: poolKey(entry.id), proxy: entry.proxy })), known: (proxy) => saved.get(proxyId(proxy)),
+              });
+            } else {
+              const keys = body.pool === true ? null : new Set<string>(body.pool ?? []);
+              const recent = body.olderThanMs === undefined ? null : Date.now() - body.olderThanMs;
+              await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled, {
+                ...(options.proxyCheck ? { check: options.proxyCheck, direct: async () => null } : {}),
+                extra: body.pool === undefined ? [] : pool.filter((entry) => !keys || keys.has(poolKey(entry.id))).map((entry) => ({ key: poolKey(entry.id), proxy: entry.proxy })),
+                // A background check leaves a proxy alone when its last result is recent enough.
+                ...(recent === null ? {} : { known: (proxy: ProxySpec) => { const last = saved.get(proxyId(proxy)); return last && last.checkedAt >= recent ? last : undefined; } }),
+                onResult(proxy, row) {
+                  if (row.status !== "working" && row.status !== "failed" && row.status !== "unstable") return;
+                  store.saveProxyCheck(proxyId(proxy), { status: row.status, reason: row.reason, ip: row.ip, country: row.country, checkedAt: row.checkedAt });
+                },
+              });
+            }
           } else if (preview) {
             const selectedIds = body.ids ? new Set<string>(body.ids) : null;
             for (const row of preview.rows) {

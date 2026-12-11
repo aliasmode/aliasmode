@@ -34,6 +34,7 @@ import type { StatePaths } from "./paths.ts";
 import type { ChromiumRuntime, FingerprintVerdict, Profile, CookieRecord, ProxySpec } from "./types.ts";
 import { checkProxy as runProxyCheck, type ProxyCheckResult } from "./proxy-check.ts";
 import { handleProxyToolsRequest } from "./proxy-tools.ts";
+import { proxyHealth } from "./proxy-pool.ts";
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
@@ -1347,7 +1348,18 @@ export async function handleUiRequest(
       if (rejected) return rejected;
       const body = await req.json() as Record<string, unknown>;
       const action = String(body.action ?? "");
-      if (action === "invite") return Response.json(await cloud.createInvitation(String(body.email ?? ""), body.role === "admin" ? "admin" : "member"));
+      if (action === "invite") {
+        const email = String(body.email ?? ""), role = body.role === "admin" ? "admin" : "member";
+        const grants = (Array.isArray(body.grants) ? body.grants : []).flatMap((grant: any) =>
+          typeof grant?.folderName === "string" && grant.folderName ? [{ folderName: grant.folderName as string, permission: grant.permission === "edit" ? "edit" as const : "view" as const }] : []);
+        try {
+          return Response.json(await cloud.createInvitation(email, role, grants));
+        } catch (error) {
+          // A Cloud without invitation grants rejects the field before it creates anything: invite without it.
+          if (!grants.length || !(error instanceof CloudApiError && error.code === "validation_failed")) throw error;
+          return Response.json({ ...await cloud.createInvitation(email, role), grantsSkipped: true });
+        }
+      }
       if (action === "create-folder") return Response.json(await cloud.createFolder(String(body.name ?? ""), typeof body.parentName === "string" ? body.parentName : null));
       if (action === "move-folder") return Response.json(await cloud.moveFolder(String(body.name ?? ""), typeof body.parentName === "string" ? body.parentName : null));
       if (action === "profile-grant") return Response.json(await cloud.setProfileGrant(String(body.profileId ?? ""), String(body.accountId ?? ""), body.permission === "edit" ? "edit" : "view"));
@@ -1482,6 +1494,12 @@ export async function handleUiRequest(
       { ok: false, error: "AliasMode Cloud authentication is required" },
       { status: 503 },
     );
+  }
+
+  // Which profiles have a proxy that failed its last check: saved results only, so this is cheap to ask often.
+  if (pathname === "/ui/api/proxy-health" && req.method === "GET") {
+    if (remote) return noStoreJson({ ok: true, profiles: {}, saved: 0 });
+    return noStoreJson(proxyHealth(store, !!options.cloudBrowser));
   }
 
   if (pathname.startsWith("/ui/api/proxies/")) {

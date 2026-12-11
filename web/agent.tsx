@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "./i18n.tsx";
+import { useConfirm } from "./confirm.tsx";
 import { Markdown } from "./markdown.tsx";
 import { WalletPanel, formatUsd } from "./store.tsx";
+import { readPref, writePref } from "./shell-prefs.ts";
 import {
   deleteAgentConversation,
   fetchAgent,
@@ -22,6 +25,10 @@ import type { AiUsageResponse, GetWalletResponse } from "../contracts/cloud-v1.t
 const POLL_MS = 1500;
 const STEP_TEXT_MAX = 2000;
 const DAY_MS = 86_400_000;
+/** The chat list on the Agent page can be hidden; the choice is kept. */
+const CHATS_HIDDEN_KEY = "aliasmode.agent.chatsHidden";
+/** The chat list gets a search field from this many chats. */
+const CHAT_SEARCH_MIN = 8;
 
 type Translate = (source: string, values?: Record<string, string | number>) => string;
 
@@ -53,6 +60,8 @@ const GLYPHS = {
   mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>,
   shield: <><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" /><path d="M9 12l2 2 4-4" /></>,
   trend: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></>,
+  panel: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M9 4v16" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
 } as const;
 
 type GlyphName = keyof typeof GLYPHS;
@@ -190,6 +199,12 @@ export function groupConversations<T extends { updatedAt: string }>(items: T[], 
   return groups.filter((group) => group.items.length > 0);
 }
 
+/** Chats whose title contains the search text; an empty search keeps all of them. */
+export function filterConversations<T extends { title: string }>(items: T[], query: string): T[] {
+  const needle = query.trim().toLowerCase();
+  return needle ? items.filter((item) => item.title.toLowerCase().includes(needle)) : items;
+}
+
 /** Close a popover on an outside click or Escape. */
 function useDismiss<T extends HTMLElement>(open: boolean, close: () => void) {
   const ref = useRef<T>(null);
@@ -215,6 +230,8 @@ export const AGENT_FINISHED_EVENT = "aliasmode-agent-finished";
 
 /** Agent state shared by the full page and the side panel, so both show the same chat and draft. */
 function useAgentController(visible: boolean) {
+  const { t } = useTranslation();
+  const confirm = useConfirm();
   const [settings, setSettings] = useState<AgentSettingsView | null>(null);
   const [conversations, setConversations] = useState<AgentConversationSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -292,8 +309,8 @@ function useAgentController(visible: boolean) {
   return {
     settings, setSettings, conversations, selectedId, conversation, usage, loadUsage, composer, setComposer, busy, error,
     focusKey, focus, running, anyRunning, open, newChat,
-    remove: (id: string, question: string) => {
-      if (!confirm(question)) return;
+    remove: async (id: string, question: string) => {
+      if (!await confirm({ title: t("Delete chat"), message: question, confirmLabel: t("Delete"), danger: true })) return;
       void act(async () => {
         await deleteAgentConversation(id);
         setConversations((list) => list.filter((item) => item.id !== id));
@@ -344,6 +361,15 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
   const [walletOpen, setWalletOpen] = useState(false);
   const agent = useAgentController(active || panelOpen);
   const launcherRef = useRef<HTMLButtonElement>(null);
+  const [chatsHidden, setChatsHidden] = useState(() => readPref(CHATS_HIDDEN_KEY) === "1");
+  const [chatQuery, setChatQuery] = useState("");
+  const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
+  // The page header shows the open chat's title next to "Agent".
+  useLayoutEffect(() => { setHeadSlot(active ? document.getElementById("agent-head-slot") : null); }, [active]);
+  const toggleChats = () => setChatsHidden((hidden) => { writePref(CHATS_HIDDEN_KEY, hidden ? "0" : "1"); return !hidden; });
+  const chatTitle = agent.selectedId
+    ? agent.conversation?.title || agent.conversations.find((item) => item.id === agent.selectedId)?.title || ""
+    : "";
 
   useEffect(() => {
     // A remount (account change) must not send the same prompt, and bill it, again.
@@ -363,19 +389,42 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
     onAddFunds={openWallet} onUseCloud={onUseCloud} />;
 
   return <>
-    {active && <div className="workspace agent-page">
+    {active && <div className={`workspace agent-page${chatsHidden ? " chats-hidden" : ""}`}>
       <aside className="agent-history" aria-label={t("Chats")}>
-        <button type="button" className="agent-newchat" onClick={() => agent.newChat()}>
-          <Glyph name="compose" />{t("New chat")}
-        </button>
-        <ChatList agent={agent} />
+        <div className="agent-history-inner">
+          <div className="agent-history-head">
+            <button type="button" className="agent-newchat" onClick={() => agent.newChat()}>
+              <Glyph name="compose" />{t("New chat")}
+            </button>
+            <button type="button" className="agent-iconbtn agent-history-toggle" title={t("Hide chats")} aria-label={t("Hide chats")}
+              aria-expanded="true" onClick={toggleChats}><Glyph name="panel" /></button>
+          </div>
+          {agent.conversations.length >= CHAT_SEARCH_MIN && <label className="agent-chat-search">
+            <Glyph name="search" className="sm" />
+            <input type="search" value={chatQuery} placeholder={t("Search chats…")} aria-label={t("Search chats")}
+              onChange={(event) => setChatQuery(event.target.value)} />
+          </label>}
+          <ChatList agent={agent} query={chatQuery} />
+        </div>
       </aside>
-      <section className="agent-main">{chat(false)}</section>
+      <section className="agent-main">
+        {chatsHidden && <div className="agent-rail">
+          <button type="button" className="agent-iconbtn agent-history-toggle" title={t("Show chats")} aria-label={t("Show chats")}
+            aria-expanded="false" onClick={toggleChats}><Glyph name="panel" /></button>
+          <button type="button" className="agent-iconbtn agent-rail-new" title={t("New chat")} aria-label={t("New chat")}
+            onClick={() => agent.newChat()}><Glyph name="compose" /></button>
+        </div>}
+        {chat(false)}
+      </section>
     </div>}
+    {active && headSlot && chatTitle && createPortal(<>
+      <span className="crumb-sep" aria-hidden="true">/</span>
+      <span className="head-title" title={chatTitle}>{chatTitle}</span>
+    </>, headSlot)}
 
     {!active && !panelOpen && <button ref={launcherRef} type="button" className="agent-launcher" data-tip={t("Agent")}
       aria-label={agent.anyRunning ? t("Open the agent (working)") : t("Open the agent")} onClick={() => setPanelOpen(true)}>
-      <Glyph name="sparkle" />
+      <Glyph name="sparkle" /><span className="agent-launcher-label">{t("Agent")}</span>
       {agent.anyRunning && <span className="agent-launcher-dot" aria-hidden="true" />}
     </button>}
 
@@ -402,11 +451,13 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
   </>;
 }
 
-function ChatList({ agent, onPicked }: { agent: Agent; onPicked?: () => void }) {
+function ChatList({ agent, query = "", onPicked }: { agent: Agent; query?: string; onPicked?: () => void }) {
   const { t } = useTranslation();
   if (!agent.conversations.length) return <p className="agent-chats-empty">{t("Your chats appear here.")}</p>;
+  const shown = filterConversations(agent.conversations, query);
+  if (!shown.length) return <p className="agent-chats-empty">{t("No chats match.")}</p>;
   return <div className="agent-chats">
-    {groupConversations(agent.conversations).map((group) => <section key={group.label}>
+    {groupConversations(shown).map((group) => <section key={group.label}>
       <h4>{t(group.label)}</h4>
       <ul>
         {group.items.map((item) => {
@@ -458,6 +509,7 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
   const { settings, conversation, usage, busy, running } = agent;
+  const empty = !conversation && !agent.selectedId;
 
   const toBottom = (smooth = false) => {
     const box = scrollRef.current;
@@ -483,7 +535,7 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
     if (!box) return;
     box.style.height = "auto";
     box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
-  }, [agent.composer]);
+  }, [agent.composer, empty]);
   useEffect(() => {
     const box = composerRef.current;
     if (!box) return;
@@ -498,12 +550,19 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
 
   const ownModel = settings?.source === "own";
   const needsCloud = !!settings && !ownModel && !cloudMode;
-  const empty = !conversation && !agent.selectedId;
   const turns = agentTurns(conversation?.messages ?? []);
   if (running && turns.at(-1)?.role !== "agent") turns.push({ role: "agent", steps: [], texts: [] });
 
-  const model = <ModelMenu settings={settings} open={modelOpen} up={compact} onToggle={setModelOpen}
+  // The full page starts with the composer in the middle; a chat docks it at the bottom.
+  const start = empty && !compact;
+  const model = <ModelMenu settings={settings} open={modelOpen} onToggle={setModelOpen}
     onSaved={(next) => { agent.setSettings(next); void agent.loadUsage(); }} />;
+  const suggestions = <div className="agent-suggestions">
+    {SUGGESTIONS.map((item) => <button type="button" key={item.title} onClick={() => { agent.setComposer(t(item.text)); agent.focus(); }}>
+      <span className="agent-suggestion-icon"><Glyph name={item.icon} /></span>
+      <span className="agent-suggestion-text"><strong>{t(item.title)}</strong><span>{t(item.text)}</span></span>
+    </button>)}
+  </div>;
   const fundsLink = canTopUp && <button type="button" className="agent-link" onClick={onAddFunds}>{t("Add funds")}</button>;
   const credits = !ownModel && usage && <>
     <span>{t("Free this month: {left} of {total} left", { left: formatMicroUsd(usage.freeLeftMicro, language), total: formatMicroUsd(usage.freeAllowanceMicro, language) })}</span>
@@ -523,22 +582,15 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
     </div>
   </div>;
 
-  return <div className={`agent-chat${compact ? " compact" : ""}`}>
-    {!compact && <header className="agent-bar">{model}<span className="spacer" />{cost}</header>}
-
+  return <div className={`agent-chat${compact ? " compact" : ""}${start ? " start" : ""}`}>
     <div className="agent-scroll" ref={scrollRef} onScroll={onScroll}>
       <div className={`agent-column${empty ? " empty" : ""}`}>
         {empty ? <div className="agent-empty">
           <span className="agent-empty-mark"><Glyph name="sparkle" /></span>
           <h2>{t("What should the agent do?")}</h2>
           <p>{t("The agent opens your profiles, browses like you and reports back. It keeps working in the background while you use AliasMode.")}</p>
-          <div className="agent-suggestions">
-            {SUGGESTIONS.map((item) => <button type="button" key={item.title} onClick={() => { agent.setComposer(t(item.text)); agent.focus(); }}>
-              <span className="agent-suggestion-icon"><Glyph name={item.icon} /></span>
-              <span className="agent-suggestion-text"><strong>{t(item.title)}</strong><span>{t(item.text)}</span></span>
-            </button>)}
-          </div>
-          {cloudCard}
+          {compact && suggestions}
+          {compact && cloudCard}
         </div> : <>
           {cloudCard}
           {turns.map((turn, index) => turn.role === "user"
@@ -574,18 +626,24 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
         onClick={() => { stick.current = true; toBottom(true); }}><Glyph name="arrowDown" /></button>}
       {agent.error && <div className="agent-error" role="alert"><Glyph name="alert" className="sm" />{agent.error}</div>}
       <form className="agent-composer" onSubmit={(event) => { event.preventDefault(); send(); }}
-        onMouseDown={(event) => { if (event.target === event.currentTarget) { event.preventDefault(); composerRef.current?.focus(); } }}>
+        onMouseDown={(event) => {
+          const target = event.target as HTMLElement;
+          if (target === event.currentTarget || target.classList.contains("agent-composer-bar") || target.classList.contains("spacer")) {
+            event.preventDefault(); composerRef.current?.focus();
+          }
+        }}>
         <textarea ref={composerRef} rows={1} value={agent.composer} aria-label={t("Message to the agent")} placeholder={t("Message the agent…")}
           onChange={(event) => agent.setComposer(event.target.value)} onKeyDown={onComposerKey} />
-        {running
-          ? <button type="button" className="agent-send stop" title={t("Stop")} aria-label={t("Stop")} disabled={busy} onClick={agent.stop}><Glyph name="stop" /></button>
-          : <button type="submit" className="agent-send" title={t("Send")} aria-label={t("Send")} disabled={!agent.composer.trim() || busy}><Glyph name="arrowUp" /></button>}
+        <div className="agent-composer-bar">
+          {model}<span className="spacer" />{cost}
+          {running
+            ? <button type="button" className="agent-send stop" title={t("Stop")} aria-label={t("Stop")} disabled={busy} onClick={agent.stop}><Glyph name="stop" /></button>
+            : <button type="submit" className="agent-send" title={t("Send")} aria-label={t("Send")} disabled={!agent.composer.trim() || busy}><Glyph name="arrowUp" /></button>}
+        </div>
       </form>
-      {compact ? <div className="agent-footnote">
-        <div className="agent-footnote-row">{model}<span className="spacer" />{cost}</div>
-        {credits && <div className="agent-footnote-row">{credits}</div>}
-      </div> : credits && <div className="agent-footnote"><div className="agent-footnote-row">{credits}</div></div>}
+      {credits && <div className="agent-footnote"><div className="agent-footnote-row">{credits}</div></div>}
     </div>
+    {start && <div className="agent-start-more">{suggestions}{cloudCard}</div>}
   </div>;
 }
 
@@ -646,23 +704,30 @@ function ToolStep({ step, label, icon, pending }: { step: AgentStep; label: stri
   </li>;
 }
 
-function ModelMenu({ settings, open, up, onToggle, onSaved }: {
+function ModelMenu({ settings, open, onToggle, onSaved }: {
   settings: AgentSettingsView | null;
   open: boolean;
-  /** Opens upward from the composer footer in the side panel. */
-  up: boolean;
   onToggle: (open: boolean) => void;
   onSaved: (settings: AgentSettingsView) => void;
 }) {
   const { t } = useTranslation();
   const ref = useDismiss<HTMLDivElement>(open, () => onToggle(false));
+  // The menu hangs on the composer and opens to the side with more room; it scrolls when the room is short.
+  const [place, setPlace] = useState({ up: true, room: 560 });
+  useLayoutEffect(() => {
+    const box = (ref.current?.closest(".agent-composer") ?? ref.current)?.getBoundingClientRect();
+    if (!open || !box) return;
+    const below = window.innerHeight - box.bottom;
+    const up = box.top > below;
+    setPlace({ up, room: Math.max(200, (up ? box.top : below) - 24) });
+  }, [open]);
   const label = settings?.source === "own" ? settings.model || t("Your own model") : "AliasMode AI";
   return <div className="agent-model" ref={ref}>
     <button type="button" className="agent-model-chip" aria-haspopup="dialog" aria-expanded={open} title={t("Model")} disabled={!settings}
       onClick={() => onToggle(!open)}>
       <Glyph name="sparkle" className="sm" /><span>{label}</span><Glyph name="chevronDown" className="sm" />
     </button>
-    {open && settings && <div className={`popover agent-pop agent-model-pop${up ? " up" : ""}`} role="dialog" aria-label={t("Model")}>
+    {open && settings && <div className={`popover agent-pop agent-model-pop${place.up ? " up" : ""}`} style={{ maxHeight: place.room }} role="dialog" aria-label={t("Model")}>
       <AgentSettingsPanel settings={settings} onSaved={(next) => { onSaved(next); onToggle(false); }} onClose={() => onToggle(false)} />
     </div>}
   </div>;

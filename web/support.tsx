@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "./i18n.tsx";
+import { readPref, writePref } from "./shell-prefs.ts";
 import { CardPaymentView, CryptoPaymentView, formatUsd, isStripeCheckoutUrl, mayStillBeCredited, useNow, watchDeposit, type ActiveDeposit } from "./store.tsx";
 import { SupportRequestError, cancelSupportMonthly, createSupport, fetchSupport, updateSupportProfile, type SupportStatus } from "./api.ts";
 import type { Supporter, SupportTier, SupportTierId } from "../contracts/cloud-v1.ts";
@@ -140,7 +141,8 @@ export function snoozePrompt(state: PromptState, now: number): PromptState {
 
 export function loadPromptState(): PromptState {
   try {
-    const saved = JSON.parse(localStorage.getItem(PROMPT_KEY) ?? "null");
+    // The cookie outlives a restart of the desktop app; localStorage does not (see shell-prefs).
+    const saved = JSON.parse(readPref(PROMPT_KEY) ?? localStorage.getItem(PROMPT_KEY) ?? "null");
     if (!saved || typeof saved !== "object") return EMPTY_PROMPT;
     const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : 0;
     return {
@@ -152,6 +154,7 @@ export function loadPromptState(): PromptState {
 
 function savePromptState(state: PromptState): void {
   try { localStorage.setItem(PROMPT_KEY, JSON.stringify(state)); } catch {}
+  writePref(PROMPT_KEY, JSON.stringify(state));
 }
 
 /** The prompt card's visibility. `note` records a success moment; the context is read when it happens. */

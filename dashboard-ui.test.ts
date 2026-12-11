@@ -256,7 +256,9 @@ test("New and Edit profile dialogs check proxies and show only relevant provider
   // Local mode shows one offer above both Proxies tools: it names how many
   // profiles have no proxy, or offers proxies (replacements after failed checks).
   const proxiesPage = readFileSync(join(import.meta.dir, "web", "proxies.tsx"), "utf8");
-  expect(proxiesPage.match(/<ProxyProviderOffer /g)).toHaveLength(2);
+  // Two cards on the page (only one shows at a time) and one in Replace proxies, for the proxies that replacement still needs.
+  expect(proxiesPage.match(/<ProxyProviderOffer /g)).toHaveLength(3);
+  expect(proxiesPage).toContain('<ProxyProviderOffer placement="proxies-check-failed" replacement quantity={needed - (fromSaved ? spare : pasted)} />');
   expect(proxiesPage).toContain('<ProxyProviderOffer placement="proxies-no-proxy" missing={profilesWithoutProxy} />');
   expect(app).toContain("const profilesWithoutProxy = isCloudMode ? 0 : profiles.filter((p) => !p.proxy?.trim()).length;");
   expect(app).toContain('<ProxyProviderOffer placement="import-no-proxy" missing={profilesWithoutProxy} />');
@@ -374,16 +376,17 @@ test("running profile rows expose Bring to front in Local and Cloud mode", () =>
   expect(app).toContain('onClick={() => act(p.id, bringToFront)}');
   // The running-row branch must stay mode-agnostic: raising a window is a local
   // action on a browser this machine already opened, in Cloud mode too.
-  const runningBranch = app.slice(app.indexOf("{p.running ? ("), app.indexOf(") : p.mobilePersona ? ("));
-  expect(runningBranch).toContain("Bring to front");
-  expect(runningBranch).not.toContain("isCloudMode");
+  const bringToFrontButton = app.slice(app.indexOf("{p.running && (\n                          <button\n                            className=\"iconbtn tip\"\n                            data-tip={t(\"Bring to front\")}"), app.indexOf('{(canManageCloudFolders && isCloudMode'));
+  expect(bringToFrontButton).toContain("Bring to front");
+  expect(bringToFrontButton).not.toContain("isCloudMode");
 });
 
 test("every editable row and the selection bar can add cookies; closed profiles get them at next start", () => {
-  expect(app).toContain('data-tip={t("Add cookies")}');
+  // Row: an item of the "…" menu. Selection bar: an item of the "More" menu.
+  expect(app).toContain('{t("Add cookies")}</button>');
   expect(app).toContain('aria-label={t("Add cookies to {profile}", { profile: p.name })}');
   expect(app).toContain("onClick={() => openCookie([p])}");
-  expect(app).toContain("onClick={() => openCookie(profiles.filter((profile) => selected.has(profile.id)))}");
+  expect(app).toContain("openCookie(profiles.filter((profile) => selected.has(profile.id)))");
   // The row button is not limited to running browsers.
   const runningBranch = app.slice(app.indexOf("{p.running ? ("), app.indexOf(") : p.mobilePersona ? ("));
   expect(runningBranch).not.toContain("openCookie");
@@ -474,26 +477,47 @@ test("sidebar creates persistent groups and gates Cloud deletion to workspace ma
   expect(styles).toContain(".newgroup");
 });
 
-test("Team settings guide invitations and explicit folder access", () => {
-  for (const heading of ["Members", "Invitations", "Join another workspace"]) expect(app).toContain(`{t("${heading}")}</h3>`);
+test("Team settings give one access screen: people, a searchable folder tree, bulk grants and background saves", () => {
+  const teamAccess = readFileSync(join(import.meta.dir, "web", "team-access.tsx"), "utf8");
+  // One dropdown per member per folder (hundreds of controls at 50+ folders) is gone.
+  expect(app).not.toContain("GrantControl");
+  expect(app).not.toContain("runTeamAction");
+  expect(app).toContain("<TeamSettings team={team} setTeam={setTeam} reload={loadTeam}");
+  expect(app).toContain("<AccessDialog target={accessTarget} team={team} setTeam={setTeam} reload={loadTeam}");
+  expect(app).toContain('t("Paste the code from your invitation email. It works only for the email you signed in with.")');
   // The "Your folder access" self-listing was removed on request: an owner or
   // admin already sees every folder, so the list said nothing.
   expect(app).not.toContain("Your folder access");
-  expect(app).toContain('t("Invitations go to that exact verified email. New members see no folders until you grant access here.")');
-  expect(app).toContain('t("Paste the code from your invitation email. It works only for the email you signed in with.")');
-  expect(app).toContain('t(statusCode === "expired" ? "Expired" : "Pending")');
-  expect(app).toContain('t("{folder} access for {email}", { folder: folder.name, email: member.email })');
-  expect(app).toContain('t("Resend invitation to {email}", { email: invite.email })');
-  expect(app).toContain('if (ok) setTeamEmail("")');
-  expect(app).toContain('className="notice" role="status"');
+  expect(teamAccess).not.toContain("Your folder access");
+  for (const heading of ["Members", "Invitations"]) expect(teamAccess).toContain(`{t("${heading}")}`);
+  expect(teamAccess).toContain('t(statusCode === "expired" ? "Expired" : "Pending")');
+  expect(teamAccess).toContain('t("Resend invitation to {email}", { email: invite.email })');
+  // Search, the "with access" filter and bulk grants are what make 50+ folders workable.
+  expect(teamAccess).toContain("visibleAccessRows(rows, query, onlyGranted, collapsed)");
+  expect(teamAccess).toContain("onChange([...checked], value)");
+  expect(teamAccess).toContain("copyAccessChanges(saver.folderGrants(source), saver.folderGrants(target))");
+  // A grant saves in the background: no team reload and no screen-wide lock per click.
+  expect(teamAccess).toContain("export class GrantQueue");
+  expect(teamAccess).not.toContain("disabled={teamBusy}");
+  // Removing a person asks first, and sits beside the person, not under the folder list.
+  expect(teamAccess).toContain('confirmLabel: t("Remove"), danger: true');
+  // An invitation can carry folders; an older Cloud gets the invitation without them.
+  expect(teamAccess).toContain('cloudWorkspaceAction("invite", { email, role: inviteRole, ...(grants.length ? { grants } : {}) })');
+  const ui = readFileSync(join(import.meta.dir, "ui.ts"), "utf8");
+  expect(ui).toContain("return Response.json({ ...await cloud.createInvitation(email, role), grantsSkipped: true });");
   expect(styles).toContain(".team-tag");
   expect(styles).toContain(".team-code input:focus");
+  expect(styles).toContain(".settingspage:has(.team-access) { max-width: 1180px; }");
 });
 
 test("Admin invitations are read-only for Admin viewers", () => {
-  expect(app).toContain('cloudAuth?.workspace?.role === "owner" || invite.role === "member"');
-  expect(app).toContain("Resend");
-  expect(app).toContain("Revoke");
+  const teamAccess = readFileSync(join(import.meta.dir, "web", "team-access.tsx"), "utf8");
+  expect(teamAccess).toContain('{(viewer.role === "owner" || invite.role === "member") && <span className="team-invite-actions">');
+  expect(teamAccess).toContain('{t("Resend")}');
+  expect(teamAccess).toContain('{t("Revoke")}');
+  // Only the owner may change a role or remove an admin; an admin manages members.
+  expect(teamAccess).toContain('const canEditRole = (item: Member) => viewer.role === "owner" && item.role !== "owner" && item.accountId !== viewer.accountId;');
+  expect(teamAccess).toContain('(viewer.role === "owner" || (viewer.role === "admin" && item.role === "member"))');
 });
 
 test("Cloud Delete requires edit permission for every selected profile", () => {
@@ -535,8 +559,8 @@ test("the custom NO. editor is Local-only and digits-only", () => {
 test("the roster is sortable, pageable and its columns are selectable", () => {
   expect(app).toContain("const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: \"no\", dir: 1 });");
   expect(app).toContain("current.key === key ? { key, dir: current.dir === 1 ? -1 : 1 } : { key, dir: 1 }");
-  // A running browser is the row an operator acts on next, so it outranks the sort column.
-  expect(app).toContain("if (a.running !== b.running) return a.running ? -1 : 1;");
+  // User, 2026-12-11: rows stay in place when a browser opens or closes, so being open never outranks the sort column.
+  expect(app).not.toContain("if (a.running !== b.running)");
   expect(app).toContain('aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}');
   expect(app).toContain('aria-label={t("Choose visible columns")}');
   expect(app).toContain('aria-label={t("Rows per page")}');
@@ -548,7 +572,7 @@ test("the roster is sortable, pageable and its columns are selectable", () => {
 });
 
 test("tag search shares the existing folder, number, name, and ID filter", () => {
-  const source = app.slice(app.indexOf("    const matched = profiles.filter"), app.indexOf("    // Running profiles stay on top"));
+  const source = app.slice(app.indexOf("    const matched = profiles.filter"), app.indexOf("    // Only the chosen column decides the order"));
   const filter = new Function("profiles", "group", "q", "numbering", "sharedOnly = false", "sharedProfiles = []", "selectedScope = new Set([group])", `${source}\nreturn matched;`);
   const profiles = [
     { id: "alpha", name: "First", group: "A", tags: ["Warm", "Priority"] },
@@ -636,7 +660,8 @@ test("folder and search scope selection replaces unrelated hidden selections", (
 
 test("selection controls expose scope selection and clearing without changing export permissions", () => {
   expect(app).not.toContain("allVisibleSelected && !allFilteredSelected");
-  expect(app).toContain("disabled={deleting || allFilteredSelected}");
+  // The strip only appears when the whole page is selected and more matches exist on other pages.
+  expect(app).toContain("allVisibleSelected && filtered.length > visibleProfiles.length");
   expect(app).toContain("onClick={selectAllFiltered}");
   expect(app).toContain('aria-label={t("Clear selection")} onClick={() => setSelected(new Set())}');
   expect(app).toContain('q ? t("matching profiles") : t("profiles")');
@@ -689,7 +714,8 @@ test("export progress banner renders counts, the build phase, and disables compe
   expect(app).toContain('"Building export file…"');
   expect(app).toContain("`Preparing export: ${exportProgress.completed.toLocaleString()} / ${exportProgress.total.toLocaleString()} profiles`");
   expect(app).toContain('disabled={!selected.size || !!exportProgress}'); // export menu + file-update dialog
-  expect(app).toContain("{exportOpen && selected.size > 0 && !exportProgress && (");
+  // Export formats live in the selection bar's More menu and stay disabled while an export runs.
+  expect(app).toContain('disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("csv"); }}');
 });
 
 test("header controls stay reachable and dismissable", () => {
@@ -798,7 +824,7 @@ test("short sidebars keep folder space and let navigation scroll without clippin
   expect(styles.includes(".sidebar.collapsed .sidenav { overflow: visible; }")).toBe(true);
   expect(styles.includes(".sidesection:has(.folders) { min-height: 140px; }")).toBe(true);
   const compact = styles.slice(styles.indexOf("@media (max-height: 720px)"), styles.indexOf("@media (max-width: 920px)"));
-  expect(compact).toContain(".sidecredit { display: none; }");
+  expect(compact).toContain(".footer-mark { display: none; }");
   expect(compact).toContain(".sidebar .navitem { padding-top: 6px; padding-bottom: 6px; }");
   expect(compact).not.toMatch(/\.sidefoot\s*\{[^}]*display:\s*none/);
 });
@@ -828,7 +854,7 @@ test("the roster keeps only the columns that matter and stays compact", () => {
     expect(app).not.toContain(`key: "${key}"`);
   }
   expect(app).toContain('{ key: "proxy", label: "Proxy", sort: true, width: 160 }');
-  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 230 }');
+  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 190 }');
   expect(app).not.toContain("healthFilter");
 });
 
@@ -848,11 +874,11 @@ test("the Action column stays reachable while the roster scrolls sideways", () =
   expect(styles).toContain("position: sticky; right: 0;");
   // A sticky cell has no row behind it, so every row state repaints its own.
   expect(styles).toContain(".profile-table tbody tr.selected td.col-action { background: var(--accent-soft); }");
-  expect(styles).toContain(".profile-table thead th.col-action { z-index: 3; background: var(--surface-sunken); }");
+  expect(styles).toContain(".profile-table thead th.col-action { z-index: 3; background: var(--surface); }");
   // Hover labels must paint above the next row's sticky Action cell.
   expect(styles).toContain(".profile-table tbody tr:hover td.col-action { background: var(--surface-sunken); z-index: 2; }");
   // The edge shadow only appears once there is content underneath it.
-  expect(app).toContain("onScroll={(event) => setTableScrolled(event.currentTarget.scrollLeft > 0)}");
+  expect(app).toContain("setTableScrolled(event.currentTarget.scrollLeft > 0);");
   expect(styles).toContain(".tablewrap.scrolled td.col-action::before");
 });
 
@@ -864,8 +890,9 @@ test("small windows keep navigation and dialogs keep typed input", () => {
   expect(styles).not.toContain(".sidebar { display: none; }");
   // On a big monitor the WHOLE shell caps and centers as one frame — sidebar,
   // header and roster together — a six-column app cannot fill 2500px gracefully.
+  // The roster itself fills the content pane, so the cap lives on the shell only.
   expect(styles).toContain("max-width: 1704px; margin: 0 auto;");
-  expect(styles).toContain("width: min(1440px, 100% - 32px);");
+  expect(styles).not.toContain("width: min(1440px");
   // Escape closes the open dialog; a stray backdrop click never discards a form.
   expect(app).toContain('if (event.key !== "Escape") return;');
   expect(app).not.toContain('className="modal-backdrop" onClick={closeCreate}');
@@ -916,14 +943,14 @@ test("the second accent marks identity, and the credit matches the website", () 
   // aliasmode.com credits "Developed by Xreacher" — not "Powered by" — and the
   // name links to its owner, not back to the product it credits.
   expect(app).toContain("Developed by");
-  expect(app).toContain('<a href="https://xreacher.com/" target="_blank" rel="noreferrer" title="xreacher.com">Xreacher</a>');
+  expect(app).toContain('<a className="pop-credit" role="menuitem" href="https://xreacher.com/" target="_blank" rel="noreferrer" title="xreacher.com">');
   expect(app).not.toContain('className="watermark" href="https://aliasmode.com/"');
-  expect(styles).toContain(".watermark");
+  expect(styles).toContain(".help-menu .pop-credit");
   // The site paints its footer wordmark as a clipped gradient, not flat text.
   expect(app).toContain('<p className="footer-mark" aria-hidden="true">AliasMode</p>');
   expect(styles).toContain("-webkit-background-clip: text; background-clip: text; color: transparent;");
-  // It is a credit, not a control: it must not survive into the icon rail.
-  expect(styles).toContain(".sidebar.collapsed .sidecredit { display: none; }");
+  // It is decoration, not a control: it must not survive into the icon rail.
+  expect(styles).toContain(".sidebar.collapsed .footer-mark { display: none; }");
 });
 
 test("the project links match the site footer and this repository", () => {
@@ -935,7 +962,7 @@ test("the project links match the site footer and this repository", () => {
   expect(links).toContain("github.com");
   expect(links).toContain("t.me");
   expect(app).toContain('aria-label={t("AliasMode on {name}", { name: link.label })}');
-  expect(styles).toContain(".projectlink");
+  expect(styles).toContain(".help-menu a.pop-item");
 });
 
 test("Extensions is a page, consistent with the rest of the shell", () => {
@@ -974,15 +1001,15 @@ test("the dark theme is a token swap, and native controls follow it", () => {
 test("the sidebar offers extension management in both modes and a support link", () => {
   // The extension registry is local in both modes; Cloud profiles carry their
   // assignments and load matching local uploads at launch.
-  expect(app).toContain('<Icon name="puzzle" /><span className="navlabel">{t("Manage extensions")}</span>');
+  expect(app).toContain('<Icon name="puzzle" /><span className="navlabel">{t("Extensions")}</span>');
   const nav = app.slice(app.indexOf('className="sidenav"'), app.indexOf("</nav>"));
   expect(nav).not.toMatch(/\{isCloudMode\s*&&\s*\(?\s*<button[^>]*setView\("extensions"\)/);
-  const extensions = nav.slice(nav.lastIndexOf("<button", nav.indexOf('data-tip={t("Manage extensions")}')), nav.indexOf("</button>", nav.indexOf('data-tip={t("Manage extensions")}')));
+  const extensions = nav.slice(nav.lastIndexOf("<button", nav.indexOf('data-tip={t("Extensions")}')), nav.indexOf("</button>", nav.indexOf('data-tip={t("Extensions")}')));
   expect(extensions).not.toContain("isCloudMode");
   // Small support entry that opens the support chat on aliasmode.com.
   expect(app).toContain('href="https://aliasmode.com/support/"');
-  expect(app).toContain('<Icon name="help" /><span className="navlabel">{t("Support")}</span>');
-  expect(styles).toContain("a.navitem");
+  expect(app).toContain('<Icon name="help" className="sm" />{t("Get support")}');
+  expect(app).toContain('<Icon name="help" /><span className="navlabel">{t("Help")}</span>');
 });
 
 test("Support AliasMode opens from the sidebar, Settings and the wallet, and the prompt card stays off the Agent page", () => {
@@ -1005,7 +1032,7 @@ test("editable Cloud selections expose exports and Edit from file", () => {
   // Export and file edits use Cloud; mobile conversion remains Local-only.
   expect(toolbar).not.toContain("{!isCloudMode && <>");
   expect(toolbar).toContain("!isCloudMode && selectedMobileCount > 0");
-  expect(toolbar).toContain("onClick={openUpdate}");
+  expect(toolbar).toContain("openUpdate();");
   expect(toolbar).not.toMatch(/\{!isCloudMode && \(\s*<button[^>]*onClick=\{openUpdate\}/);
   for (const format of ["csv", "txt", "xlsx"]) expect(toolbar).toContain(`exportSelected("${format}")`);
 });
@@ -1073,7 +1100,7 @@ test("a profile with a session Cloud refused offers restoring it before opening"
   expect(app).toContain("Restore session");
   // Restoring replaces the Cloud logins, so it must never happen unprompted.
   const restore = app.slice(app.indexOf("const restoreSession ="), app.indexOf("const openCookie ="));
-  expect(restore).toContain("if (!confirm(");
+  expect(restore).toContain("await confirm({");
   expect(restore).toContain("act(profile.id, restoreParkedSession)");
 });
 
@@ -1108,7 +1135,7 @@ test("Agent page sits under All profiles, takes selected profiles, and tops up t
   expect(app).toContain('<button type="button" className={`navitem${view === "agent" ? " active" : ""}`} data-tip={t("Agent")} title={t("Agent")} onClick={() => setView("agent")}>');
   expect(app).toContain('active={view === "agent"}');
   expect(app).toContain("wallet={storeSnapshot?.wallet ?? null} draft={agentDraft}");
-  expect(app).toContain("onClick={() => askAgent(profiles.filter((profile) => selected.has(profile.id)))}");
+  expect(app).toContain("askAgent(profiles.filter((profile) => selected.has(profile.id)))");
   expect(app).toContain("text: `Profiles: ${picked.map((profile) => `${profile.name} (${profile.id})`).join(\", \")}\\n\\n`");
   // Ask agent opens the side panel in place; the panel can expand to the full page with the same chat.
   expect(app).toContain('onOpenPage={() => setView("agent")}');
