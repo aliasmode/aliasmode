@@ -776,6 +776,8 @@ export interface GetWalletResponse {
   /** Newest first, at most 50. */
   entries: CloudWalletEntry[];
   pendingDeposits: CloudPendingDeposit[];
+  /** Where the app sells proxies: its own store, or links to the NobleProxy page. Absent on older Clouds = in_app. */
+  proxyStoreMode?: "in_app" | "link";
 }
 
 export interface CloudPendingDeposit {

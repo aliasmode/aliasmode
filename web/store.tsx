@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useTranslation } from "./i18n.tsx";
 import { ProxyToolsError, proxyRequest, readProxyProgress, requestProxyPreview } from "./proxies.tsx";
 import { qrMatrix, qrSvgPath } from "./qr.ts";
-import type { ProxySrc } from "./proxy-offer.tsx";
+import { ProxyProviderOffer, type ProxySrc } from "./proxy-offer.tsx";
 import { trackStoreEvent } from "./store-events.ts";
 import type {
   CloudProxyOrder,
@@ -1203,8 +1203,10 @@ function ManageOnNobleProxy() {
 export type StoreTab = "buy" | "owned" | "tools";
 
 /** The Cloud Proxies page: Buy proxies, My proxies and the proxy tools as tabs, with the balance in the corner. */
-export function StorePage({ state, role, selectedProfileIds, requestedQuantity = 0, focusKey = 0, active = true, src = "direct", entryKey = 0, tools, initialTab, toolsKey = 0, problems = 0, onReload, onProfilesChanged, onEnter, onSupport }: {
+export function StorePage({ state, sellsProxies = true, role, selectedProfileIds, requestedQuantity = 0, focusKey = 0, active = true, src = "direct", entryKey = 0, tools, initialTab, toolsKey = 0, problems = 0, onReload, onProfilesChanged, onEnter, onSupport }: {
   state: StoreSnapshot;
+  /** false in Cloud's link mode: the Buy tab links to NobleProxy instead of the in-app shop. */
+  sellsProxies?: boolean;
   role?: string;
   selectedProfileIds: string[];
   requestedQuantity?: number;
@@ -1235,7 +1237,7 @@ export function StorePage({ state, role, selectedProfileIds, requestedQuantity =
   const [funds, setFunds] = useState(false);
   useEffect(() => { if (focusKey) setTab("buy"); }, [focusKey]);
   useEffect(() => { if (toolsKey) setTab("tools"); }, [toolsKey]);
-  const shopShown = active && tab === "buy" && owner && !!state.catalog;
+  const shopShown = sellsProxies && active && tab === "buy" && owner && !!state.catalog;
   useEffect(() => { if (shopShown) trackStoreEvent("store_view", src); }, [shopShown, src, entryKey]);
   const owned = state.proxies.orders.reduce((total, order) => total + order.quantity, 0);
   const tabs: Array<[StoreTab, string]> = [["buy", t("Buy proxies")], ["owned", owned ? t("My proxies ({count})", { count: owned }) : t("My proxies")], ["tools", t("Check and replace")]];
@@ -1253,7 +1255,9 @@ export function StorePage({ state, role, selectedProfileIds, requestedQuantity =
     </div>
     {funds && <WalletPanel wallet={state.wallet} owner={owner} onClose={() => setFunds(false)} onReload={onReload} onSupport={onSupport} />}
     <div role="tabpanel" id="store-panel-buy" aria-labelledby="store-tab-buy" className="store-panel" hidden={tab !== "buy"}>
-      {owner
+      {!sellsProxies
+        ? <ProxyProviderOffer placement="proxies-tab" />
+        : owner
         ? state.catalog
           ? <ProxyShop catalog={state.catalog} orders={state.proxies.orders} balanceCents={state.wallet.balanceCents} initialQuantity={requestedQuantity} focusKey={focusKey} src={src}
             selectedProfileIds={selectedProfileIds} onReload={onReload} onProfilesChanged={onProfilesChanged} onViewOwned={() => setTab("owned")} onBuyMore={() => onEnter?.("success-buy-more")} />
