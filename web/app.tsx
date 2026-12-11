@@ -2613,10 +2613,8 @@ function App() {
       }
       return true;
     });
-    // Running profiles stay on top regardless of the chosen column: an open
-    // browser is the row an operator acts on next.
+    // Only the chosen column decides the order: opening or closing a browser never moves its row.
     return matched.sort((a, b) => {
-      if (a.running !== b.running) return a.running ? -1 : 1;
       const left = sortField(a, sort.key);
       const right = sortField(b, sort.key);
       if (left < right) return -sort.dir;

@@ -559,8 +559,8 @@ test("the custom NO. editor is Local-only and digits-only", () => {
 test("the roster is sortable, pageable and its columns are selectable", () => {
   expect(app).toContain("const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: \"no\", dir: 1 });");
   expect(app).toContain("current.key === key ? { key, dir: current.dir === 1 ? -1 : 1 } : { key, dir: 1 }");
-  // A running browser is the row an operator acts on next, so it outranks the sort column.
-  expect(app).toContain("if (a.running !== b.running) return a.running ? -1 : 1;");
+  // User, 2026-12-11: rows stay in place when a browser opens or closes, so being open never outranks the sort column.
+  expect(app).not.toContain("if (a.running !== b.running)");
   expect(app).toContain('aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}');
   expect(app).toContain('aria-label={t("Choose visible columns")}');
   expect(app).toContain('aria-label={t("Rows per page")}');
@@ -572,7 +572,7 @@ test("the roster is sortable, pageable and its columns are selectable", () => {
 });
 
 test("tag search shares the existing folder, number, name, and ID filter", () => {
-  const source = app.slice(app.indexOf("    const matched = profiles.filter"), app.indexOf("    // Running profiles stay on top"));
+  const source = app.slice(app.indexOf("    const matched = profiles.filter"), app.indexOf("    // Only the chosen column decides the order"));
   const filter = new Function("profiles", "group", "q", "numbering", "sharedOnly = false", "sharedProfiles = []", "selectedScope = new Set([group])", `${source}\nreturn matched;`);
   const profiles = [
     { id: "alpha", name: "First", group: "A", tags: ["Warm", "Priority"] },
