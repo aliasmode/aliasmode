@@ -5,7 +5,8 @@
  * a remote session from a working GPU. Such a computer shows the true software renderer, as stock does.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { windowsSystemTool } from "./browser-install.ts";
@@ -106,8 +107,9 @@ export async function probeRenderer(
     clearTimeout(timer);
     if (child) stopTree(child);
     server.stop(true);
-    // The browser may still hold files for a moment after it is killed.
-    setTimeout(() => rmSync(profileDir, { recursive: true, force: true }), 2_000).unref?.();
+    // The browser may still hold files for a while after it is killed (Windows answers EBUSY or EPERM).
+    // A throw in a timer ends the app, so the removal is asynchronous, retried, and never throws.
+    setTimeout(() => { void rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 1_000 }).catch(() => {}); }, 2_000).unref?.();
   }
 }
 
