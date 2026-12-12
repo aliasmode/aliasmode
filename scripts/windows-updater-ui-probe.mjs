@@ -100,6 +100,12 @@ async function main() {
     if (announcedVersion.trim() !== `AliasMode ${input.candidateVersion} is available.`) {
       throw new Error("visible update banner announced a different version");
     }
+    // The Telegram invitation opens 1.5 s after the dashboard is ready and covers the banner.
+    const later = page.locator(".tg-backdrop .tg-later");
+    if (await later.waitFor({ state: "visible", timeout: 5_000 }).then(() => true, () => false)) {
+      await later.click();
+      await later.waitFor({ state: "hidden", timeout: 5_000 });
+    }
     const updateButton = banner.getByRole("button", { name: "Update now", exact: true });
     await updateButton.waitFor({ state: "visible", timeout: 30_000 });
     if (!(await updateButton.isEnabled())) throw new Error("visible Update now action was disabled");

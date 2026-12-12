@@ -1913,13 +1913,21 @@ try {
       throw new Error("installed Credential Manager persistence did not match the expected structure");
     }
   };
+  const dismissCommunityPrompt = async () => {
+    // The Telegram invitation opens 1.5 s after the dashboard is ready and covers the page.
+    const later = page.locator(".tg-backdrop .tg-later");
+    try { await later.waitFor({ state: "visible", timeout: 5_000 }); } catch { return; }
+    await later.click();
+    await later.waitFor({ state: "hidden", timeout: 5_000 });
+  };
   const openMemberSettings = async () => {
+    await dismissCommunityPrompt();
     await page.getByRole("button", { name: "Open Account and Settings" }).click();
     await waitForText(["Fixture workspace"]);
     await page.getByRole("tab", { name: "Team", exact: true }).click();
-    const roleRow = page.locator(".settings-row").filter({ has: page.getByText("Role", { exact: true }) });
-    await roleRow.waitFor({ state: "visible", timeout: 30_000 });
-    if ((await roleRow.locator(":scope > strong").innerText()).trim() !== "member") {
+    const role = page.locator(".team-role");
+    await role.waitFor({ state: "visible", timeout: 30_000 });
+    if ((await role.innerText()).trim() !== "Your role: member") {
       throw new Error("restored Cloud workspace role was not member");
     }
   };

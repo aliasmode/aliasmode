@@ -438,6 +438,11 @@ jobs:
             echo "the app did not open $1 (it opened: $(tr '\n' ' ' < "$OPENED"))"
             return 1
           }
+          # The Telegram invitation opens 1.5 s after the dashboard is ready and covers the page: close it.
+          wait_element "css selector" 'a[href*="src=sidebar-cart"]' >/dev/null
+          sleep 3
+          later="$(element xpath "//button[normalize-space()='Not now']" 2>/dev/null || true)"
+          if [[ -n "$later" ]]; then click "$later"; sleep 1; fi
           click "$(wait_element "css selector" 'a[href*="src=sidebar-cart"]')"
           opened "https://nobleproxy.com/t/aliasmode?src=sidebar-cart"
           click "$(wait_element xpath "//button[normalize-space()='New Profile']")"
@@ -602,6 +607,15 @@ jobs:
             [[ "$(sudo jq -r '.counts.manifest' "$work/fixture-state.json")" -ge 1 ]] && break
             sleep 1
           done
+          # The Telegram invitation opens 1.5 s after the dashboard is ready and covers the banner: close it.
+          sleep 3
+          later="$(jq -nc '{using: "xpath", value: "//button[normalize-space()=\"Not now\"]"}' \
+            | curl -sf -m 60 -X POST "$wd/session/$session/element" -H 'content-type: application/json' -d @- \
+            | jq -er '.value | to_entries[0].value' 2>/dev/null || true)"
+          if [[ -n "$later" ]]; then
+            curl -sf -m 60 -X POST "$wd/session/$session/element/$later/click" -H 'content-type: application/json' -d '{}' >/dev/null || true
+            sleep 1
+          fi
           button=""
           for attempt in $(seq 1 60); do
             button="$(jq -nc '{using: "xpath", value: "//button[normalize-space()=\"Update now\"]"}' \
