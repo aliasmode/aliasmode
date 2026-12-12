@@ -63,7 +63,9 @@ test("Windows stops the probe with taskkill from System32, and a failed start do
     queueMicrotask(() => child.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" })));
     return child;
   }) as unknown as Parameters<typeof stopTree>[2];
-  stopTree({ pid: 4242 }, "win32", fakeSpawn);
+  stopTree({ pid: 4242, exitCode: null, signalCode: null }, "win32", fakeSpawn);
+  // A probe browser that already exited is not killed: its pid may belong to another program now.
+  stopTree({ pid: 4243, exitCode: 0, signalCode: null }, "win32", fakeSpawn);
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(started).toEqual([`${process.env.SystemRoot || "C:\\Windows"}\\System32\\taskkill.exe /T /F /PID 4242`]);
 });
