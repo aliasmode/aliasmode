@@ -3,12 +3,12 @@
  "parts": [
   {
    "part": "c160-a",
-   "engine": "chromium:gates-candidate-chromium-160-2",
+   "engine": "chromium:gates-candidate-chromium-160-3",
    "targets": "stock-chrome,chromium-app-windows-s1"
   },
   {
    "part": "c160-b",
-   "engine": "chromium:gates-candidate-chromium-160-2",
+   "engine": "chromium:gates-candidate-chromium-160-3",
    "targets": "chromium-app-windows-s2,chromium-plain-windows-s1"
   }
  ]
