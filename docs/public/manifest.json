@@ -141,6 +141,10 @@
     "0.1.0-beta.78": {
       "path": "mcp-tools/0.1.0-beta.78.json",
       "sha256": "74fef634aa8dc2dd3b982403ae102f17ac1c199a209a206438e8040e5080b00d"
+    },
+    "0.1.0-beta.79": {
+      "path": "mcp-tools/0.1.0-beta.79.json",
+      "sha256": "21537d2f5741ee5087e09d905e3edcc896572151c675045f5c6074bf64276da6"
     }
   },
   "releasedVersions": [
@@ -176,6 +180,7 @@
     "0.1.0-beta.75",
     "0.1.0-beta.76",
     "0.1.0-beta.77",
-    "0.1.0-beta.78"
+    "0.1.0-beta.78",
+    "0.1.0-beta.79"
   ]
 }
