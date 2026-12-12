@@ -4,9 +4,16 @@
   "baseline": "v159.0.8154.34-aliasmode.1",
   "rows": [
     {
-      "os": "windows",
-      "runner": "windows-latest",
-      "asset": "windows-x64.zip",
+      "os": "macos",
+      "runner": "macos-15",
+      "asset": "macos-arm64.zip",
+      "candidate": "gates-candidate-chromium-160-3",
+      "dry": ""
+    },
+    {
+      "os": "macos-intel",
+      "runner": "macos-15-intel",
+      "asset": "macos-x64.zip",
       "candidate": "gates-candidate-chromium-160-3",
       "dry": ""
     }
