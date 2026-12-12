@@ -1,5 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
-import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Bun 1.2.21 bundles a named `Fragment` import next to `<>` into an undefined `FragmentN` (blank page in
+// the installed app), so the keyed fragment uses another name.
+import { type CSSProperties, Fragment as KeyedFragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./proxies.css";
@@ -4144,12 +4146,12 @@ function App() {
             {sharedOnly
               ? <><span className="crumb-sep" aria-hidden="true">/</span><h1>{t("Shared with me")}</h1></>
               : [...(breadcrumb?.ancestors ?? []), group].map((name, index, path) => (
-                <Fragment key={name}>
+                <KeyedFragment key={name}>
                   <span className="crumb-sep" aria-hidden="true">/</span>
                   {index === path.length - 1
                     ? <h1 title={name}>{folderLabel(name)}</h1>
                     : <button type="button" className="crumb" onClick={() => selectFolder(name)}>{folderLabel(name)}</button>}
-                </Fragment>
+                </KeyedFragment>
               ))}
           </nav>
         ) : <h1>{t(PAGE_TITLES[view])}</h1>}
