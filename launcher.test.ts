@@ -5321,6 +5321,9 @@ test("at app start, stopped Chromium 155 profiles share their components; CloakB
   const { chromiumRuntime: _runtime, identity: _identity, ...cloak } = buildNewProfile({ engine: "chromium" }, () => false);
   store.upsertProfile(chromium155);
   store.upsertProfile(cloak);
+  // A Cloud profile never opened here has no folder: the sweep skips it without a log line.
+  const neverOpened = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);
+  store.upsertProfile(neverOpened);
   const runtimes = join(testDataRoot(store), "runtimes");
   const executable = aliasmodeChromiumExecutable(runtimes, "win32");
   mkdirSync(join(executable, ".."), { recursive: true });
@@ -5346,7 +5349,8 @@ test("at app start, stopped Chromium 155 profiles share their components; CloakB
   });
   launcher.prefetchBrowserRuntimes(store.listProfiles());
   for (let i = 0; i < 100 && !logs.some((line) => line.startsWith("Chromium 155 components shared")); i++) await Bun.sleep(10);
-  expect(logs.find((line) => line.startsWith("Chromium 155 components shared"))).toContain(": 1 stopped profiles checked");
+  expect(logs.find((line) => line.startsWith("Chromium 155 components shared"))).toContain(": 2 stopped profiles checked");
+  expect(logs.filter((line) => line.includes("sharing Chromium components failed"))).toEqual([]);
   expect(existsSync(join(executable, "..", "WidevineCdm", "manifest.json"))).toBe(true);
   expect(existsSync(join(testDataRoot(store), chromium155.id, "WidevineCdm"))).toBe(false);
   expect(existsSync(join(testDataRoot(store), chromium155.id, "component_crx_cache"))).toBe(false);

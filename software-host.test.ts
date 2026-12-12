@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { isSoftwareRenderer, probeArgs, resetSoftwareRenderingForTest, softwareRendering } from "./software-host.ts";
+import { EventEmitter } from "node:events";
+import { isSoftwareRenderer, probeArgs, resetSoftwareRenderingForTest, softwareRendering, stopTree } from "./software-host.ts";
 
 afterEach(() => resetSoftwareRenderingForTest());
 
@@ -52,3 +53,18 @@ test("the software-host switch turns the read off", async () => {
   expect(await softwareRendering("firefox", "/a", "linux", probe, { ALIASMODE_SWITCHES_OFF: "software-host" })).toBeUndefined();
   expect(called).toBe(false);
 });
+
+test("Windows stops the probe with taskkill from System32, and a failed start does not end the app", async () => {
+  const started: string[] = [];
+  const fakeSpawn = ((command: string, args: string[]) => {
+    started.push([command, ...args].join(" "));
+    const child = new EventEmitter();
+    // Like a computer without the tool: the start fails after spawn returns.
+    queueMicrotask(() => child.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" })));
+    return child;
+  }) as unknown as Parameters<typeof stopTree>[2];
+  stopTree({ pid: 4242 }, "win32", fakeSpawn);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(started).toEqual([`${process.env.SystemRoot || "C:\\Windows"}\\System32\\taskkill.exe /T /F /PID 4242`]);
+});
+

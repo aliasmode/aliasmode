@@ -4355,7 +4355,8 @@ export class Launcher {
   private async shareComponents(profileId: string, componentsDir: string): Promise<void> {
     if (!this.store.getProfile(profileId) || this.store.getLaunch(profileId)) return;
     const base = this.containedUserDataDir(profileId, "share Chromium components");
-    if (!base) return;
+    // A Cloud profile never opened on this computer has no folder yet: nothing to share, nothing to log.
+    if (!base || !existsSync(base)) return;
     try {
       await shareChromiumComponents(base, componentsDir);
     } catch (error) {
