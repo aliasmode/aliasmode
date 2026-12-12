@@ -1864,11 +1864,19 @@ try {
   }
   if (!page) throw new Error("installed AliasMode dashboard target was not found");
   await page.waitForFunction(() => typeof window.__TAURI_INTERNALS__?.invoke === "function", undefined, { timeout: 30_000 });
-  const waitForText = (values) => page.waitForFunction(
-    (expectedText) => expectedText.every((value) => document.body?.innerText.includes(value)),
-    values,
-    { timeout: 30_000 },
-  );
+  const waitForText = async (values) => {
+    try {
+      await page.waitForFunction(
+        (expectedText) => expectedText.every((value) => document.body?.innerText.includes(value)),
+        values,
+        { timeout: 30_000 },
+      );
+    } catch (error) {
+      // Name the missing text and show what the page shows instead, so a failed run explains itself.
+      const seen = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+      throw new Error(`waiting for ${JSON.stringify(values)}: ${error.message}\nvisible text: ${seen.slice(0, 1500)}`);
+    }
+  };
   const releaseRestore = async (count = 1) => {
     for (let index = 0; index < count; index++) {
       const deadline = Date.now() + 30_000;
@@ -2009,9 +2017,13 @@ try {
             throw "installed desktop $Action probe timed out"
           }
           [void]$probeOutput.GetAwaiter().GetResult()
-          [void]$probeError.GetAwaiter().GetResult()
+          $probeErrorText = [string]$probeError.GetAwaiter().GetResult()
           if ($probe.ExitCode -ne 0) {
-            throw "installed desktop $Action probe exited with code $($probe.ExitCode)"
+            foreach ($canary in $acceptanceCredentialCanaries.Values) {
+              $probeErrorText = $probeErrorText.Replace([string]$canary, "<redacted>")
+            }
+            if ($probeErrorText.Length -gt 3000) { $probeErrorText = $probeErrorText.Substring($probeErrorText.Length - 3000) }
+            throw "installed desktop $Action probe exited with code $($probe.ExitCode): $probeErrorText"
           }
         } finally {
           if (-not $probe.HasExited) {
