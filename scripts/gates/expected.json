@@ -16,6 +16,14 @@
     "creepjs/emoji-glyph-metrics-vs-os": {
       "reason": "Per-profile canvas noise changes the emoji pixel hash; the glyph metrics themselves must equal stock.",
       "compare": ["smile", "melting", "newest", "colour"]
+    },
+    "antidetect-tells/font-dom-vs-canvas-mismatch": {
+      "reason": "The per-profile font size factor changes the base widths; the DOM and the canvas must still see the same fonts.",
+      "compare": ["canvasSeen", "domSeen", "mismatch"]
+    },
+    "antidetect-tells/text-metric-channels": {
+      "reason": "The per-profile font size factor changes each text width; all channels must still agree and the offset width must still be the rounded value.",
+      "compare": ["channelsEqual", "offIsRounded"]
     }
   }
 }

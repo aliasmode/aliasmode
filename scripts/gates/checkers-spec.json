@@ -3,12 +3,22 @@
  "parts": [
   {
    "part": "c160-a",
-   "engine": "chromium:gates-candidate-chromium-160-3",
+   "engine": "chromium:gates-candidate-chromium-160-4",
    "targets": "stock-chrome,chromium-app-windows-s1"
   },
   {
    "part": "c160-b",
-   "engine": "chromium:gates-candidate-chromium-160-3",
+   "engine": "chromium:gates-candidate-chromium-160-4",
+   "targets": "chromium-app-windows-s2,chromium-plain-windows-s1"
+  },
+  {
+   "part": "b159-a",
+   "engine": "chromium:v159.0.8154.34-aliasmode.1",
+   "targets": "chromium-app-windows-s1"
+  },
+  {
+   "part": "b159-b",
+   "engine": "chromium:v159.0.8154.34-aliasmode.1",
    "targets": "chromium-app-windows-s2,chromium-plain-windows-s1"
   }
  ]

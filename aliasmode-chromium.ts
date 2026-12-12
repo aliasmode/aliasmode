@@ -26,8 +26,8 @@ const OWN_RELEASE = "aliasmode.1";
 // download can match these values, so no 160 archive installs.
 const PINS = {
   windows: {
-    archiveSha256: "7bef241d0299d496c79365450652f1d0557eeb7ece67875292384f181c4e2d62",
-    size: 327853800,
+    archiveSha256: "8bf277bc009e8f6a01751fa157311c7a6b59ab2eaa085141fc842a298f6c236c",
+    size: 327864984,
     executableSha256: "5e7211f31cfeabbe77e3ecfa74e64fc9d9880df7350a426f6964f174a763f484",
   },
   macosArm64: {
