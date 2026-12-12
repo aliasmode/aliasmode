@@ -349,11 +349,6 @@ export function firefoxLaunchConfig(
   if (Number(config["navigator.hardwareConcurrency"]) > hostCores) config["navigator.hardwareConcurrency"] = hostCores;
   // With the stock list every profile of one OS shows the same fonts.
   if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir);
-  // Of the Hiragino faces the macOS font pack holds only Hiragino Sans GB, so on another computer
-  // the others cannot load, and a listed font that never loads is a tell.
-  if (fontsDir && os === "macos" && isStrings(config.fonts)) {
-    config.fonts = config.fonts.filter((font) => !/^\.?(Hiragino|ヒラギノ)/.test(font) || /Sans GB|^ヒラギノ角ゴ 簡体中文/.test(font));
-  }
   // A persona of this computer's OS gets this computer's own voices, as stock Firefox shows them (a
   // list of our own is a tell: sites read the Camoufox voice list alone). Another OS's persona gets a
   // list measured on that OS: a speech-dispatcher grid for Linux, the voice lists for Windows and macOS.

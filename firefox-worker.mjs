@@ -194,6 +194,13 @@ export function firefoxLaunchOptions(input) {
         "media.peerconnection.ice.proxy_only": true,
         "media.peerconnection.ice.default_address_only": true,
         "media.peerconnection.ice.no_host": true,
+        // A plain http:// page made Firefox ask this computer's DNS for the site's HTTPS record before
+        // the page's proxy was known (HTTPS-First's background check). Behind a proxy Firefox uses no
+        // such record, so it asks for none.
+        "network.dns.native_https_query": false,
+        // When the proxy fails, Firefox's own update, Widevine and OpenH264 requests fail too, instead
+        // of going around it. Only Firefox's own requests can go around a proxy; a page's never do.
+        "network.proxy.failover_direct": false,
         ...NETWORK_DETAIL_OFF,
         ...graphics,
       },
