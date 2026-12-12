@@ -363,7 +363,7 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   // and WebGL image, so a site can link them. The noise comes from the profile seed,
   // so each profile keeps its own image on every launch. Version 2 (engine 160) keeps grey
   // pixels grey and also scales installed font sizes per profile on Linux and macOS.
-  if (profile.chromiumRuntime) flags.push("--fingerprint-noise=2", "--gpu-launcher=" + new URL("./scripts/gates/strip-noise.sh", import.meta.url).pathname); // Gates only: the GPU process starts without the noise switch.
+  if (profile.chromiumRuntime) flags.push("--fingerprint-noise", "--gpu-launcher=" + new URL("./scripts/gates/strip-noise.sh", import.meta.url).pathname); // Gates only: the GPU process starts without the noise switch.
   flags.push(...chromiumGpuArgs(profile));
   return flags;
 }
