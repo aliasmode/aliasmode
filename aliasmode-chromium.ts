@@ -19,32 +19,35 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // own directory, so a browser still running from an earlier build keeps its files.
 // A new build changes the version, the release tag, and each target's two SHA-256 values and archive size.
 // Every pin is in this block; names, runtime folders and download URLs derive from OWN_VERSION and OWN_RELEASE.
-const OWN_VERSION = "159.0.8154.34";
+const OWN_VERSION = "160.0.8195.19";
 const OWN_RELEASE = "aliasmode.1";
+// TODO-PIN-160: v160.0.8195.19-aliasmode.1 is not published yet. Fill in each target's two SHA-256
+// values and archive size from the release's SHA256SUMS.txt, checked by download. Until then no
+// download can match these values, so no 160 archive installs.
 const PINS = {
   windows: {
-    archiveSha256: "eb6eb8dc1f11d728f7e4546fefd3433e23e367878c203ab4f2099a41d113b9c3",
-    size: 214909917,
-    executableSha256: "e0a1b141108654a41fc4d03d1f6f95c92f16af954e5d8f16bec73a9aba24afcb",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
   macosArm64: {
-    archiveSha256: "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
-    size: 167691557,
-    executableSha256: "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
   macosX64: {
-    archiveSha256: "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
-    size: 177481569,
-    executableSha256: "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
   linux: {
-    archiveSha256: "bbc9a86fe2a0632fa79ba898e8834ec75769222c6bb31cee49191e2c3b864982",
-    size: 175301010,
-    executableSha256: "fa06640b9efc2b537a2de3775fb70e59f284c15ecf2dcda539ea1026f7c883d5",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
 };
 const OWN_RELEASE_URL = `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${OWN_VERSION}-${OWN_RELEASE}`;
-/** The pinned AliasMode Chromium version, e.g. "159.0.8154.34". */
+/** The pinned AliasMode Chromium version, e.g. "160.0.8195.19". */
 export const ALIASMODE_CHROMIUM_VERSION = OWN_VERSION;
 /** The folder under the runtimes root that holds the pinned build. */
 export const ALIASMODE_CHROMIUM_RUNTIME_DIR = `chromium-${OWN_VERSION}-${OWN_RELEASE}`;

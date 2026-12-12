@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildNewProfile, freshIdentity, withDefaultBrowser } from "./create.ts";
-import { chromiumGpuArgs, chromiumHasExitSwitches, chromiumMediaArgs, deriveFingerprintFlags, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
+import { chromiumGpuArgs, chromiumMediaArgs, deriveFingerprintFlags, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
 import { createFirefoxProfileConfig } from "./firefox-config.ts";
 import { detectHostGpu, hostGpuVendor, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpuVendor } from "./host-gpu.ts";
 import { parseExport, serializeAdsTxt, serializeXlsxRows } from "./parse.ts";
@@ -271,28 +271,21 @@ test("only AliasMode Chromium profiles made with the second media table launch w
   expect(chromiumMediaArgs(buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false))).toEqual(["--fingerprint-media-catalogue=2"]);
 });
 
-test("the second media table is stored and sent only where the engine has it: Windows and Linux, not the macOS 159 build", () => {
-  expect(["win32", "linux", "darwin"].map((platform) => chromiumHasExitSwitches(platform as NodeJS.Platform))).toEqual([true, true, false]);
+test("new AliasMode Chromium profiles store the second media table on every system, a Mac too", () => {
   const gpu = { vendor: "apple", anchor: "macos-metal-apple-850a91233555" };
-  expect(newChromiumIdentity(gpu, "win32")).toEqual({ gpu, mediaCatalogue: 2 });
-  expect(newChromiumIdentity(undefined, "linux")).toEqual({ mediaCatalogue: 2 });
-  expect(newChromiumIdentity(gpu, "darwin")).toEqual({ gpu });
-  expect(newChromiumIdentity(undefined, "darwin")).toBeUndefined();
-  // A profile made on Windows with the second table launches on a Mac without the flag.
-  expect(chromiumMediaArgs({ chromiumRuntime: "aliasmode", identity: { mediaCatalogue: 2 } }, "darwin")).toEqual([]);
-  expect(chromiumMediaArgs({ chromiumRuntime: "aliasmode", identity: { mediaCatalogue: 2 } }, "linux")).toEqual(["--fingerprint-media-catalogue=2"]);
-  // A new profile made on a Mac stores no media table, so it keeps its devices when the Mac engine gets the table.
+  expect(newChromiumIdentity(gpu)).toEqual({ gpu, mediaCatalogue: 2 });
+  expect(newChromiumIdentity(undefined)).toEqual({ mediaCatalogue: 2 });
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
   const arch = Object.getOwnPropertyDescriptor(process, "arch")!;
   Object.defineProperty(process, "platform", { value: "darwin" });
   Object.defineProperty(process, "arch", { value: "arm64" });
   try {
-    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "apple").identity?.mediaCatalogue).toBeUndefined();
-    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity).toBeUndefined();
+    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "apple").identity?.mediaCatalogue).toBe(2);
+    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2 });
     // An Intel Mac whose GPU read failed still stores the host GPU switch.
     Object.defineProperty(process, "arch", { value: "x64" });
     expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity)
-      .toEqual({ gpu: { vendor: "unknown", anchor: "host" } });
+      .toEqual({ gpu: { vendor: "unknown", anchor: "host" }, mediaCatalogue: 2 });
   } finally {
     Object.defineProperty(process, "platform", platform);
     Object.defineProperty(process, "arch", arch);
