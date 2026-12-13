@@ -2,14 +2,19 @@
  "_notes": "Run spec for .github/workflows/checkers.yml (throwaway branch gates/c160-checkers). parts = matrix rows.",
  "parts": [
   {
-   "part": "b159-a",
+   "part": "b159-1",
    "engine": "chromium:v159.0.8154.34-aliasmode.1",
-   "targets": "chromium-app-windows-s1"
+   "targets": "chromium-plain-windows-s1"
   },
   {
-   "part": "b159-b",
+   "part": "b159-2",
    "engine": "chromium:v159.0.8154.34-aliasmode.1",
-   "targets": "chromium-app-windows-s2,chromium-plain-windows-s1"
+   "targets": "chromium-plain-windows-s1"
+  },
+  {
+   "part": "b159-3",
+   "engine": "chromium:v159.0.8154.34-aliasmode.1",
+   "targets": "chromium-plain-windows-s1"
   }
  ]
 }

@@ -26,6 +26,7 @@ jobs:
     needs: spec
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.spec.outputs.matrix) }}
     runs-on: windows-latest
@@ -66,7 +67,7 @@ jobs:
         run: |
           out="results/checkers-windows"; mkdir -p "$out"
           set +e
-          bun scripts/gates/checkers.mjs "${{ matrix.engine }}" windows --targets "${{ matrix.targets }}" --out "$out" >"$out/log.txt" 2>&1
+          bun scripts/gates/checkers.mjs "${{ matrix.engine }}" windows --targets "${{ matrix.targets }}" --sites iphey --out "$out" >"$out/log.txt" 2>&1
           code=$?
           tail -n 1 "$out/log.txt" | sed 's#: .*#: done#'
           exit $code
