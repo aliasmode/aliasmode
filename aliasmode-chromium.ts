@@ -26,8 +26,8 @@ const OWN_RELEASE = "aliasmode.1";
 // download can match these values, so no 160 archive installs.
 const PINS = {
   windows: {
-    archiveSha256: "8bf277bc009e8f6a01751fa157311c7a6b59ab2eaa085141fc842a298f6c236c",
-    size: 327864984,
+    archiveSha256: "4a06647d14b082fa7ce2fa1567c76e10b774033f70abcf96899bb9799ffda0bb",
+    size: 327968653,
     executableSha256: "5e7211f31cfeabbe77e3ecfa74e64fc9d9880df7350a426f6964f174a763f484",
   },
   macosArm64: {
@@ -41,9 +41,9 @@ const PINS = {
     executableSha256: "c60f27d627c5b1705a16cdee72859a88c0ccf09ba6cb56d1cd3d319195d8a4f1",
   },
   linux: {
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "2d1b5bf76bb74129bcdad16c65b15a5e8a4734ba047250502ca7dae2eabe568b",
+    size: 182844078,
+    executableSha256: "fca330aa5e7ef2b86ecf44181cdb893ce8c98b78df49621cf07dfb3a033839b9",
   },
 };
 const OWN_RELEASE_URL = `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${OWN_VERSION}-${OWN_RELEASE}`;
