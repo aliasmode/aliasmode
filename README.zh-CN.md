@@ -109,6 +109,8 @@ bun run desktop:build:linux
 
 已发布的安装包支持运行在带 SSE4.2 的 x64 处理器上的 Windows 10 1809 或更高版本、Windows 11 以及 Windows Server 2019 或更高版本。安装包按当前用户安装；在发布签名配置完成之前，安装包保持未签名状态。
 
+安装界面出现前，Windows 可能显示“打开文件 - 安全警告”，发布者为“未知发布者”，并提供“运行”按钮。Microsoft Defender SmartScreen 也可能显示另一种提示，其中需要点“更多信息 → 仍要运行”。未签名的安装包带有 Internet 下载标记时，Windows 可能显示其中一种提示。若安装包来自[官网中文下载页](https://aliasmode.com/zh-cn/download/)且 SHA-256 与对应 GitHub Release 校验文件中的值一致，可按相应提示操作继续。
+
 桌面打包需要 Windows x64、Bun、Rust MSVC 工具链、WebView2 以及 Visual Studio C++ Build Tools。已批准的 Alias Loop 图标收录在 `src-tauri/icons/icon.ico`。
 
 ```sh

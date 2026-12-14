@@ -109,6 +109,8 @@ bun run desktop:build:linux
 
 Published installers support Windows 10 version 1809 or newer, Windows 11, and Windows Server 2019 or newer on x64 processors with SSE4.2. They install for the current user and remain unsigned while release signing is configured.
 
+Before the installer window opens, Windows may show an **Open File - Security Warning** dialog with **Unknown Publisher** and a **Run** button. Microsoft Defender SmartScreen may show a separate warning with **More info → Run anyway**. Either prompt can appear when an unsigned installer retains its internet-download mark. If you downloaded the installer from the [official download page](https://aliasmode.com/download/) and its SHA-256 matches the corresponding GitHub Release checksum file, choose the action shown for that prompt to continue.
+
 Desktop packaging requires Windows x64, Bun, the Rust MSVC toolchain, WebView2, and Visual Studio C++ Build Tools. The approved Alias Loop icon is included at `src-tauri/icons/icon.ico`.
 
 ```sh
