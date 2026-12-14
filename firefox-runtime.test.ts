@@ -264,3 +264,12 @@ test("the Zone.Identifier mark names the source", () => {
   expect(zoneIdentifier("https://a.test/f")).toBe("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://a.test/f\r\n");
   expect(zoneIdentifier("blob:https://a.test/1")).toContain("HostUrl=about:internet");
 });
+
+test("a worker exit is logged with its code, signal and last stderr lines", async () => {
+  const { firefoxOwnerExitLine } = await import("./firefox-runtime.ts");
+  const line = firefoxOwnerExitLine({ code: 1, signal: null, stderrTail: "a\nb\nError: boom\n" });
+  expect(line).toContain("code=1");
+  expect(line).toContain("signal=none");
+  expect(line).toContain("Error: boom");
+  expect(firefoxOwnerExitLine({ code: null, signal: "SIGKILL", stderrTail: "" })).toBe("Firefox owner exited code=none signal=SIGKILL");
+});

@@ -1,5 +1,6 @@
 import { randomBytes, createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream, openSync, readFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -48,6 +49,14 @@ export interface FirefoxOwnerCallbacks {
   reservation?: FirefoxReservation;
   onSpawn?: (owner: FirefoxOwner) => void | Promise<void>;
   onReady?: (owner: FirefoxOwner) => void | Promise<void>;
+  /** The worker ended on its own or was stopped: exit code, signal and the last lines it wrote to stderr. */
+  onExit?: (info: { code: number | null; signal: string | null; stderrTail: string }) => void;
+}
+
+/** One log line for an ended worker. The tail is the worker's own error text, never page data. */
+export function firefoxOwnerExitLine(info: { code: number | null; signal: string | null; stderrTail: string }): string {
+  const tail = info.stderrTail.trim().split(/\r?\n/).slice(-6).join(" | ").slice(-600);
+  return `Firefox owner exited code=${info.code ?? "none"} signal=${info.signal ?? "none"}${tail ? ` stderr: ${tail}` : ""}`;
 }
 
 export interface FirefoxOwnerErrorDetails {
@@ -242,16 +251,33 @@ export async function startFirefoxOwner(
     ? join(import.meta.dir, "firefox-worker.mjs")
     : join(runtime.root, "firefox-worker.mjs");
   let child: ChildProcess;
+  // A file, not a pipe: the worker outlives this app on a restart, and a closed stderr pipe would fault it.
+  let stderrPath: string | undefined;
+  let stderrFd: number | "ignore" = "ignore";
+  try {
+    stderrPath = join(tmpdir(), `aliasmode-firefox-owner-${randomBytes(8).toString("hex")}.log`);
+    stderrFd = openSync(stderrPath, "a");
+  } catch { stderrPath = undefined; }
   try {
     child = spawn(runtime.nodeExecutable, [workerPath, `--aliasmode-firefox-owner=${reservation.generation}`], {
       detached: true,
       windowsHide: true,
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", stderrFd],
       env: playwrightWorkerEnvironment(),
     });
   } catch {
     throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start");
+  } finally {
+    if (typeof stderrFd === "number") try { closeSync(stderrFd); } catch {}
   }
+  child.once("exit", (code, signal) => {
+    let stderrTail = "";
+    if (stderrPath) {
+      try { stderrTail = readFileSync(stderrPath, "utf8").slice(-2000); } catch {}
+      try { unlinkSync(stderrPath); } catch {}
+    }
+    try { callbacks.onExit?.({ code, signal, stderrTail }); } catch {}
+  });
   if (!child.pid || !child.stdin) {
     child.kill();
     throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start");
