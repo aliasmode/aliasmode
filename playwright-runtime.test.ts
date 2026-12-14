@@ -12,7 +12,7 @@ import {
   runPlaywrightWorker,
   verifyPlaywrightRuntime,
 } from "./playwright-runtime.ts";
-import { captureSession, operatePersistentContext, restoreSession } from "./playwright-worker.mjs";
+import { captureSession, operatePersistentContext, restoreSession, RESTORE_NAVIGATION_TIMEOUT_MS } from "./playwright-worker.mjs";
 
 const PACKAGED_NODE = process.platform === "win32" ? "node.exe" : "node";
 
@@ -2469,4 +2469,31 @@ test("Firefox opens a page beside the open tabs and shows it, leaving them untou
   expect(openers).toEqual(["second"]);
   expect(visits).toEqual(["tab1 https://aliasmode.com/check/"]);
   expect(front).toBe("tab1");
+});
+
+test("Firefox restore waits for a slow first window while many browsers start at once", async () => {
+  let currentUrl = "about:blank";
+  const waits: number[] = [];
+  const page = {
+    async goto(url: string) { currentUrl = url; },
+    async waitForURL(_target: string, options: { timeout: number }) { waits.push(options.timeout); },
+    url: () => currentUrl,
+    async evaluate(_script: unknown, input?: unknown) { if (typeof input === "string") await page.goto(input); },
+    async close() {},
+  };
+  const context = {
+    pages: () => [page],
+    async newPage() { return page; },
+    async route(_url: string, value: (route: { fulfill: () => Promise<void> }) => Promise<void>) { await value({ fulfill: async () => {} }); },
+    async unroute() {},
+    async clearCookies() {},
+    async addCookies() {},
+  };
+  await restoreSession({}, context, {
+    bundle: JSON.stringify({ cookies: [], origins: [{ origin: "https://restored.example", localStorage: [{ name: "a", value: "b" }] }] }),
+    urls: [],
+  }, { nativeStorage: true });
+  // A 10 s limit failed 4 of 8 concurrent Firefox restores on a 4-core Windows runner.
+  expect(waits[0]).toBe(RESTORE_NAVIGATION_TIMEOUT_MS);
+  expect(RESTORE_NAVIGATION_TIMEOUT_MS).toBeGreaterThan(10_000);
 });

@@ -57,6 +57,9 @@ async function sessionStep(operation, run) {
 
 // The 240 s worker limit leaves room for the connect (30 s), the origin reads and the cookies.
 const ORIGIN_READ_TIMEOUT_MS = 20_000;
+// The blank page that carries a restore is served locally, yet Firefox needs over 10 s to load it
+// while several browsers start at once (8 at once on a 4-core Windows runner: 4 of 8 timed out).
+export const RESTORE_NAVIGATION_TIMEOUT_MS = 60_000;
 const ORIGINS_BUDGET_MS = 120_000;
 
 /** Settle with `promise`, or reject after `timeoutMs` and call `onTimeout`; the late promise is ignored. */
@@ -998,8 +1001,8 @@ export async function restoreSession(browser, context, payload, options = {}) {
           await cdp.send("Network.setBypassServiceWorker", { bypass: true });
         }
         await context.route(restoreUrl, handler);
-        if (shared) await replaceDocument(page, restoreUrl, 10_000);
-        else await page.goto(restoreUrl, { waitUntil: "domcontentloaded", timeout: 10_000 });
+        if (shared) await replaceDocument(page, restoreUrl, RESTORE_NAVIGATION_TIMEOUT_MS);
+        else await page.goto(restoreUrl, { waitUntil: "domcontentloaded", timeout: RESTORE_NAVIGATION_TIMEOUT_MS });
         if (!intercepted) throw new Error("Restore navigation was not intercepted");
         if (new URL(page.url()).origin !== target.origin) throw new Error("wrong restore origin");
       await page.evaluate(async ({ entries, databases, source, isFirefox, databaseRules }) => {
