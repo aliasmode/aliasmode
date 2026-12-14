@@ -31,6 +31,8 @@ import { THEME_KEY, readThemeChoice, themeCookie, type ThemeChoice } from "./the
 import {
   describeDesktopUpdateResult,
   parseDesktopUpdateResult,
+  UPDATE_SUCCESS_SHOWN_KEY,
+  updateSuccessAlreadyShown,
   type DesktopUpdateResult,
 } from "./desktop-update-result.ts";
 import {
@@ -2346,8 +2348,11 @@ function App() {
     void invoke("last_update_result")
       .then((value) => {
         if (!active) return;
-        setDesktopUpdateResult(parseDesktopUpdateResult(value));
-        setDesktopUpdateResultDismissed(false);
+        const result = parseDesktopUpdateResult(value);
+        setDesktopUpdateResult(result);
+        // A successful update shows at the first start of its version only (a cookie outlives restarts).
+        setDesktopUpdateResultDismissed(updateSuccessAlreadyShown(result, readPref(UPDATE_SUCCESS_SHOWN_KEY)));
+        if (result?.state === "succeeded") writePref(UPDATE_SUCCESS_SHOWN_KEY, result.version);
       })
       .catch((error) => {
         if (active) setDesktopUpdateErr(error instanceof Error ? error.message : String(error));

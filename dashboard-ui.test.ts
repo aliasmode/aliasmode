@@ -77,7 +77,10 @@ test("dashboard shows curated desktop update notes and live progress", () => {
 test("dashboard shows the durable result in its banner and Updates panel", () => {
   expect(app).toContain('parseDesktopUpdateResult');
   expect(app).toContain('invoke("last_update_result")');
-  expect(app).toContain('setDesktopUpdateResult(parseDesktopUpdateResult(value))');
+  expect(app).toContain('const result = parseDesktopUpdateResult(value);');
+  expect(app).toContain('setDesktopUpdateResult(result);');
+  // The shell returns the last result at every start; a success banner shows at its version's first start only.
+  expect(app).toContain('setDesktopUpdateResultDismissed(updateSuccessAlreadyShown(result, readPref(UPDATE_SUCCESS_SHOWN_KEY)));');
   expect(app).toContain('className={`update-banner update-result ${desktopUpdateResultSummary.tone}`}');
   expect(app).toContain('aria-label={t("Dismiss last update result")}');
   expect(app).toContain('className={`update-last-result ${desktopUpdateResultSummary.tone}`}');
