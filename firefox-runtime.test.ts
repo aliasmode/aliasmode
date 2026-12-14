@@ -9,7 +9,7 @@ import {
   type FirefoxOwner,
 } from "./firefox-runtime.ts";
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
-import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages } from "./firefox-worker.mjs";
+import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages, waitForProfileUnlocked } from "./firefox-worker.mjs";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -272,4 +272,25 @@ test("a worker exit is logged with its code, signal and last stderr lines", asyn
   expect(line).toContain("signal=none");
   expect(line).toContain("Error: boom");
   expect(firefoxOwnerExitLine({ code: null, signal: "SIGKILL", stderrTail: "" })).toBe("Firefox owner exited code=none signal=SIGKILL");
+});
+
+test("a Windows Firefox start waits for a closing instance's profile lock and fails fast when it stays held", async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "aliasmode-lock-"));
+  try {
+    await waitForProfileUnlocked(dir, { platform: "win32", timeoutMs: 50 }); // no lock file: free
+    const lock = join(dir, "parent.lock");
+    writeFileSync(lock, "");
+    chmodSync(lock, 0o000); // stands in for Windows' EBUSY: the open fails while the lock is held
+    if (process.getuid?.() === 0) return;
+    await waitForProfileUnlocked(dir, { platform: "linux", timeoutMs: 50 }); // other systems do not wait
+    await expect(waitForProfileUnlocked(dir, { platform: "win32", timeoutMs: 100, intervalMs: 20 })).rejects.toThrow();
+    const released = waitForProfileUnlocked(dir, { platform: "win32", timeoutMs: 5_000, intervalMs: 20 });
+    setTimeout(() => chmodSync(lock, 0o600), 100);
+    await released;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

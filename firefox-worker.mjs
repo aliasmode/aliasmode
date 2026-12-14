@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, createReadStream, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { rename, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
@@ -295,6 +295,26 @@ export function trackFirefoxPages(context) {
   return () => crashed || context.pages().length > 0;
 }
 
+/**
+ * On Windows a running Firefox holds parent.lock open. A second Firefox on the same profile then
+ * waits for the first without any error until the launch limit (180 s), which the app reports as
+ * "cdp_readiness". An instance that is still closing frees the lock in seconds: wait for that, and
+ * fail at once when it stays held.
+ */
+export async function waitForProfileUnlocked(directory, { platform = process.platform, timeoutMs = 20_000, intervalMs = 250 } = {}) {
+  if (platform !== "win32") return;
+  const path = join(directory, "parent.lock");
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try { closeSync(openSync(path, "r+")); return; }
+    catch (error) {
+      if (error?.code !== "EBUSY" && error?.code !== "EPERM" && error?.code !== "EACCES") return;
+      if (Date.now() >= deadline) throw typed("operation_failed");
+      await new Promise((done) => setTimeout(done, intervalMs));
+    }
+  }
+}
+
 async function launchOwner(input) {
   if (await sha256File(input.executablePath) !== input.executableSha256) throw typed("operation_failed");
   camouEnvironment(input.config, input.prefs);
@@ -304,6 +324,7 @@ async function launchOwner(input) {
   let runtime;
   try { runtime = await import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href); } catch { throw typed("runtime_unavailable"); }
   if (!runtime.firefox) throw typed("runtime_unavailable");
+  await waitForProfileUnlocked(input.userDataDir);
   try {
     return await runtime.firefox.launchPersistentContext(input.userDataDir, firefoxLaunchOptions(input));
   } catch {
