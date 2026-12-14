@@ -387,7 +387,7 @@ pub async fn launch_and_verify(
     app: &AppHandle,
     data_dir: &Path,
     firefox: &FirefoxRuntime,
-    playwright_runtime: &Path,
+    _playwright_runtime: &Path,
     nonce: &str,
     agent_nonce: &str,
     background: bool,
@@ -399,9 +399,19 @@ pub async fn launch_and_verify(
         .env("ALIASMODE_AGENT_NONCE", agent_nonce)
         .env("ALIASMODE_BACKGROUND", if background { "1" } else { "0" })
         .env("ALIASMODE_DESKTOP_VERSION", VERSION)
-        .env("ALIASMODE_PLAYWRIGHT_RUNTIME", playwright_runtime)
         .env("ALIASMODE_FIREFOX_BINARY_PATH", &firefox.executable)
         .env("ALIASMODE_FIREFOX_BINARY_SHA256", &firefox.sha256);
+    // The Windows sidecar and packaged runtime share a directory. Let Bun find it beside its
+    // executable because passing the absolute resource path through the environment breaks startup
+    // when the installation path contains non-ASCII characters.
+    #[cfg(windows)]
+    {
+        command = command.env("ALIASMODE_PLAYWRIGHT_RUNTIME", "");
+    }
+    #[cfg(not(windows))]
+    {
+        command = command.env("ALIASMODE_PLAYWRIGHT_RUNTIME", _playwright_runtime);
+    }
     // Chromium 155 on Windows draws pages at the primary display's scale, as Chrome does there.
     // New profiles get a screen no smaller than that display; Firefox profiles get the display.
     // A Firefox window opens inside its available area (without the taskbar, or menu bar and Dock).

@@ -583,7 +583,8 @@ if (-not $IsWindows) { throw "Windows installed acceptance requires Windows" }
 $DiagnosticsPath = [IO.Path]::GetFullPath($DiagnosticsPath)
 $runId = [Guid]::NewGuid().ToString("N")
 $runRoot = Join-Path $env:RUNNER_TEMP "aliasmode-installed-$Shard-$runId"
-$installRoot = Join-Path $runRoot "aliasmode installed"
+# Keep a non-ASCII install path to exercise Windows resource discovery for the packaged sidecar.
+$installRoot = Join-Path $runRoot "AliasMode 安装"
 $appDataRoot = Join-Path $env:APPDATA "com.aliasmode.desktop"
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $workspaceRoot = if ([string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE)) { $repoRoot } else { $env:GITHUB_WORKSPACE }
