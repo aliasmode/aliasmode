@@ -1166,3 +1166,13 @@ test("a full proxy string pasted into Host, Port or User fills every proxy field
   expect(app).toContain("parsePastedProxy(pasted,");
   expect(app).not.toMatch(/value=\{form\.pass\}[^>]*onPaste=\{onProxyFieldPaste\}/);
 });
+
+test("Create and Save check a new proxy first, and stop with a type hint when it does not connect", () => {
+  // A proxy that does not connect would leave the profile on this computer's timezone and language.
+  expect(app.match(/const verdict = await proxyPreflight\(/g)?.length).toBe(2);
+  expect(app).toContain("if (!verdict.ok) { setCreateProxyHint(verdict); return; }");
+  expect(app).toContain("if (!verdict.ok) { setEditProxyHint(verdict); return; }");
+  expect(app).toContain("onSaveAnyway={() => void submitCreate(true)}");
+  expect(app).toContain("onSaveAnyway={() => void saveEdit(true)}");
+});
+

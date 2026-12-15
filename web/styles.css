@@ -1330,6 +1330,10 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
   display: flex; align-items: flex-start; gap: 8px;
   padding: 10px 12px; border-radius: var(--r-md); font-size: 12.5px; line-height: 1.55;
 }
+/* Save stopped on a proxy that did not connect: the message, then "Use HTTP" / "Save anyway". */
+.proxy-type-hint { flex-wrap: wrap; }
+.proxy-type-hint > span:first-of-type { flex: 1 1 240px; }
+.proxy-type-actions { display: flex; gap: 8px; margin-left: auto; }
 .modal-err { color: var(--danger-ink); background: var(--danger-soft); border: 1px solid var(--danger-line); }
 .modal-ok { color: var(--success-ink); background: var(--success-soft); border: 1px solid var(--success-line); }
 

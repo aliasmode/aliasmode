@@ -1325,5 +1325,12 @@
   "({count} not in use)": "（{count} 個未使用）",
   "Choose a saved proxy…": "選擇已儲存的代理…",
   "Saved proxy": "已儲存的代理",
-  "Pay with crypto": "使用加密貨幣支付"
+  "Pay with crypto": "使用加密貨幣支付",
+  "Proxy did not connect as {type}.": "代理無法以 {type} 方式連線。",
+  "It works as {other}.": "以 {other} 方式可以連線。",
+  "Check the type, or try {other}.": "請檢查類型，或改用 {other}。",
+  "Check the proxy details.": "請檢查代理資訊。",
+  "Use {type}": "使用 {type}",
+  "Save anyway": "仍然儲存",
+  "Checking proxy…": "正在檢查代理…"
 }

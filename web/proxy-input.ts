@@ -1,3 +1,5 @@
+import type { ProxyCheckInput, ProxyCheckResult } from "./api.ts";
+
 export interface ParsedProxyInput {
   type: "http" | "socks5";
   host: string;
@@ -125,4 +127,40 @@ function parseStructured(raw: string, fallbackType: "http" | "socks5"): ParsedPr
     // Passwords can contain colons; everything after the username belongs to it.
     pass: parts.slice(portIndex + 2).join(":"),
   });
+}
+
+export type ProxyKind = "http" | "socks5";
+
+/** What a save learns from checking a new or changed proxy. */
+export type ProxyPreflight =
+  | { ok: true }
+  | { ok: false; type: string; result: ProxyCheckResult; alternative?: { type: ProxyKind; result: ProxyCheckResult } };
+
+/**
+ * Checks a new or changed proxy before it is saved. A profile whose proxy does not connect keeps this
+ * computer's timezone and language, so a failed check stops the save. A wrong type is a common cause:
+ * a failed HTTP or SOCKS5 proxy is also tried as the other type. A check that cannot run never stops it.
+ */
+export async function proxyPreflight(
+  proxy: ProxyCheckInput,
+  check: (proxy: ProxyCheckInput) => Promise<ProxyCheckResult>,
+): Promise<ProxyPreflight> {
+  let result: ProxyCheckResult;
+  try { result = await check(proxy); } catch { return { ok: true }; }
+  if (result.status !== "failed") return { ok: true };
+  const type = proxy.type ?? "http";
+  const other: ProxyKind | null = type === "http" ? "socks5" : type === "socks5" ? "http" : null;
+  // A host that does not resolve fails as any type.
+  if (!other || result.reason === "dns_failed") return { ok: false, type, result };
+  const alternative = await check({ ...proxy, type: other }).catch(() => null);
+  return alternative && (alternative.status === "working" || alternative.status === "unstable")
+    ? { ok: false, type, result, alternative: { type: other, result: alternative } }
+    : { ok: false, type, result };
+}
+
+export const proxyTypeLabel = (type: string) => (type === "socks5" ? "SOCKS5" : type.toUpperCase());
+
+/** The proxy text with its type changed, for text that names the type itself (`socks5://…`, `socks5 host:port`). */
+export function withProxyType(value: string, type: ProxyKind): string {
+  return value.replace(/^(\s*)(?:socks5?|https?)(:\/\/|\s+)/i, (_, space: string, separator: string) => `${space}${type}${separator}`);
 }
