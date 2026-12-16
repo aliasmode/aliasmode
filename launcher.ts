@@ -1533,6 +1533,9 @@ export class Launcher {
       `--window-position=0,0`,
       `--no-first-run`,
       `--no-default-browser-check`,
+      // Profiles open in dark mode: Chromium draws its own UI dark and answers prefers-color-scheme
+      // with dark, as a computer set to dark does, so pages that follow the system show dark too.
+      `--force-dark-mode`,
       // The session launcher opens the window MINIMIZED (/MIN) so it doesn't steal focus, and
       // Chromium treats a minimized window as backgrounded. This keeps its renderer at normal process
       // priority for the CDP-driven login; a page cannot read that priority. Timer throttling and

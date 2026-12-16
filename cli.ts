@@ -17,7 +17,7 @@
  *   bun cli.ts serve   [--port 50400] [--headless]
  *   bun cli.ts list
  *
- * Common flags: --db <path>  --state-root <dir>  --data-root <dir>  --port <n>
+ * Common flags: --db <path>  --state-root <dir>  --data-root <dir>  --portable  --port <n>
  */
 
 import { parseExport, decodeText, splitRecords } from "./parse.ts";

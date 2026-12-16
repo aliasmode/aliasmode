@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve, sep } from "node:path";
 import { readFileSync } from "node:fs";
-import { profileDataPaths, resolveStateRoot, statePaths } from "./paths.ts";
+import { profileDataPaths, resolvePortableStateRoot, resolveStateRoot, statePaths } from "./paths.ts";
 
 describe("state paths", () => {
   test("explicit state root wins over environment and cwd", () => {
@@ -16,6 +16,16 @@ describe("state paths", () => {
 
   test("CLI defaults to its current working directory", () => {
     expect(resolveStateRoot([], {}, "/tmp/base")).toBe(resolve("/tmp/base"));
+  });
+
+  test("portable flag or environment keeps state in a data directory", () => {
+    expect(resolvePortableStateRoot(["--portable"], {}, "/tmp/base")).toBe(resolve("/tmp/base", "data"));
+    expect(resolvePortableStateRoot([], { ALIASMODE_PORTABLE: "1" }, "/tmp/base")).toBe(resolve("/tmp/base", "data"));
+    expect(resolvePortableStateRoot([], {}, "/tmp/base")).toBeUndefined();
+    expect(resolveStateRoot(["--portable"], {}, "/tmp/base")).toBe(resolve("/tmp/base", "data"));
+    expect(resolveStateRoot([], { ALIASMODE_PORTABLE: "1" }, "/tmp/base")).toBe(resolve("/tmp/base", "data"));
+    expect(resolveStateRoot(["--portable", "--state-root", "./state"], {}, "/tmp/base"))
+      .toBe(resolve("/tmp/base", "state"));
   });
 
   test("Local and Cloud profile data use separate stores", () => {

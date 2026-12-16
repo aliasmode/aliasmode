@@ -23,12 +23,25 @@ function flag(args: readonly string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
+export function resolvePortableStateRoot(
+  args: readonly string[],
+  env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+): string | undefined {
+  return args.includes("--portable") || env.ALIASMODE_PORTABLE === "1"
+    ? resolve(cwd, "data")
+    : undefined;
+}
+
 export function resolveStateRoot(
   args: readonly string[],
   env: Record<string, string | undefined> = process.env,
   cwd = process.cwd(),
 ): string {
-  return resolve(cwd, flag(args, "state-root") ?? env.ALIASMODE_STATE_ROOT ?? ".");
+  return resolve(
+    cwd,
+    flag(args, "state-root") ?? resolvePortableStateRoot(args, env, cwd) ?? env.ALIASMODE_STATE_ROOT ?? ".",
+  );
 }
 
 export function statePaths(root: string): StatePaths {

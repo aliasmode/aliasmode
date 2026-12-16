@@ -148,6 +148,8 @@ test("a Firefox launch shows the window label and badge and starts in the profil
     "intl.locale.requested": "de-DE", "dom.webgpu.enabled": true, "dom.webgpu.service-workers.enabled": true, "gfx.blacklist.webgpu": 4, "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
     "browser.newtabpage.enabled": true,
+    // Dark mode by default.
+    "ui.systemUsesDarkTheme": 1,
     // Site caches stay across closes, up to 35 MB.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": 35 * 1024,
@@ -196,7 +198,9 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   const windows = profile(5);
   const macos = { ...profile(5, { "navigator.platform": "MacIntel" }), platformOs: "macos" as const };
   const linux = profile(5, { "navigator.platform": "Linux x86_64" });
-  const crossOs = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^(font\.|ui\.)/.test(key));
+  // Stock colours and fonts belong to the persona's OS; the dark-mode choice (ui.systemUsesDarkTheme)
+  // is the app's for every profile, not a persona value.
+  const crossOs = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^(font\.|ui\.)/.test(key) && key !== "ui.systemUsesDarkTheme");
   const onLinux = firefoxStartupPrefs(windows, "linux", "x64");
   expect(onLinux).toMatchObject({
     "font.name-list.serif.x-western": "Times New Roman", "font.name-list.sans-serif.x-western": "Arial",

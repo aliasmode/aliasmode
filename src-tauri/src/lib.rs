@@ -1,5 +1,6 @@
 mod browser;
 mod credentials;
+mod data_dir;
 mod releases;
 mod runtime_descriptor;
 mod shutdown;
@@ -9,6 +10,7 @@ mod update_attempt;
 mod update_download;
 
 use credentials::{credential_delete, credential_get, credential_set, CredentialOrigin};
+use data_dir::resolve as resolve_data_dir;
 use rand::random;
 use std::{
     error::Error,
@@ -562,7 +564,7 @@ pub fn run() {
             releases::update_now,
         ])
         .setup(move |app| {
-            let data_dir = app.path().app_data_dir()?;
+            let data_dir = resolve_data_dir(app.handle()).map_err(boxed)?;
             match import_request {
                 Err(error) => {
                     present_import_result(

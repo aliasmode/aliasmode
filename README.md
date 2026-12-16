@@ -23,6 +23,12 @@ Chinese version: [简体中文](README.zh-CN.md)
 
 Browser cache, history, downloads, and temporary files remain local in both modes.
 
+## Portable mode
+
+To keep all AliasMode state next to the app, place an empty file named `portable` or `portable.txt` beside the AliasMode executable before starting it. A `data` directory beside the executable also turns portable mode on. The app then keeps profiles, browser downloads, logs, and the database in that `data` directory instead of the operating system application data folder, so the whole folder can be moved to another Windows installation.
+
+The folder must be writable by the user who runs AliasMode. On Windows, saved credentials still use Windows Credential Manager. The command-line runtime uses the same layout with `--portable` or `ALIASMODE_PORTABLE=1`.
+
 ## What this repository contains
 
 This repository is the complete Apache-2.0 desktop application and local runtime:

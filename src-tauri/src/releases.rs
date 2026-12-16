@@ -1,5 +1,5 @@
 use crate::{
-    shutdown,
+    data_dir, shutdown,
     sidecar::SidecarSupervisor,
     update_attempt::{self, InstallerHandoff, LastUpdateResult, UpdateFailureReason},
     update_download::{self, DownloadEvent, DownloadFailure, UPDATE_DOWNLOAD_POLICY},
@@ -744,9 +744,7 @@ pub async fn check_for_updates(
 
 #[tauri::command]
 pub fn last_update_result(app: AppHandle) -> Result<Option<LastUpdateResult>, String> {
-    let data_dir = app
-        .path()
-        .app_data_dir()
+    let data_dir = data_dir::resolve(&app)
         .map_err(|_| "AliasMode could not read the last update result.".to_owned())?;
     update_attempt::last_update_result(&data_dir)
         .map_err(|_| "AliasMode could not read the last update result.".to_owned())
@@ -887,7 +885,7 @@ pub async fn update_now(
         eprintln!("AliasMode update install-root preparation failed: {error}");
         INSTALLATION_UNSAFE.to_owned()
     })?;
-    let data_dir = app.path().app_data_dir().map_err(|_| {
+    let data_dir = data_dir::resolve(&app).map_err(|_| {
         eprintln!("AliasMode update app-data path was unavailable");
         INSTALLATION_UNSAFE.to_owned()
     })?;

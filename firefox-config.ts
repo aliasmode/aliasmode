@@ -539,6 +539,9 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
     "browser.newtabpage.enabled": true,
+    // Profiles open in dark mode: Firefox reads the system theme as dark, so its own window chrome
+    // and every page that asks prefers-color-scheme come up dark, as on a computer set to dark.
+    "ui.systemUsesDarkTheme": 1,
     // A fixed cache size (in KB) instead of one sized from free disk; pages cannot read it.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
