@@ -1986,6 +1986,25 @@ test.skipIf(process.platform !== "win32")("native Windows scan lists this proces
   expect(wmiSelf?.processName).toBe(self!.processName);
 }, 90_000);
 
+test("background Windows utility spawns hide their console windows", () => {
+  const launcherSource = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
+  const dpapiSource = readFileSync(join(import.meta.dir, "dpapi.ts"), "utf8");
+  const near = (source: string, marker: string) => {
+    const at = source.indexOf(marker);
+    expect(at).toBeGreaterThan(0);
+    return source.slice(at, at + 800);
+  };
+  // WMI process-snapshot fallback (powershell), tasklist image-name scan,
+  // killByPid taskkill, the session-launch kill helper, and the
+  // SESSION_HELPER powershell spawn all run in the background on Windows.
+  expect(near(launcherSource, "SELECT ProcessId, Name, ExecutablePath, CommandLine")).toContain("windowsHide: true");
+  expect(near(launcherSource, `windowsSystemTool("tasklist.exe")`)).toContain("windowsHide: true");
+  expect(near(launcherSource, `Bun.spawn(["taskkill", "/F", "/T", "/PID", String(pid)]`)).toContain("windowsHide: true");
+  expect(near(launcherSource, `Bun.spawnSync(["taskkill", "/F", "/T", "/PID", String(proc.pid)]`)).toContain("windowsHide: true");
+  expect(near(launcherSource, `"-File", SESSION_HELPER`)).toContain("windowsHide: true");
+  expect(near(dpapiSource, "UNPROTECT_SCRIPT], {")).toContain("windowsHide: true");
+});
+
 test("bounded process snapshot reader kills a hung scanner and returns unknown", async () => {
   let streamController!: ReadableStreamDefaultController<Uint8Array>;
   let finishExit!: (code: number) => void;

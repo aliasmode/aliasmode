@@ -1532,7 +1532,7 @@ function smokeProfile(
 async function runPowerShellAcceptance(script: string): Promise<string> {
   const child = Bun.spawn(
     ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-    { stdout: "pipe", stderr: "ignore" },
+    { stdout: "pipe", stderr: "ignore", windowsHide: true },
   );
   const result = await readSnapshotChildBounded(
     child as unknown as { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): unknown },
@@ -1715,7 +1715,7 @@ ${WINDOWS_NATIVE_TYPE}
 `;
   const child = Bun.spawn(
     ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-    { stdout: "pipe", stderr: "ignore" },
+    { stdout: "pipe", stderr: "ignore", windowsHide: true },
   );
   let ready = false;
   let stayedMinimized = true;

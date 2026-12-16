@@ -21,7 +21,7 @@ import {
   runCloakpitImportCommand,
   selectedCloudUrl,
 } from "./cli.ts";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import net from "node:net";
@@ -83,6 +83,17 @@ test("migration-only command dispatches directly and reports required restrictio
   expect(result.message).toContain("DPAPI");
   expect(result.message).toContain("persona fields are preserved");
   expect(result.message).toContain("runtime or browser differences");
+});
+
+test("Windows acceptance PowerShell spawns hide their console windows", () => {
+  const source = readFileSync(join(import.meta.dir, "cli.ts"), "utf8");
+  const near = (marker: string, length = 400) => {
+    const at = source.indexOf(marker);
+    expect(at).toBeGreaterThan(0);
+    return source.slice(at, at + length);
+  };
+  expect(near("async function runPowerShellAcceptance")).toContain("windowsHide: true");
+  expect(near("async function observeNativeMinimized", 600)).toContain("windowsHide: true");
 });
 
 test("internal migration command exits before normal startup creates state", async () => {

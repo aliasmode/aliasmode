@@ -30,7 +30,7 @@ export async function dpapiKeysReadable(keys: string[], timeoutMs = 60_000): Pro
   if (!keys.length) return [];
   try {
     const child = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-Command", UNPROTECT_SCRIPT], {
-      stdin: new Blob([JSON.stringify(keys)]), stdout: "pipe", stderr: "ignore",
+      stdin: new Blob([JSON.stringify(keys)]), stdout: "pipe", stderr: "ignore", windowsHide: true,
     });
     const timer = setTimeout(() => { try { child.kill(); } catch {} }, Math.max(1, timeoutMs));
     const [raw, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited])

@@ -5136,7 +5136,7 @@ export async function readWindowsProcessSnapshotWmi(): Promise<HostProcessSnapsh
     const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const child = Bun.spawn(
       [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
-      { stdout: "pipe", stderr: "ignore" },
+      { stdout: "pipe", stderr: "ignore", windowsHide: true },
     );
     const result = await readSnapshotChildBounded(
       child as unknown as { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): unknown },
@@ -5263,7 +5263,7 @@ async function readWindowsProcessImageNames(): Promise<Set<string> | null> {
   try {
     const child = Bun.spawn(
       [windowsSystemTool("tasklist.exe"), "/FO", "CSV", "/NH"],
-      { stdout: "pipe", stderr: "ignore" },
+      { stdout: "pipe", stderr: "ignore", windowsHide: true },
     );
     const result = await readSnapshotChildBounded(
       child as unknown as { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): unknown },
@@ -5558,7 +5558,7 @@ async function killByPid(pid: number): Promise<void> {
   if (!Number.isFinite(pid) || pid <= 0) return;
   if (IS_WINDOWS) {
     try {
-      const proc = Bun.spawn(["taskkill", "/F", "/T", "/PID", String(pid)], { stdout: "ignore", stderr: "ignore" });
+      const proc = Bun.spawn(["taskkill", "/F", "/T", "/PID", String(pid)], { stdout: "ignore", stderr: "ignore", windowsHide: true });
       // Await completion: if stop() resolves before the browser is actually
       // gone, a fast re-start() on the same user-data dir hits SingletonLock.
       await proc.exited;
@@ -5727,13 +5727,13 @@ function sessionLaunchSpawn(
   // /browser/start calls serialized and timed out at 120s. proc.pid is read later at stop() time.
   const proc: SpawnedProcess = {
     pid: 0,
-    kill: () => { if (proc.pid > 0) { try { Bun.spawnSync(["taskkill", "/F", "/T", "/PID", String(proc.pid)]); } catch {} } },
+    kill: () => { if (proc.pid > 0) { try { Bun.spawnSync(["taskkill", "/F", "/T", "/PID", String(proc.pid)], { windowsHide: true }); } catch {} } },
     spawnFailed,
   };
   try {
     const child = Bun.spawn(
       ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SESSION_HELPER, "-CommandLine", cmdline, "-Port", port],
-      { stdout: "pipe", stderr: "pipe" },
+      { stdout: "pipe", stderr: "pipe", windowsHide: true },
     );
     // Read the recovered browser PID off the helper's stdout without blocking
     // the loop, but do not retain a hung PowerShell/stdout promise forever.
