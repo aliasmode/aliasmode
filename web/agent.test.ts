@@ -135,3 +135,10 @@ test("markdown: only web and mail links become links", () => {
   expect(safeHref("data:text/html,x")).toBeNull();
   expect(safeHref("www.example.com")).toBe("https://www.example.com");
 });
+
+test("the composer is not a form, so the model settings form cannot be nested inside it", async () => {
+  const source = await Bun.file(new URL("./agent.tsx", import.meta.url)).text();
+  expect(source).not.toContain('<form className="agent-composer"');
+  expect(source).not.toContain('type="submit" className="agent-send"');
+  expect(source).toContain('className="agent-settings"');
+});
