@@ -4231,7 +4231,7 @@ test("Cloud auth API reports a server-persisted queue key without returning it",
   s.close();
 });
 
-test("Cloud auth API does not replace an existing queue when its key is missing", async () => {
+test("Cloud auth API signs in on a machine whose copied queue lost its key", async () => {
   const s = store();
   const path = join(mkdtempSync(join(tmpdir(), "aliasmode-ui-pending-")), "pending.sqlite");
   const pendingSync = new PendingSyncRuntime(path);
@@ -4253,12 +4253,17 @@ test("Cloud auth API does not replace an existing queue when its key is missing"
       };
     },
   } as unknown as SupabaseAuthClient, () => 1_000);
-  let bootstrapCalls = 0;
-  let cleared = 0;
   const cloudConnection = {
-    async bootstrap() { bootstrapCalls++; throw new Error("must not bootstrap"); },
-    clearDevice() { cleared++; },
+    async bootstrap() {
+      return {
+        device: { id: "device1" },
+        deviceCredential: "device-credential",
+        legal: { current: { terms: "1", privacy: "1", acceptableUse: "1" }, accepted: null },
+      };
+    },
+    clearDevice() {},
   } as unknown as CloudConnectionRuntime;
+  const fresh = new PendingSyncRuntime(path);
   const response = await handleUiRequest(
     new Request("http://x/ui/api/cloud-auth/signin", {
       method: "POST",
@@ -4268,14 +4273,12 @@ test("Cloud auth API does not replace an existing queue when its key is missing"
     {} as any,
     s,
     null,
-    { cloudAuth, cloudConnection, pendingSync },
+    { cloudAuth, cloudConnection, pendingSync: fresh },
   );
-  expect(response!.status).toBe(400);
-  expect((await response!.json()).error).toContain("requires its stored encryption key");
-  expect(bootstrapCalls).toBe(0);
-  expect(cleared).toBe(0);
-  expect(cloudAuth.accessToken()).toBeUndefined();
-  expect(existsSync(path)).toBe(true);
+  expect(response!.status).toBe(200);
+  expect((await response!.json()).queueKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+  expect(fresh.queue()?.listOpens("account1")).toEqual([]);
+  fresh.close();
   s.close();
 });
 
