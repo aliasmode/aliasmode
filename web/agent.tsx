@@ -625,7 +625,8 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
       {away && !empty && <button type="button" className="agent-jump" aria-label={t("Jump to latest")} title={t("Jump to latest")}
         onClick={() => { stick.current = true; toBottom(true); }}><Glyph name="arrowDown" /></button>}
       {agent.error && <div className="agent-error" role="alert"><Glyph name="alert" className="sm" />{agent.error}</div>}
-      <form className="agent-composer" onSubmit={(event) => { event.preventDefault(); send(); }}
+      {/* Not a form: the model settings popover holds its own form, and nested forms make Save reload the page. */}
+      <div className="agent-composer"
         onMouseDown={(event) => {
           const target = event.target as HTMLElement;
           if (target === event.currentTarget || target.classList.contains("agent-composer-bar") || target.classList.contains("spacer")) {
@@ -638,9 +639,9 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
           {model}<span className="spacer" />{cost}
           {running
             ? <button type="button" className="agent-send stop" title={t("Stop")} aria-label={t("Stop")} disabled={busy} onClick={agent.stop}><Glyph name="stop" /></button>
-            : <button type="submit" className="agent-send" title={t("Send")} aria-label={t("Send")} disabled={!agent.composer.trim() || busy}><Glyph name="arrowUp" /></button>}
+            : <button type="button" className="agent-send" title={t("Send")} aria-label={t("Send")} disabled={!agent.composer.trim() || busy} onClick={send}><Glyph name="arrowUp" /></button>}
         </div>
-      </form>
+      </div>
       {credits && <div className="agent-footnote"><div className="agent-footnote-row">{credits}</div></div>}
     </div>
     {start && <div className="agent-start-more">{suggestions}{cloudCard}</div>}
