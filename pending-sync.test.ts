@@ -442,10 +442,12 @@ test("pending sync runtime safely regenerates a lost key only for an empty queue
   recovered.close();
 });
 
-test("pending sync runtime requires the stored key for an existing queue", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "aliasmode-pending-runtime-")), "pending.sqlite");
+test("pending sync runtime sets aside a queue whose key was lost and starts a new one", () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-pending-runtime-"));
+  const path = join(root, "pending.sqlite");
   const first = new PendingSyncRuntime(path);
-  first.initialize().queue.enqueue({
+  const firstKey = first.initialize();
+  firstKey.queue.enqueue({
     accountId: "account1",
     profileId: "profile1",
     registrationId: "registration1",
@@ -454,9 +456,18 @@ test("pending sync runtime requires the stored key for an existing queue", () =>
   });
   first.close();
 
-  const restored = new PendingSyncRuntime(path);
-  expect(() => restored.initialize()).toThrow("requires its stored encryption key");
-  expect(restored.queue()).toBeUndefined();
+  const moved = new PendingSyncRuntime(path);
+  const initialized = moved.initialize();
+  expect(initialized.createdKey).toBeTruthy();
+  expect(initialized.createdKey).not.toBe(firstKey.createdKey);
+  expect(moved.queue()?.list("account1")).toEqual([]);
+  moved.close();
+
+  const aside = readdirSync(root).find((name) => /^pending\.sqlite\.unreadable-\d+$/.test(name));
+  expect(aside).toBeDefined();
+  const kept = new PendingSyncQueue(join(root, aside!), Buffer.from(firstKey.createdKey!, "base64"));
+  expect(kept.list("account1")).toHaveLength(1);
+  kept.close();
 });
 
 test("pending sync runtime rejects a wrong key without replacing queued data", () => {
