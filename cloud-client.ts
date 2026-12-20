@@ -555,43 +555,58 @@ export class CloudClient {
     return this.call(`/profiles/${encodeURIComponent(profileId)}`, {}, { bodyTimeoutMs: SESSION_BODY_TIMEOUT_MS });
   }
 
-  updateProfile(profileId: string, request: UpdateProfileRequest): Promise<UpdateProfileResponse> {
-    return this.call(`/profiles/${encodeURIComponent(profileId)}`, {
+  async updateProfile(profileId: string, request: UpdateProfileRequest): Promise<UpdateProfileResponse> {
+    const response = await this.call<UpdateProfileResponse>(`/profiles/${encodeURIComponent(profileId)}`, {
       method: "PATCH",
       body: JSON.stringify(request),
     });
+    this.forgetRoster();
+    return response;
   }
 
-  moveProfile(profileId: string, request: MoveProfileRequest): Promise<UpdateProfileResponse> {
-    return this.call(`/profiles/${encodeURIComponent(profileId)}/move`, {
+  async moveProfile(profileId: string, request: MoveProfileRequest): Promise<UpdateProfileResponse> {
+    const response = await this.call<UpdateProfileResponse>(`/profiles/${encodeURIComponent(profileId)}/move`, {
       method: "POST",
       body: JSON.stringify(request),
     });
+    this.forgetRoster();
+    return response;
   }
 
-  trashProfile(profileId: string, request: TrashProfileRequest): Promise<ProfileMutationResponse> {
-    return this.call(`/profiles/${encodeURIComponent(profileId)}/trash`, {
+  async trashProfile(profileId: string, request: TrashProfileRequest): Promise<ProfileMutationResponse> {
+    const response = await this.call<ProfileMutationResponse>(`/profiles/${encodeURIComponent(profileId)}/trash`, {
       method: "POST",
       body: JSON.stringify(request),
     });
+    this.forgetRoster();
+    return response;
   }
 
-  restoreProfile(profileId: string, request: RestoreProfileRequest): Promise<ProfileMutationResponse> {
-    return this.call(`/profiles/${encodeURIComponent(profileId)}/restore`, {
+  async restoreProfile(profileId: string, request: RestoreProfileRequest): Promise<ProfileMutationResponse> {
+    const response = await this.call<ProfileMutationResponse>(`/profiles/${encodeURIComponent(profileId)}/restore`, {
       method: "POST",
       body: JSON.stringify(request),
     });
+    this.forgetRoster();
+    return response;
   }
 
-  purgeProfile(profileId: string, expectedVersion: number): Promise<PurgeProfileResponse> {
-    return this.call(`/profiles/${encodeURIComponent(profileId)}/purge`, {
+  async purgeProfile(profileId: string, expectedVersion: number): Promise<PurgeProfileResponse> {
+    const response = await this.call<PurgeProfileResponse>(`/profiles/${encodeURIComponent(profileId)}/purge`, {
       method: "DELETE",
       body: JSON.stringify({ expectedVersion }),
     });
+    this.forgetRoster();
+    return response;
   }
 
-  createProfile(request: CreateProfileRequest): Promise<CreateProfileResponse> {
-    return this.call("/profiles", { method: "POST", body: JSON.stringify(request) });
+  async createProfile(request: CreateProfileRequest): Promise<CreateProfileResponse> {
+    const response = await this.call<CreateProfileResponse>("/profiles", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+    this.forgetRoster();
+    return response;
   }
 
   async importProfiles(request: ImportProfilesRequest): Promise<ImportProfilesResponse> {
@@ -612,11 +627,13 @@ export class CloudClient {
     return response;
   }
 
-  openProfile(profileId: string, request: OpenProfileRequest): Promise<OpenProfileResponse> {
-    return this.call(`/profiles/${encodeURIComponent(profileId)}/open`, {
+  async openProfile(profileId: string, request: OpenProfileRequest): Promise<OpenProfileResponse> {
+    const response = await this.call<OpenProfileResponse>(`/profiles/${encodeURIComponent(profileId)}/open`, {
       method: "POST",
       body: JSON.stringify(request),
     }, { bodyTimeoutMs: SESSION_BODY_TIMEOUT_MS });
+    this.forgetRoster();
+    return response;
   }
 
   heartbeat(registrationId: string): Promise<OpenHeartbeatResponse> {
@@ -628,10 +645,12 @@ export class CloudClient {
     request: CloseOpenRequest,
   ): Promise<CloseOpenResponse | CloseOpenConflict> {
     try {
-      return await this.call(`/open-sessions/${encodeURIComponent(registrationId)}/close`, {
+      const response = await this.call<CloseOpenResponse>(`/open-sessions/${encodeURIComponent(registrationId)}/close`, {
         method: "PUT",
         body: JSON.stringify(request),
       });
+      this.forgetRoster();
+      return response;
     } catch (error) {
       if (error instanceof CloudApiError && error.code === "version_conflict") {
         if (!Number.isSafeInteger(error.currentVersion) || error.currentVersion! < 0) {
@@ -658,7 +677,11 @@ export class CloudClient {
     });
   }
 
-  abandon(registrationId: string): Promise<AbandonOpenResponse> {
-    return this.call(`/open-sessions/${encodeURIComponent(registrationId)}/abandon`, { method: "POST" });
+  async abandon(registrationId: string): Promise<AbandonOpenResponse> {
+    const response = await this.call<AbandonOpenResponse>(`/open-sessions/${encodeURIComponent(registrationId)}/abandon`, {
+      method: "POST",
+    });
+    this.forgetRoster();
+    return response;
   }
 }

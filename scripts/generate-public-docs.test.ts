@@ -192,3 +192,21 @@ test("manifest sha256 values match the committed files", () => {
     expect(sha256(read(entry.path))).toBe(entry.sha256);
   }
 });
+
+test("OpenAPI FingerprintConfig documents all supported user/create fingerprint parameters", () => {
+  const props = Object.keys(openapi.components.schemas.FingerprintConfig.properties ?? {});
+  for (const key of [
+    "screen_resolution",
+    "language",
+    "locale",
+    "timezone",
+    "hardware_concurrency",
+    "cores",
+    "platform_os",
+    "os",
+    "block_media",
+    "blockMedia",
+  ]) {
+    expect(props).toContain(key);
+  }
+});

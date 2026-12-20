@@ -3,11 +3,13 @@ import { PassThrough } from "node:stream";
 import { expect, test } from "bun:test";
 import { WebSocket } from "ws";
 import { MCP_TUNNEL_PROTOCOL } from "./contracts/cloud-v1.ts";
-import { McpTunnelRuntime } from "./mcp-tunnel.ts";
+import { McpTunnelRuntime, type TunnelSocket } from "./mcp-tunnel.ts";
 
 class FakeSocket extends EventEmitter {
   readyState: number = WebSocket.CONNECTING;
   sent: string[] = [];
+  pings = 0;
+  terminated = 0;
 
   open(): void {
     this.readyState = WebSocket.OPEN;
@@ -25,7 +27,17 @@ class FakeSocket extends EventEmitter {
   }
 
   terminate(): void {
+    this.terminated++;
     this.close();
+  }
+}
+
+class PingableSocket extends FakeSocket {
+  autoPong = true;
+  ping(_data?: unknown, _mask?: boolean, cb?: (err: Error) => void): void {
+    this.pings++;
+    if (this.autoPong) queueMicrotask(() => this.emit("pong"));
+    void cb;
   }
 }
 
@@ -34,6 +46,7 @@ class FakeChild extends EventEmitter {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
   input = "";
+  kills: string[] = [];
 
   constructor() {
     super();
@@ -42,6 +55,11 @@ class FakeChild extends EventEmitter {
 
   output(value: unknown): void {
     this.stdout.write(`${JSON.stringify(value)}\n`);
+  }
+
+  kill(signal: string = "SIGTERM"): boolean {
+    this.kills.push(signal);
+    return true;
   }
 
   finish(code = 0): void {
@@ -223,5 +241,193 @@ test("an authentication refresh keeps a live tunnel and its MCP sessions", async
   expect(sockets[0]!.readyState).toBe(WebSocket.OPEN);
   expect(childClosed).toBe(false);
   children[0]!.finish();
+  await runtime.stop();
+});
+
+test("heartbeat pings keep a healthy tunnel alive and reconnect a zombie socket that stops replying to pong", async () => {
+  const sockets: PingableSocket[] = [];
+  const logs: string[] = [];
+  const runtime = new McpTunnelRuntime({
+    baseUrl: "https://cloud.example.test",
+    accessToken: () => "access-token",
+    deviceId: () => "device-id",
+    deviceCredential: () => "device-credential",
+    reconnectDelayMs: 5,
+    heartbeatIntervalMs: 15,
+    pongTimeoutMs: 25,
+    log: (message) => logs.push(message),
+    connect: () => {
+      const socket = new PingableSocket();
+      sockets.push(socket);
+      return socket as unknown as TunnelSocket;
+    },
+    spawnChild: () => new FakeChild() as unknown as ReturnType<NonNullable<ConstructorParameters<typeof McpTunnelRuntime>[0]["spawnChild"]>>,
+  });
+
+  runtime.start();
+  await waitFor(() => sockets.length === 1);
+  const first = sockets[0]!;
+  first.open();
+
+  // Healthy socket answers pongs and stays connected across multiple heartbeat intervals.
+  await waitFor(() => first.pings >= 2);
+  expect(sockets).toHaveLength(1);
+  expect(first.readyState).toBe(WebSocket.OPEN);
+
+  // Simulate silent NAT drop or laptop sleep: socket stays OPEN locally but never replies to ping.
+  first.autoPong = false;
+  await waitFor(() => sockets.length === 2);
+  expect(first.terminated).toBeGreaterThanOrEqual(1);
+  expect(logs.some((line) => line.includes("heartbeat timed out"))).toBe(true);
+
+  sockets[1]!.open();
+  await waitFor(() => sockets[1]!.pings >= 1);
+  expect(sockets).toHaveLength(2);
+  await runtime.stop();
+});
+
+test("refresh probes an apparently-open zombie socket without disrupting a healthy one", async () => {
+  const sockets: PingableSocket[] = [];
+  const runtime = new McpTunnelRuntime({
+    baseUrl: "https://cloud.example.test",
+    accessToken: () => "access-token",
+    deviceId: () => "device-id",
+    deviceCredential: () => "device-credential",
+    reconnectDelayMs: 5,
+    heartbeatIntervalMs: 60_000,
+    pongTimeoutMs: 20,
+    connect: () => {
+      const socket = new PingableSocket();
+      sockets.push(socket);
+      return socket as unknown as TunnelSocket;
+    },
+    spawnChild: () => new FakeChild() as unknown as ReturnType<NonNullable<ConstructorParameters<typeof McpTunnelRuntime>[0]["spawnChild"]>>,
+  });
+
+  runtime.start();
+  await waitFor(() => sockets.length === 1);
+  const first = sockets[0]!;
+  first.open();
+
+  // Healthy socket replies to the refresh probe and stays connected.
+  runtime.refresh();
+  await waitFor(() => first.pings === 1);
+  await Bun.sleep(35);
+  expect(sockets).toHaveLength(1);
+
+  // Zombie socket ignores the refresh probe and is terminated + reconnected.
+  first.autoPong = false;
+  runtime.refresh();
+  await waitFor(() => sockets.length === 2);
+  expect(first.terminated).toBeGreaterThanOrEqual(1);
+  await runtime.stop();
+});
+
+test("a stalled WebSocket handshake times out and reconnects", async () => {
+  const sockets: FakeSocket[] = [];
+  const logs: string[] = [];
+  const runtime = new McpTunnelRuntime({
+    baseUrl: "https://cloud.example.test",
+    accessToken: () => "access-token",
+    deviceId: () => "device-id",
+    deviceCredential: () => "device-credential",
+    reconnectDelayMs: 5,
+    handshakeTimeoutMs: 25,
+    log: (message) => logs.push(message),
+    connect: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as TunnelSocket;
+    },
+    spawnChild: () => new FakeChild() as unknown as ReturnType<NonNullable<ConstructorParameters<typeof McpTunnelRuntime>[0]["spawnChild"]>>,
+  });
+
+  runtime.start();
+  await waitFor(() => sockets.length === 2);
+  expect(sockets[0]!.terminated).toBeGreaterThanOrEqual(1);
+  expect(logs.some((line) => line.includes("handshake timed out"))).toBe(true);
+  sockets[1]!.open();
+  await runtime.stop();
+});
+
+test("a wedged MCP host child does not block tunnel reconnection and is killed after childCloseTimeoutMs", async () => {
+  const sockets: FakeSocket[] = [];
+  const children: FakeChild[] = [];
+  const runtime = new McpTunnelRuntime({
+    baseUrl: "https://cloud.example.test",
+    accessToken: () => "access-token",
+    deviceId: () => "device-id",
+    deviceCredential: () => "device-credential",
+    reconnectDelayMs: 5,
+    childCloseTimeoutMs: 30,
+    connect: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as TunnelSocket;
+    },
+    spawnChild: () => {
+      const child = new FakeChild();
+      children.push(child);
+      return child as unknown as ReturnType<NonNullable<ConstructorParameters<typeof McpTunnelRuntime>[0]["spawnChild"]>>;
+    },
+  });
+
+  runtime.start();
+  await waitFor(() => sockets.length === 1);
+  sockets[0]!.open();
+  sockets[0]!.emit("message", Buffer.from(JSON.stringify({ protocol: MCP_TUNNEL_PROTOCOL, type: "open", sessionId: "stuck-session" })));
+  await waitFor(() => children.length === 1);
+
+  // Drop the socket while the child ignores stdin.end() and never exits on its own.
+  sockets[0]!.close();
+  await waitFor(() => children[0]!.stdin.writableEnded);
+  // Tunnel reconnects without waiting for the wedged child to finish.
+  await waitFor(() => sockets.length === 2);
+  sockets[1]!.open();
+  // Wedged child is escalated to SIGTERM then SIGKILL, and stop() completes promptly.
+  await waitFor(() => children[0]!.kills.includes("SIGTERM"));
+  await runtime.stop();
+  expect(children[0]!.kills).toContain("SIGTERM");
+  expect(children[0]!.kills).toContain("SIGKILL");
+});
+
+test("unexpected HTTP rejection and repeated errors back off and recover on refresh", async () => {
+  const sockets: FakeSocket[] = [];
+  const logs: string[] = [];
+  let tokenCalls = 0;
+  const runtime = new McpTunnelRuntime({
+    baseUrl: "https://cloud.example.test",
+    accessToken: () => {
+      tokenCalls++;
+      return `token-${tokenCalls}`;
+    },
+    deviceId: () => "device-id",
+    deviceCredential: () => "device-credential",
+    reconnectDelayMs: 15,
+    maxReconnectDelayMs: 120,
+    log: (message) => logs.push(message),
+    connect: () => {
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as TunnelSocket;
+    },
+    spawnChild: () => new FakeChild() as unknown as ReturnType<NonNullable<ConstructorParameters<typeof McpTunnelRuntime>[0]["spawnChild"]>>,
+  });
+
+  runtime.start();
+  await waitFor(() => sockets.length === 1);
+  sockets[0]!.emit("unexpected-response", {}, { statusCode: 401 });
+  // Emitting multiple error events after rejection must not throw unhandled error.
+  sockets[0]!.emit("error", new Error("first"));
+  sockets[0]!.emit("error", new Error("second"));
+  expect(logs.some((line) => line.includes("HTTP 401"))).toBe(true);
+
+  await waitFor(() => sockets.length === 2);
+  sockets[1]!.emit("unexpected-response", {}, { statusCode: 503 });
+  // Backoff has grown; calling refresh() wakes immediately and resets backoff.
+  runtime.refresh();
+  await waitFor(() => sockets.length === 3);
+  sockets[2]!.open();
+  expect(tokenCalls).toBeGreaterThanOrEqual(3);
   await runtime.stop();
 });

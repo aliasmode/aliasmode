@@ -175,3 +175,132 @@ test("a job can run hidden and a run on open never does", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(h.state.started[1]).not.toHaveProperty("headless");
 });
+
+test("schedule concurrency is validated, persisted, and forwarded to the runner", async () => {
+  const h = harness();
+  for (const invalid of [0, -1, 1.5, NaN, Infinity, "2", null]) {
+    expect(() => h.scheduler.save({ ...h.job, concurrency: invalid })).toThrow("positive whole number");
+  }
+  const saved = h.scheduler.save({ ...h.job, concurrency: 3 });
+  expect(saved.concurrency).toBe(3);
+  expect(h.scheduler.list().jobs[0]!.concurrency).toBe(3);
+  h.clock.now += 2 * HOUR;
+  await h.scheduler.tick();
+  expect(h.state.started[0]).toMatchObject({ concurrency: 3 });
+});
+
+test("multiple due jobs targeting different profiles run concurrently up to maxConcurrentJobs", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-scheduler-"));
+  roots.push(root);
+  const clock = { now: new Date(2026, 0, 1, 8, 0, 0).getTime() };
+  const active = new Map<string, { view: ScriptRun; release: () => void; done: Promise<void> }>();
+  const started: Array<{ id: string; profileIds: string[]; concurrency?: number }> = [];
+  let seq = 0;
+  const runner: ScheduleRunner = {
+    start(request) {
+      const id = `run-${++seq}`;
+      const gate = Promise.withResolvers<void>();
+      const view: ScriptRun = {
+        id, scriptId: request.scriptId, scriptName: "Script", useCredentials: request.useCredentials, status: "running",
+        profiles: request.profileIds.map((pid) => ({ id: pid, name: pid, status: "running" as const })),
+      };
+      const done = gate.promise.then(() => {
+        view.status = "finished";
+        for (const p of view.profiles) p.status = "succeeded";
+      });
+      active.set(id, { view, release: gate.resolve, done });
+      started.push({ id, profileIds: request.profileIds, concurrency: request.concurrency });
+      return structuredClone(view);
+    },
+    settled: (id) => id ? (active.get(id)?.done ?? Promise.resolve()) : Promise.all([...active.values()].map((r) => r.done)).then(() => {}),
+    status: (id) => id ? (active.get(id)?.view ?? null) : null,
+    getRun: (id) => active.get(id)?.view ?? null,
+    usesProfile: (pid) => [...active.values()].some((r) => r.view.status !== "finished" && r.view.profiles.some((p) => p.id === pid)),
+    shutdown: async () => { for (const r of active.values()) r.release(); },
+  };
+
+  const scheduler = new Scheduler({ root, runner, scope: () => "local", now: () => clock.now, maxConcurrentJobs: 2 });
+  const j1 = scheduler.save({ scriptId: "s1", profileIds: ["p1"], inputs: {}, everyHours: 1, concurrency: 2 });
+  const j2 = scheduler.save({ scriptId: "s2", profileIds: ["p2"], inputs: {}, everyHours: 1, concurrency: 4 });
+  const j3 = scheduler.save({ scriptId: "s3", profileIds: ["p3"], inputs: {}, everyHours: 1 });
+  clock.now += HOUR;
+
+  const firstTick = scheduler.tick();
+  await Bun.sleep(10);
+  // First 2 jobs launch concurrently; 3rd waits because maxConcurrentJobs is 2.
+  expect(started.map((s) => s.profileIds)).toEqual([["p1"], ["p2"]]);
+  expect(started.map((s) => s.concurrency)).toEqual([2, 4]);
+  expect(scheduler.list().jobs.find((j) => j.id === j3.id)!.nextRun).toBe(j3.nextRun);
+
+  // Finishing j1 frees a slot so the next tick launches j3 while j2 is still running.
+  active.get("run-1")!.release();
+  await Bun.sleep(10);
+  const secondTick = scheduler.tick();
+  await Bun.sleep(10);
+  expect(started.map((s) => s.profileIds)).toEqual([["p1"], ["p2"], ["p3"]]);
+
+  active.get("run-2")!.release();
+  active.get("run-3")!.release();
+  await Promise.all([firstTick, secondTick]);
+
+  const { jobs, history } = scheduler.list();
+  expect(jobs.find((j) => j.id === j1.id)!.lastRun?.status).toBe("succeeded");
+  expect(jobs.find((j) => j.id === j2.id)!.lastRun?.status).toBe("succeeded");
+  expect(jobs.find((j) => j.id === j3.id)!.lastRun?.status).toBe("succeeded");
+  expect(history).toHaveLength(3);
+  expect(new Set(history.map((h) => h.runId))).toEqual(new Set(["run-1", "run-2", "run-3"]));
+});
+
+test("due jobs with overlapping profiles wait while disjoint due jobs still launch concurrently", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-scheduler-"));
+  roots.push(root);
+  const clock = { now: new Date(2026, 0, 1, 8, 0, 0).getTime() };
+  const active = new Map<string, { view: ScriptRun; release: () => void; done: Promise<void> }>();
+  const started: string[][] = [];
+  let seq = 0;
+  const runner: ScheduleRunner = {
+    start(request) {
+      const id = `run-${++seq}`;
+      const gate = Promise.withResolvers<void>();
+      const view: ScriptRun = {
+        id, scriptId: request.scriptId, scriptName: "Script", useCredentials: request.useCredentials, status: "running",
+        profiles: request.profileIds.map((pid) => ({ id: pid, name: pid, status: "running" as const })),
+      };
+      const done = gate.promise.then(() => {
+        view.status = "finished";
+        for (const p of view.profiles) p.status = "succeeded";
+      });
+      active.set(id, { view, release: gate.resolve, done });
+      started.push(request.profileIds);
+      return structuredClone(view);
+    },
+    settled: (id) => id ? (active.get(id)?.done ?? Promise.resolve()) : Promise.all([...active.values()].map((r) => r.done)).then(() => {}),
+    status: (id) => id ? (active.get(id)?.view ?? null) : null,
+    getRun: (id) => active.get(id)?.view ?? null,
+    usesProfile: (pid) => [...active.values()].some((r) => r.view.status !== "finished" && r.view.profiles.some((p) => p.id === pid)),
+    shutdown: async () => { for (const r of active.values()) r.release(); },
+  };
+
+  const scheduler = new Scheduler({ root, runner, scope: () => "local", now: () => clock.now, maxConcurrentJobs: 4 });
+  scheduler.save({ scriptId: "s1", profileIds: ["a", "b"], inputs: {}, everyHours: 1 });
+  const overlapping = scheduler.save({ scriptId: "s2", profileIds: ["b", "c"], inputs: {}, everyHours: 1 });
+  scheduler.save({ scriptId: "s3", profileIds: ["d"], inputs: {}, everyHours: 1 });
+  clock.now += HOUR;
+
+  const firstTick = scheduler.tick();
+  await Bun.sleep(10);
+  // s1 and s3 launch concurrently; s2 shares profile "b" with s1 so it stays due.
+  expect(started).toEqual([["a", "b"], ["d"]]);
+  expect(scheduler.list().jobs.find((j) => j.id === overlapping.id)!.nextRun).toBe(overlapping.nextRun);
+
+  active.get("run-1")!.release();
+  await Bun.sleep(10);
+  const secondTick = scheduler.tick();
+  await Bun.sleep(10);
+  expect(started).toEqual([["a", "b"], ["d"], ["b", "c"]]);
+
+  active.get("run-2")!.release();
+  active.get("run-3")!.release();
+  await Promise.all([firstTick, secondTick]);
+  expect(scheduler.list().history).toHaveLength(3);
+});

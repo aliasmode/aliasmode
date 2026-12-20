@@ -293,7 +293,7 @@ export class ProfileStore {
     // Migrations for stores predating the AdsPower-parity bookkeeping columns
     // (created_at: profile creation; last_open_at: most recent launch). Both
     // surface through the AdsPower /api/v1/user/list facade.
-    for (const col of ["created_at INTEGER NOT NULL DEFAULT 0", "last_open_at INTEGER NOT NULL DEFAULT 0"]) {
+    for (const col of ["created_at INTEGER NOT NULL DEFAULT 0", "last_open_at INTEGER NOT NULL DEFAULT 0", "cloud_version INTEGER"]) {
       try {
         this.db.exec(`ALTER TABLE profiles ADD COLUMN ${col}`);
       } catch {
@@ -491,7 +491,7 @@ export class ProfileStore {
     this.transaction(() => {
       this.db.query(
         `UPDATE profiles SET session_json = '', session_restore_pending = 0, cookies_json = '[]', pending_cookies_json = '[]',
-           seeded = 0, display_scale = 0, hardware_json = '', identity_json = '', fp_observed_json = '', fp_expected_json = '', fp_verdict_json = ''
+           seeded = 0, display_scale = 0, hardware_json = '', identity_json = '', fp_observed_json = '', fp_expected_json = '', fp_verdict_json = '', cloud_version = NULL
          WHERE id = ?`,
       ).run(p.id);
       this.upsertProfile(p);
@@ -503,9 +503,20 @@ export class ProfileStore {
     return !!this.db.query(`SELECT 1 FROM profiles WHERE lower(id) = lower(?) AND id <> ?`).get(id, id);
   }
 
-  /** Pins the display scale a Chromium 155 profile's pages draw at. */
-  setDisplayScale(id: string, scale: number): void {
-    this.db.query("UPDATE profiles SET display_scale = ? WHERE id = ?").run(scale, id);
+  /** Pins (or clears, on an authoritative Cloud restore) the display scale a Chromium 155 profile's pages draw at. */
+  setDisplayScale(id: string, scale: number | undefined): void {
+    this.db.query("UPDATE profiles SET display_scale = ? WHERE id = ?").run(scale ?? 0, id);
+  }
+
+  /** Authoritative restores may set or clear stored Chromium identity metadata. */
+  setIdentity(id: string, identity: Profile["identity"]): void {
+    const normalized = normalizeProfileIdentity(identity);
+    this.db.query("UPDATE profiles SET identity_json = ? WHERE id = ?").run(normalized ? JSON.stringify(normalized) : "", id);
+  }
+
+  /** Records the Cloud profile version mirrored in this local cache row, so restarts detect remote edits. */
+  setCloudVersion(id: string, version: number | null): void {
+    this.db.query("UPDATE profiles SET cloud_version = ? WHERE id = ?").run(version, id);
   }
 
   /** Explicit edits and authoritative restores may clear stored hardware; the engine then chooses. */
@@ -566,9 +577,9 @@ export class ProfileStore {
   }
 
   /** What a Cloud roster row shows from the local copy, read in one query without parsing whole profiles. */
-  listRosterFields(): Map<string, Pick<Profile, "engine" | "chromiumRuntime" | "proxy" | "proxyError">> {
+  listRosterFields(): Map<string, Pick<Profile, "engine" | "chromiumRuntime" | "proxy" | "proxyError"> & { cloudVersion?: number }> {
     const rows = this.db.query<any, []>(
-      `SELECT id, engine, chromium_runtime, proxy_json, proxy_error FROM profiles WHERE trashed_at = 0`,
+      `SELECT id, engine, chromium_runtime, proxy_json, proxy_error, cloud_version FROM profiles WHERE trashed_at = 0`,
     ).all();
     return new Map(rows.map((row) => {
       const engine = storedProfileEngine(row.engine);
@@ -578,6 +589,7 @@ export class ProfileStore {
         ...(engine === "chromium" && row.chromium_runtime === "aliasmode" ? { chromiumRuntime: "aliasmode" as const } : {}),
         proxy: stored.proxy,
         ...(stored.error ? { proxyError: stored.error } : {}),
+        ...(typeof row.cloud_version === "number" ? { cloudVersion: row.cloud_version } : {}),
       }];
     }));
   }

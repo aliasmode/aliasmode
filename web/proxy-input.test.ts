@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import type { ProxyCheckInput, ProxyCheckResult } from "./api.ts";
-import { parsePastedProxy, proxyPreflight, withProxyType } from "./proxy-input.ts";
+import {
+  buildBatchProfileInputs,
+  formatProxyDisplay,
+  formatProxyLegacy,
+  parsePastedProxy,
+  parseProxyList,
+  proxyPreflight,
+  withProxyType,
+} from "./proxy-input.ts";
 
 test("proxy paste splits host:port:username:password and preserves password colons", () => {
   expect(parsePastedProxy("1.2.3.4:1080:user:pa:ss", "socks5")).toEqual({
@@ -9,23 +17,86 @@ test("proxy paste splits host:port:username:password and preserves password colo
     port: "1080",
     user: "user",
     pass: "pa:ss",
+    explicitType: false,
   });
 });
 
-test("an explicit proxy URL selects its type and decodes credentials", () => {
+test("an explicit proxy URL selects its type, decodes credentials, and handles default ports", () => {
   expect(parsePastedProxy("socks5://user:p%40ss@proxy.example:1080", "http")).toEqual({
     type: "socks5",
     host: "proxy.example",
     port: "1080",
     user: "user",
     pass: "p@ss",
+    explicitType: true,
+  });
+  expect(parsePastedProxy("socks://u:p@proxy.example:1080", "http")).toEqual({
+    type: "socks5",
+    host: "proxy.example",
+    port: "1080",
+    user: "u",
+    pass: "p",
+    explicitType: true,
+  });
+  expect(parsePastedProxy("socks5h://u:p@proxy.example:1080", "http")).toEqual({
+    type: "socks5",
+    host: "proxy.example",
+    port: "1080",
+    user: "u",
+    pass: "p",
+    explicitType: true,
+  });
+  expect(parsePastedProxy("https://u:p@proxy.example:8443", "http")).toEqual({
+    type: "https",
+    host: "proxy.example",
+    port: "8443",
+    user: "u",
+    pass: "p",
+    explicitType: true,
+  });
+  expect(parsePastedProxy("http://1.2.3.4:80", "socks5")).toEqual({
+    type: "http",
+    host: "1.2.3.4",
+    port: "80",
+    user: "",
+    pass: "",
+    explicitType: true,
+  });
+  expect(parsePastedProxy("https://u:p@1.2.3.4:443", "http")).toEqual({
+    type: "https",
+    host: "1.2.3.4",
+    port: "443",
+    user: "u",
+    pass: "p",
+    explicitType: true,
+  });
+  // Provider-style scheme://host:port:user:pass
+  expect(parsePastedProxy("socks5://1.2.3.4:1080:user:pa:ss", "http")).toEqual({
+    type: "socks5",
+    host: "1.2.3.4",
+    port: "1080",
+    user: "user",
+    pass: "pa:ss",
+    explicitType: true,
   });
 });
 
-test("proxy paste supports bracketed IPv6 and rejects malformed input", () => {
+test("proxy paste supports bracketed/unbracketed IPv6, surrounding quotes, and clear socks4/malformed errors", () => {
+  expect(parsePastedProxy("[::1]:8080", "http")).toEqual({
+    type: "http",
+    host: "::1",
+    port: "8080",
+    user: "",
+    pass: "",
+    explicitType: false,
+  });
   expect(parsePastedProxy("[2001:db8::1]:1080:user:pass", "socks5")).toMatchObject({
+    type: "socks5",
     host: "2001:db8::1",
     port: "1080",
+    user: "user",
+    pass: "pass",
+    explicitType: false,
   });
   expect(parsePastedProxy("2a01:4f8::2:1080:user:pass", "http")).toMatchObject({
     host: "2a01:4f8::2",
@@ -34,19 +105,127 @@ test("proxy paste supports bracketed IPv6 and rejects malformed input", () => {
     pass: "pass",
   });
   expect(parsePastedProxy("2001:db8::1:2:1080", "http")).toMatchObject({ host: "2001:db8::1:2", port: "1080" });
+  expect(parsePastedProxy('"socks5://user:pass@[::1]:1080"', "http")).toEqual({
+    type: "socks5",
+    host: "::1",
+    port: "1080",
+    user: "user",
+    pass: "pass",
+    explicitType: true,
+  });
+  expect(parsePastedProxy("  '1.2.3.4:8080:u:p'  ", "http")).toEqual({
+    type: "http",
+    host: "1.2.3.4",
+    port: "8080",
+    user: "u",
+    pass: "p",
+    explicitType: false,
+  });
   expect(() => parsePastedProxy("not-a-proxy", "http")).toThrow("host:port");
   expect(() => parsePastedProxy("proxy.example:not-a-port:user:pass", "http")).toThrow("invalid proxy port");
-  expect(() => parsePastedProxy("https://u:p@proxy.example:8443", "http")).toThrow("unsupported proxy type");
+  expect(() => parsePastedProxy("socks4://1.2.3.4:1080", "http")).toThrow(/SOCKS4 is not supported/i);
+  expect(() => parsePastedProxy("socks4a 1.2.3.4:1080", "http")).toThrow(/SOCKS4 is not supported/i);
+  expect(() => parsePastedProxy("ftp://1.2.3.4:21", "http")).toThrow("unsupported proxy type");
 });
 
-test("proxy paste accepts the other common formats the server accepts", () => {
-  const expected = { type: "http" as const, host: "1.2.3.4", port: "8080", user: "user", pass: "pa:ss" };
-  expect(parsePastedProxy("user:pa:ss@1.2.3.4:8080", "http")).toEqual(expected);
-  expect(parsePastedProxy("1.2.3.4 8080 user pa:ss", "http")).toEqual(expected);
-  expect(parsePastedProxy("1.2.3.4:8080\tuser:pa:ss", "http")).toEqual(expected);
-  expect(parsePastedProxy("​http 1.2.3.4:8080:user:pa:ss ", "socks5")).toEqual(expected);
-  expect(parsePastedProxy("socks5 1.2.3.4:1080", "http")).toEqual({ type: "socks5", host: "1.2.3.4", port: "1080", user: "", pass: "" });
+test("proxy paste accepts user@host, host:port@user:pass, colon-prefixed, and space/tab formats", () => {
+  const implicit = { type: "http" as const, host: "1.2.3.4", port: "8080", user: "user", pass: "pa:ss", explicitType: false };
+  const explicit = { ...implicit, explicitType: true };
+  expect(parsePastedProxy("user:pa:ss@1.2.3.4:8080", "http")).toEqual(implicit);
+  expect(parsePastedProxy("1.2.3.4:8080@user:pa:ss", "http")).toEqual(implicit);
+  expect(parsePastedProxy("user@1.2.3.4:8080", "http")).toEqual({ ...implicit, pass: "" });
+  expect(parsePastedProxy("1.2.3.4 8080 user pa:ss", "http")).toEqual(implicit);
+  expect(parsePastedProxy("1.2.3.4:8080\tuser:pa:ss", "http")).toEqual(implicit);
+  expect(parsePastedProxy("1.2.3.4\t8080\tuser\tpa:ss", "http")).toEqual(implicit);
+  expect(parsePastedProxy("​http 1.2.3.4:8080:user:pa:ss ", "socks5")).toEqual(explicit);
+  expect(parsePastedProxy("socks5 1.2.3.4 1080 user pa:ss", "http")).toEqual({
+    type: "socks5", host: "1.2.3.4", port: "1080", user: "user", pass: "pa:ss", explicitType: true,
+  });
+  expect(parsePastedProxy("socks5:1.2.3.4:1080:user:pa:ss", "http")).toEqual({
+    type: "socks5", host: "1.2.3.4", port: "1080", user: "user", pass: "pa:ss", explicitType: true,
+  });
+  expect(parsePastedProxy("socks5 1.2.3.4:1080", "http")).toEqual({
+    type: "socks5", host: "1.2.3.4", port: "1080", user: "", pass: "", explicitType: true,
+  });
   expect(() => parsePastedProxy("example.com", "http")).toThrow("host:port");
+});
+
+test("formatProxyLegacy and formatProxyDisplay round-trip IPv4, IPv6, and blank fields", () => {
+  expect(formatProxyLegacy({ host: "", port: "", user: "", pass: "" })).toBe("");
+  expect(formatProxyLegacy({ host: "1.2.3.4", port: "8080", user: "", pass: "" })).toBe("1.2.3.4:8080");
+  expect(formatProxyLegacy({ host: "1.2.3.4", port: "8080", user: "u", pass: "p:w" })).toBe("1.2.3.4:8080:u:p:w");
+  expect(formatProxyLegacy({ host: "::1", port: "1080", user: "u", pass: "p" })).toBe("[::1]:1080:u:p");
+  expect(formatProxyDisplay({ host: "::1", port: "1080" })).toBe("[::1]:1080");
+  expect(formatProxyDisplay({ host: "1.2.3.4", port: "8080" })).toBe("1.2.3.4:8080");
+});
+
+test("parseProxyList skips blanks/comments, tracks line numbers, auto-detects types, and optionally deduplicates", () => {
+  const input = [
+    "# Residential batch",
+    "",
+    "socks5://u1:p1@1.1.1.1:1080",
+    "2.2.2.2:8080:u2:p2",
+    "bad-line-here",
+    "// ignored comment",
+    "socks5://u1:p1@1.1.1.1:1080",
+    "https://u3:p3@3.3.3.3:8443",
+    "socks4://4.4.4.4:1080",
+  ].join("\n");
+
+  const withDups = parseProxyList(input, "http");
+  expect(withDups.totalLines).toBe(6);
+  expect(withDups.duplicates).toBe(0);
+  expect(withDups.valid.map((entry) => [entry.line, entry.proxy.type, entry.proxy.host, entry.proxy.port, entry.proxy.user])).toEqual([
+    [3, "socks5", "1.1.1.1", "1080", "u1"],
+    [4, "http", "2.2.2.2", "8080", "u2"],
+    [7, "socks5", "1.1.1.1", "1080", "u1"],
+    [8, "https", "3.3.3.3", "8443", "u3"],
+  ]);
+  expect(withDups.errors.map((err) => err.line)).toEqual([5, 9]);
+  expect(withDups.errors[1]!.error).toMatch(/SOCKS4/i);
+
+  const deduped = parseProxyList(input, "socks5", { deduplicate: true });
+  expect(deduped.totalLines).toBe(6);
+  expect(deduped.duplicates).toBe(1);
+  expect(deduped.valid.map((entry) => [entry.line, entry.proxy.type, entry.proxy.host])).toEqual([
+    [3, "socks5", "1.1.1.1"],
+    [4, "socks5", "2.2.2.2"],
+    [8, "https", "3.3.3.3"],
+  ]);
+});
+
+test("buildBatchProfileInputs creates numbered NewProfileInput payloads for each proxy", () => {
+  const parsed = parseProxyList("socks5://u:p@1.1.1.1:1080\n2.2.2.2:8080", "http");
+  expect(buildBatchProfileInputs(parsed.valid, {
+    namePrefix: "Warmup",
+    group: "Sales",
+    engine: "firefox",
+    chromiumRuntime: "aliasmode",
+  })).toEqual([
+    {
+      name: "Warmup 1",
+      engine: "firefox",
+      group: "Sales",
+      proxy: { type: "socks5", host: "1.1.1.1", port: "1080", user: "u", pass: "p" },
+    },
+    {
+      name: "Warmup 2",
+      engine: "firefox",
+      group: "Sales",
+      proxy: { type: "http", host: "2.2.2.2", port: "8080", user: "", pass: "" },
+    },
+  ]);
+
+  expect(buildBatchProfileInputs(parsed.valid, {
+    namePrefix: "",
+    engine: "chromium",
+    chromiumRuntime: "aliasmode",
+  })[0]).toEqual({
+    name: "",
+    engine: "chromium",
+    chromiumRuntime: "aliasmode",
+    proxy: { type: "socks5", host: "1.1.1.1", port: "1080", user: "u", pass: "p" },
+  });
 });
 
 const proxy = { type: "socks5", host: "us.example", port: "8000", user: "u", pass: "p" };

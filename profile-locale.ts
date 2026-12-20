@@ -810,12 +810,24 @@ const TIMEZONE_COUNTRIES: Readonly<Record<string, string>> = {
   "WET": "PT",
 };
 
+/** Canonical IANA casing for a valid timezone (e.g. "america/los_angeles" -> "America/Los_Angeles"). */
+export function canonicalTimezone(timezone?: string): string {
+  if (typeof timezone !== "string") return "";
+  const trimmed = timezone.trim();
+  if (!trimmed) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: trimmed }).resolvedOptions().timeZone;
+  } catch {
+    return trimmed;
+  }
+}
+
 export function localeForCountry(country?: string): string | null {
   return country ? COUNTRY_LOCALES[country.toUpperCase()] ?? null : null;
 }
 
 export function localeForTimezone(timezone: string): string {
-  return localeForCountry(TIMEZONE_COUNTRIES[timezone]) ?? "en-US";
+  return localeForCountry(TIMEZONE_COUNTRIES[canonicalTimezone(timezone)]) ?? "en-US";
 }
 
 /** The language after the proxy exit moved: it follows the exit unless the user typed it, or (older profiles) it differs from the default of the saved timezone. */
@@ -826,7 +838,7 @@ export function localeAfterProxyExit(profile: { locale?: string; localeManual?: 
 
 /** True when the locale names a region that differs from the timezone's country. Unknown either way never mismatches. */
 export function localeTimezoneMismatch(locale: string, timezone: string): boolean {
-  const country = TIMEZONE_COUNTRIES[timezone];
+  const country = TIMEZONE_COUNTRIES[canonicalTimezone(timezone)];
   if (!country || !locale) return false;
   try {
     const region = new Intl.Locale(locale).region;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, watch } from "node:fs";
 import { basename } from "node:path";
 import { CloudApiError, type CloudClient } from "./cloud-client.ts";
@@ -5,6 +6,7 @@ import type {
   CloudProfileSummary,
   ImportProfilesResponse,
   OpenProfileResponse,
+  PortableProfile,
   PortableSessionV1,
 } from "./contracts/cloud-v1.ts";
 import {
@@ -229,9 +231,14 @@ function isTerminalConflict(capture: PendingClose): boolean {
   return capture.status === "conflict" && !isResavableConflict(capture);
 }
 
+function profilePayloadSignature(profile: PortableProfile["profile"]): string {
+  return createHash("sha256").update(JSON.stringify(profile)).digest("hex");
+}
+
 interface CloudCheckpointState {
   registrationId: string;
   signature: string;
+  profileSignature: string;
   tabs: string[];
   origins: Set<string>;
   telegramClient?: "a" | "k";
@@ -420,8 +427,10 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
   private draining = false;
   /** Versions this run has decrypted into the local cache, per profile. */
   private readonly proxyCacheVersions = new Map<string, number>();
-  /** Last backfill attempt per profile, so a failing fetch is not retried every poll. */
-  private readonly proxyCacheAttempts = new Map<string, number>();
+  /** Last failed backfill attempt per profile and version, so failures back off without blocking newer edits. */
+  private readonly proxyCacheFailures = new Map<string, { version: number; at: number }>();
+  /** Profiles edited while open before a checkpoint signature was loaded in memory (e.g. after restart). */
+  private readonly editedProfiles = new Set<string>();
   private proxyBackfillTask: Promise<void> | null = null;
   private rosterReconcile: Promise<void> | null = null;
 
@@ -452,9 +461,64 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
         return false;
       }
       this.options.store.upsertProfile(profile);
+      this.options.store.setTimezone(profile.id, profile.timezone);
+      this.options.store.setHardware(profile.id, profile.hardware);
+      this.persistLiveEditCheckpoint(profile.id);
       this.noteProfileEdited(profile.id);
       return true;
     });
+  }
+
+  /**
+   * Mirror an authoritative Cloud profile into the local cache, clearing optional fields that
+   * Cloud does not carry and persisting its Cloud version so restarts detect later edits.
+   */
+  private cacheAuthoritativeProfile(profile: Profile, version: number): void {
+    const completed = completeProfileFingerprint(profile);
+    this.options.store.upsertProfile(completed);
+    this.options.store.setTimezone(completed.id, completed.timezone);
+    this.options.store.setHardware(completed.id, completed.hardware);
+    this.options.store.setDisplayScale(completed.id, completed.displayScale);
+    this.options.store.setIdentity(completed.id, completed.identity);
+    this.options.store.setCloudVersion(completed.id, version);
+    this.proxyCacheVersions.set(completed.id, version);
+    this.proxyCacheFailures.delete(completed.id);
+  }
+
+  /**
+   * Durably re-encode the open registration's pending checkpoint with the edited profile so a
+   * restart, crash, manual browser close, or failed final capture cannot revert the edit to the
+   * pre-edit snapshot in Cloud.
+   */
+  private persistLiveEditCheckpoint(profileId: string): void {
+    let context: { queue: PendingSyncQueue; accountId: string };
+    try {
+      context = this.requireContext(false);
+    } catch {
+      return;
+    }
+    const open = context.queue.getOpen(profileId, context.accountId);
+    const stored = this.options.store.getProfile(profileId);
+    if (!open || !stored || open.phase !== "running" || open.cleanupMode) return;
+    const checkpoint = this.pendingCapturesForOpen(open, context.queue)
+      .find((capture) => !capture.readyToSubmit && capture.status !== "conflict");
+    if (!checkpoint) return;
+    const existingSession = JSON.stringify(withoutNewIdentity(checkpoint.payload.session));
+    context.queue.enqueue({
+      accountId: open.accountId,
+      profileId: open.profileId,
+      registrationId: open.registrationId,
+      expectedVersion: checkpoint.expectedVersion,
+      payload: encodePortableProfile(
+        completeProfileFingerprint(stored),
+        existingSession,
+        checkpoint.payload.session.newIdentity,
+      ),
+      readyToSubmit: false,
+    });
+    const upload = this.uploadState(open);
+    upload.dirty = true;
+    upload.soon = true;
   }
 
   newIdentityBlocked(profileId: string): string | undefined {
@@ -616,26 +680,25 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
    * next polls without blocking this one. A version change on a profile cached
    * this run (a remote edit) triggers a refetch the same way.
    */
-  private backfillProxyCache(profiles: readonly CloudProfileSummary[], cached: ReadonlyMap<string, unknown>): void {
+  private backfillProxyCache(
+    profiles: readonly CloudProfileSummary[],
+    cached: ReadonlyMap<string, { cloudVersion?: number }>,
+  ): void {
     if (this.proxyBackfillTask || this.shuttingDown) return;
     const now = Date.now();
     const candidates = profiles
       .filter((profile) => {
         if (profile.trashedAt !== null) return false;
-        const cachedVersion = this.proxyCacheVersions.get(profile.id);
+        const cachedVersion = this.proxyCacheVersions.get(profile.id) ?? cached.get(profile.id)?.cloudVersion;
         if (cachedVersion === profile.version) return false;
-        // Cached by an earlier run at an unknown version: keep what we have
-        // rather than re-downloading the whole roster on every start.
-        if (cachedVersion === undefined && cached.has(profile.id)) return false;
-        const attempted = this.proxyCacheAttempts.get(profile.id);
-        return attempted === undefined || now - attempted > PROXY_BACKFILL_RETRY_MS;
+        const failed = this.proxyCacheFailures.get(profile.id);
+        return !failed || failed.version !== profile.version || now - failed.at > PROXY_BACKFILL_RETRY_MS;
       })
       .slice(0, PROXY_BACKFILL_BATCH);
     if (candidates.length === 0) return;
     this.proxyBackfillTask = (async () => {
       for (const summary of candidates) {
         if (this.shuttingDown) return;
-        this.proxyCacheAttempts.set(summary.id, now);
         try {
           const response = await this.options.cloud.getProfile(summary.id);
           const { profile } = decodePortableProfile(response.payload);
@@ -643,14 +706,12 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
           // A locally open profile's live state owns the cached row. An open in progress has not
           // recorded its launch yet: a write now would abort that launch as "profile changed".
           if (this.options.store.getLaunch(summary.id) || this.transitions.has(summary.id)) continue;
-          this.options.store.upsertProfile(profile);
-          this.options.store.setTimezone(profile.id, profile.timezone);
-          this.options.store.setHardware(profile.id, profile.hardware);
-          this.proxyCacheVersions.set(summary.id, response.profile.version);
+          this.cacheAuthoritativeProfile(profile, response.profile.version);
           // A profile synced from another device may need a Firefox font pack here.
           this.options.launcher.prefetchFirefoxFontPacks?.([profile]);
         } catch {
-          // Transient Cloud errors: the attempt stamp keeps retries spaced out.
+          // Transient Cloud errors: space out retries for this version without blocking newer edits.
+          this.proxyCacheFailures.set(summary.id, { version: summary.version, at: Date.now() });
         }
       }
     })().finally(() => { this.proxyBackfillTask = null; });
@@ -856,11 +917,8 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
         }
         stage = "payload_restore";
       }
-      this.options.store.upsertProfile(completeProfileFingerprint(decoded));
-      this.options.store.setTimezone(decoded.id, decoded.timezone);
-      this.options.store.setHardware(decoded.id, decoded.hardware);
+      this.cacheAuthoritativeProfile(decoded, opened.baseVersion);
       const profile = this.options.store.getProfile(profileId)!;
-      this.proxyCacheVersions.set(profileId, opened.baseVersion);
 
       stage = "browser_launch";
       logStage("browser_launch");
@@ -1007,6 +1065,11 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
       })) {
         throw new Error("Cloud open lifecycle state disappeared after restore");
       }
+      const initialPayload = encodePortableProfile(
+        completeProfileFingerprint(this.options.store.getProfile(profileId) ?? profile),
+        sessionBundle,
+        newIdentity,
+      );
       queue.enqueue({
         accountId,
         profileId,
@@ -1014,7 +1077,7 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
         expectedVersion: opened.baseVersion,
         // The stored profile carries the timezone the launch took from the proxy exit. A New identity
         // token this open downloaded stays in its own checkpoints and close, so other devices still see it.
-        payload: encodePortableProfile(this.options.store.getProfile(profileId) ?? profile, sessionBundle, newIdentity),
+        payload: initialPayload,
         readyToSubmit: false,
       });
       // Cloud already holds the session this open restored.
@@ -1023,9 +1086,11 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
         lastAttemptAt: 0, failures: 0, unsupported: false,
       });
       const captureSeed = sessionCaptureSeed(sessionBundle);
+      this.editedProfiles.delete(profileId);
       this.checkpointSignatures.set(profileId, {
         registrationId,
         signature,
+        profileSignature: profilePayloadSignature(initialPayload.profile),
         tabs: bundleTabUrls(sessionBundle),
         origins: new Set(captureSeed.origins),
         ...(captureSeed.telegramClient ? { telegramClient: captureSeed.telegramClient } : {}),
@@ -1463,6 +1528,7 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
     const state: CloudCheckpointState = {
       registrationId: open.registrationId,
       signature: bundle ? sessionBundleSignature(bundle) : "",
+      profileSignature: checkpoint ? profilePayloadSignature(checkpoint.payload.profile) : "",
       tabs: bundleTabUrls(bundle ?? ""),
       origins: new Set(captureSeed.origins),
       ...(captureSeed.telegramClient ? { telegramClient: captureSeed.telegramClient } : {}),
@@ -1571,6 +1637,7 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
   }
 
   private clearCheckpointSignature(open: PendingOpenSession): void {
+    this.editedProfiles.delete(open.profileId);
     if (this.checkpointSignatures.get(open.profileId)?.registrationId === open.registrationId) {
       this.checkpointSignatures.delete(open.profileId);
     }
@@ -1681,11 +1748,23 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
       current.phase !== "running" ||
       current.cleanupMode
     ) return false;
+    const encoded = encodePortableProfile(
+      completeProfileFingerprint(profile),
+      sessionBundle,
+      this.openNewIdentity(open, queue),
+    );
     const signature = sessionBundleSignature(sessionBundle);
+    const profileSignature = profilePayloadSignature(encoded.profile);
+    const edited = this.editedProfiles.delete(open.profileId);
     const prior = this.checkpointSignatures.get(open.profileId);
-    if (prior?.registrationId === open.registrationId && prior.signature === signature) {
+    if (
+      !edited &&
+      prior?.registrationId === open.registrationId &&
+      prior.signature === signature &&
+      prior.profileSignature === profileSignature
+    ) {
       this.recordCloudSessionSignature(open.profileId, signature);
-      // Cloud already holds this exact session.
+      // Cloud already holds this exact session and profile.
       if (!this.uploadState(open).dirty) this.closedUnsaved.delete(open.profileId);
       this.diagnosticEvents.record("checkpoint_unchanged");
       return "unchanged";
@@ -1694,13 +1773,14 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
       accountId: open.accountId,
       profileId: open.profileId,
       registrationId: open.registrationId,
-      expectedVersion: open.expectedVersion,
+      expectedVersion: current.expectedVersion,
       // Only the token this open downloaded, which its first checkpoint holds; never a new one.
-      payload: encodePortableProfile(profile, sessionBundle, this.openNewIdentity(open, queue)),
+      payload: encoded,
       readyToSubmit: false,
     });
     const state = this.checkpointState(open, queue);
     state.signature = signature;
+    state.profileSignature = profileSignature;
     state.tabs = bundleTabUrls(sessionBundle);
     this.checkpointSignatures.set(open.profileId, state);
     this.recordCloudSessionSignature(open.profileId, signature);
@@ -1768,6 +1848,11 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
         state.failures = 0;
         delete state.failingSince;
         this.closedUnsaved.delete(open.profileId);
+        if (this.options.store.getProfile(open.profileId)) {
+          this.options.store.setCloudVersion(open.profileId, saved.version);
+          this.proxyCacheVersions.set(open.profileId, saved.version);
+          this.proxyCacheFailures.delete(open.profileId);
+        }
         this.diagnosticEvents.record("checkpoint_uploaded");
         return;
       }
@@ -2404,7 +2489,20 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
     profileId?: string,
   ): ReturnType<typeof retryPendingSync> {
     return retryPendingSync(
-      queue, this.options.cloud, accountId, current, this.options.deviceId(), this.heartbeatMs / 2, profileId,
+      queue,
+      this.options.cloud,
+      accountId,
+      current,
+      this.options.deviceId(),
+      this.heartbeatMs / 2,
+      profileId,
+      (pending, version) => {
+        if (!this.options.store.getLaunch(pending.profileId) && this.options.store.getProfile(pending.profileId)) {
+          this.options.store.setCloudVersion(pending.profileId, version);
+          this.proxyCacheVersions.set(pending.profileId, version);
+          this.proxyCacheFailures.delete(pending.profileId);
+        }
+      },
     );
   }
 
@@ -2572,7 +2670,12 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
     // DELETED entry would be rebuilt by checkpointState from the queue's last
     // payload — carrying the very signature this is trying to invalidate.
     const state = this.checkpointSignatures.get(profileId);
-    if (state) state.signature = "";
+    if (state) {
+      state.signature = "";
+      state.profileSignature = "";
+    } else {
+      this.editedProfiles.add(profileId);
+    }
     const monitor = this.dirtyMonitors.get(profileId);
     if (monitor) this.markCheckpointDirty(profileId, monitor);
   }

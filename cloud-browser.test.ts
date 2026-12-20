@@ -5287,3 +5287,355 @@ test("the roster's background refresh never applies a New identity", async () =>
   expect(state.events).not.toContain("reset");
   expect(state.newIdentityMarker()).toBeNull();
 });
+
+test("Cloud roster refetches a saved proxy after an edit and after app restart without re-downloading unchanged profiles", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-cloud-proxy-restart-"));
+  const dbPath = join(root, "profiles.sqlite");
+  const queuePath = join(root, "pending.sqlite");
+  const store1 = new ProfileStore(dbPath);
+  const queue1 = new PendingSyncQueue(queuePath, new Uint8Array(32).fill(9));
+
+  let version = 1;
+  let currentProxy: PortableProfileV1["profile"]["proxy"] = null;
+  let getProfileCalls = 0;
+  const makeCloud = () => ({
+    async listProfiles() {
+      return {
+        ok: true as const,
+        profiles: [{
+          id: "profile1",
+          name: "Profile",
+          group: "Sales",
+          platform: "x.com",
+          tags: [],
+          version,
+          trashedAt: null,
+          trashedBy: null,
+          updatedAt: version,
+          activeOpens: [],
+          permission: "edit" as const,
+        }],
+      };
+    },
+    async getProfile(profileId: string) {
+      getProfileCalls++;
+      const p = payload();
+      p.profile.id = profileId;
+      p.profile.proxy = currentProxy ? { ...currentProxy } : null;
+      return {
+        ok: true as const,
+        profile: {
+          id: profileId, name: "Profile", group: "Sales", platform: "x.com", tags: [],
+          version, trashedAt: null, trashedBy: null, updatedAt: version, activeOpens: [], permission: "edit" as const,
+        },
+        payload: p,
+        payloadDigest: `digest-${version}`,
+      };
+    },
+    async createProfile() { throw new Error("unused"); },
+    async importProfiles() { throw new Error("unused"); },
+    async openProfile() { throw new Error("unused"); },
+    async heartbeat() { return { ok: true as const, revoked: false as const, activeOpens: [] }; },
+    async closeOpen() { return { ok: true as const, status: "accepted" as const, version: version + 1 }; },
+    async abandon() { return { ok: true as const, status: "abandoned" as const }; },
+  });
+  const launcher = {
+    matchesCloudSession: () => false,
+    recordCloudSession() {},
+    newIdentityApplied: () => false,
+    recordNewIdentity() {},
+    resetUserData: async () => {},
+    failedStartGeneration: () => undefined,
+    start: async () => { throw new Error("unused"); },
+    stop: async () => true,
+    active: async () => false,
+    hasPageTargets: async () => false,
+    verifyRunningIdentity: async () => {},
+    reconcileOrphan: async () => "dead" as const,
+    browserStorageWatchPaths: () => [],
+    navigate: async () => {},
+  };
+  const waitForBackfill = (coordinator: CloudBrowserCoordinator) =>
+    (coordinator as unknown as { proxyBackfillTask: Promise<void> | null }).proxyBackfillTask;
+  const makeCoordinator = (store: ProfileStore, queue: PendingSyncQueue) => new CloudBrowserCoordinator({
+    cloud: makeCloud(),
+    launcher: launcher as unknown as ConstructorParameters<typeof CloudBrowserCoordinator>[0]["launcher"],
+    store,
+    queue: () => queue,
+    accountId: () => "account1",
+    deviceId: () => "device1",
+    heartbeatMs: 0,
+    storageCheckpoints: false,
+    readSession: async () => JSON.stringify({ cookies: [], origins: [] }),
+    applySession: async () => {},
+  });
+
+  try {
+    // Run 1: initial backfill caches profile1 at v1 with no proxy.
+    const coord1 = makeCoordinator(store1, queue1);
+    await coord1.listRoster();
+    await waitForBackfill(coord1);
+    expect(getProfileCalls).toBe(1);
+    expect((await coord1.listRoster()).profiles[0]?.proxy).toBeNull();
+    expect(getProfileCalls).toBe(1);
+
+    // Edit on Cloud immediately adds a proxy (v2). Must refetch immediately rather than waiting 5 min.
+    version = 2;
+    currentProxy = { type: "socks5", host: "198.51.100.20", port: "1080", user: "u", pass: "p" };
+    await coord1.listRoster();
+    await waitForBackfill(coord1);
+    expect(getProfileCalls).toBe(2);
+    expect((await coord1.listRoster()).profiles[0]?.proxy).toBe("198.51.100.20:1080");
+    store1.close();
+    queue1.close();
+
+    // Run 2 (restart with same version): persisted cloud_version skips redundant downloads and preserves the proxy.
+    const store2 = new ProfileStore(dbPath);
+    const queue2 = new PendingSyncQueue(queuePath, new Uint8Array(32).fill(9));
+    try {
+      const coord2 = makeCoordinator(store2, queue2);
+      const afterRestart = await coord2.listRoster();
+      await waitForBackfill(coord2);
+      expect(afterRestart.profiles[0]?.proxy).toBe("198.51.100.20:1080");
+      expect(getProfileCalls).toBe(2);
+
+      // Edit on Cloud while/after restart (v3): cached version (2) != server version (3) triggers refetch.
+      version = 3;
+      currentProxy = { type: "http", host: "203.0.113.44", port: "8080", user: "u2", pass: "p2" };
+      await coord2.listRoster();
+      await waitForBackfill(coord2);
+      expect(getProfileCalls).toBe(3);
+      expect((await coord2.listRoster()).profiles[0]?.proxy).toBe("203.0.113.44:8080");
+    } finally {
+      store2.close();
+      queue2.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("live-edited proxy and fingerprint survive manual close, capture failure, and restart with an unchanged session", async () => {
+  const unchangedSession = { ...payload().session, origins: [] };
+  const state = setup({ session: unchangedSession });
+  const uploadedPayloads: PortableProfileV1[] = [];
+  const options = (state.coordinator as unknown as { options: ConstructorParameters<typeof CloudBrowserCoordinator>[0] }).options;
+  const origClose = options.cloud.closeOpen.bind(options.cloud);
+  options.cloud.closeOpen = async (registrationId, request) => {
+    uploadedPayloads.push(structuredClone(request.payload as PortableProfileV1));
+    return origClose(registrationId, request);
+  };
+
+  // Open profile1 (starts with proxy: null, timezone: "UTC", screen: 1920x1080, seed: 1).
+  expect((await state.coordinator.open("profile1", ["--window-size=1200,800"])).ok).toBe(true);
+  const live = state.store.getProfile("profile1")!;
+  const editedProxy = { type: "http" as const, host: "203.0.113.77", port: "8080", user: "u", pass: "p" };
+  expect(await state.coordinator.commitLiveEdit({
+    ...live,
+    proxy: editedProxy,
+    timezone: "",
+    hardware: undefined,
+    screenWidth: 1440,
+    screenHeight: 900,
+    fingerprintSeed: 77777,
+  })).toBe(true);
+
+  // Explicit clears of timezone/hardware must persist in local store too.
+  expect(state.store.getProfile("profile1")).toMatchObject({
+    proxy: editedProxy,
+    timezone: "",
+    screenWidth: 1440,
+    screenHeight: 900,
+    fingerprintSeed: 77777,
+  });
+  expect(state.store.getProfile("profile1")?.hardware).toBeUndefined();
+
+  // Simulate app restart with a surviving open browser: fresh coordinator has empty in-memory checkpointSignatures.
+  const restarted = new CloudBrowserCoordinator(options);
+  await restarted.resumeAfterAuthentication();
+  // Return the exact same session bytes as before the edit: close must still upload the edited proxy & fingerprint.
+  options.readSession = async () => JSON.stringify(unchangedSession);
+  const closed = await restarted.close("profile1");
+  expect(closed).toEqual({ closed: true, sync: "complete" });
+  expect(uploadedPayloads).toHaveLength(1);
+  expect(uploadedPayloads[0]!.profile).toMatchObject({
+    proxy: editedProxy,
+    timezone: "",
+    screenWidth: 1440,
+    screenHeight: 900,
+    fingerprintSeed: 77777,
+  });
+
+  // Also verify capture-failure fallback (prepareStopWithoutCapture) carries an immediate live edit.
+  uploadedPayloads.length = 0;
+  expect((await restarted.open("profile1", ["--window-size=1200,800"])).ok).toBe(true);
+  const live2 = state.store.getProfile("profile1")!;
+  const secondProxy = { type: "socks5" as const, host: "198.51.100.88", port: "1080", user: "a", pass: "b" };
+  expect(await restarted.commitLiveEdit({ ...live2, proxy: secondProxy })).toBe(true);
+  options.readSession = async () => { throw new PlaywrightWorkerError("operation_failed", "capture failed"); };
+  const fallbackClose = await restarted.close("profile1");
+  expect(fallbackClose).toMatchObject({ closed: true, sync: "complete", captureFailed: true });
+  expect(uploadedPayloads).toHaveLength(1);
+  expect(uploadedPayloads[0]!.profile.proxy).toEqual(secondProxy);
+
+  state.queue.close();
+  state.store.close();
+});
+
+test("opening profile A then profile B in Cloud mode keeps each profile's saved fingerprint isolated", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-cloud-two-profiles-"));
+  const store = new ProfileStore(join(root, "profiles.sqlite"));
+  const queue = new PendingSyncQueue(join(root, "pending.sqlite"), new Uint8Array(32).fill(4));
+  const payloadA = {
+    schemaVersion: 5 as const,
+    profile: {
+      ...payload().profile,
+      id: "profileA",
+      name: "Profile A",
+      chromiumRuntime: "aliasmode" as const,
+      ua: "",
+      platformOs: "windows",
+      timezone: "America/New_York",
+      timezoneManual: true as const,
+      locale: "en-US",
+      localeManual: true as const,
+      screenWidth: 1440,
+      screenHeight: 900,
+      displayScale: 1.25,
+      fingerprintSeed: 11111,
+      hardware: { cores: 2 },
+      identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" }, mediaCatalogue: 2 },
+    },
+    session: { cookies: [] },
+  };
+  const payloadB = {
+    schemaVersion: 5 as const,
+    profile: {
+      ...payload().profile,
+      id: "profileB",
+      name: "Profile B",
+      chromiumRuntime: "aliasmode" as const,
+      ua: "",
+      platformOs: "linux",
+      timezone: "Europe/Berlin",
+      timezoneManual: true as const,
+      locale: "de-DE",
+      localeManual: true as const,
+      screenWidth: 2560,
+      screenHeight: 1440,
+      fingerprintSeed: 22222,
+      hardware: { cores: 4 },
+      identity: { gpu: { vendor: "intel", anchor: "host" }, mediaCatalogue: 2 },
+    },
+    session: { cookies: [] },
+  };
+  // Seed stale local displayScale on profileB to verify authoritative Cloud open clears it.
+  store.upsertProfile(decodePortableProfile({
+    ...payloadB,
+    profile: { ...payloadB.profile, displayScale: 2, screenWidth: 1920, screenHeight: 1080, fingerprintSeed: 999 },
+  }).profile);
+
+  const payloads: Record<string, typeof payloadA | typeof payloadB> = { profileA: payloadA, profileB: payloadB };
+  const launchedArgs = new Map<string, string[]>();
+  const fontsDir = join(root, "fonts", "pack");
+  mkdirSync(fontsDir, { recursive: true });
+  const productionLauncher = new ProductionLauncher({
+    store,
+    dataRoot: join(root, "profiles"),
+    unsafeDisableIdentityGates: true,
+    hostPlatform: "linux",
+    hostArch: "x64",
+    spawn: (_binary, args) => {
+      const udd = args.find((arg) => arg.startsWith("--user-data-dir=")) ?? "";
+      const id = udd.endsWith("profileA") ? "profileA" : "profileB";
+      launchedArgs.set(id, [...args]);
+      return { pid: id === "profileA" ? 101 : 102, kill() {} };
+    },
+    fetch: async (url) => {
+      const port = new URL(url).port;
+      return {
+        ok: true,
+        json: async () => url.endsWith("/json/version")
+          ? { webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/test` }
+          : [],
+      };
+    },
+    captureFingerprint: async () => null,
+    ensureAliasmodeChromium: async () => "/fake/aliasmode-chromium",
+    ensureFirefoxFontPack: async () => fontsDir,
+    ensureCookies: async () => ({ injected: false }),
+    navigate: async () => {},
+    isPidAlive: () => true,
+    findOwnedBrowserPids: async () => [],
+    findProfileDirHolderPids: async () => [],
+    browserClose: async () => true,
+  });
+
+  const coordinator = new CloudBrowserCoordinator({
+    cloud: {
+      listProfiles: async () => ({ ok: true as const, profiles: [] }),
+      getProfile: async (id: string) => ({
+        ok: true as const,
+        profile: {
+          id, name: id, group: "", platform: "x.com", tags: [], version: 1,
+          trashedAt: null, trashedBy: null, updatedAt: 1, activeOpens: [], permission: "edit" as const,
+        },
+        payload: payloads[id]!,
+        payloadDigest: "d",
+      }),
+      createProfile: async () => { throw new Error("unused"); },
+      importProfiles: async () => { throw new Error("unused"); },
+      openProfile: async (id: string) => ({
+        ok: true as const,
+        registrationId: `reg-${id}`,
+        baseVersion: 1,
+        payload: structuredClone(payloads[id]!),
+        activeOpens: [],
+      }),
+      heartbeat: async () => ({ ok: true as const, revoked: false as const, activeOpens: [] }),
+      closeOpen: async () => ({ ok: true as const, status: "accepted" as const, version: 2 }),
+      abandon: async () => ({ ok: true as const, status: "abandoned" as const }),
+    },
+    launcher: productionLauncher,
+    store,
+    queue: () => queue,
+    accountId: () => "account1",
+    deviceId: () => "device1",
+    heartbeatMs: 0,
+    storageCheckpoints: false,
+    readSession: async () => JSON.stringify({ cookies: [], origins: [] }),
+    applySession: async () => {},
+  });
+
+  try {
+    expect((await coordinator.open("profileA")).ok).toBe(true);
+    expect((await coordinator.open("profileB")).ok).toBe(true);
+
+    expect(store.getProfile("profileB")?.displayScale).toBeUndefined();
+    const argsA = launchedArgs.get("profileA")!;
+    const argsB = launchedArgs.get("profileB")!;
+    expect(argsA).toContain("--fingerprint=11111");
+    expect(argsA).toContain("--fingerprint-screen-width=1440");
+    expect(argsA).toContain("--fingerprint-screen-height=900");
+    expect(argsA).toContain("--fingerprint-platform=windows");
+    expect(argsA).toContain("--fingerprint-timezone=America/New_York");
+    expect(argsA).toContain("--fingerprint-locale=en-US");
+    expect(argsA).toContain("--fingerprint-hardware-concurrency=2");
+    expect(argsA).toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");
+
+    expect(argsB).toContain("--fingerprint=22222");
+    expect(argsB).toContain("--fingerprint-screen-width=2560");
+    expect(argsB).toContain("--fingerprint-screen-height=1440");
+    expect(argsB).toContain("--fingerprint-platform=linux");
+    expect(argsB).toContain("--fingerprint-timezone=Europe/Berlin");
+    expect(argsB).toContain("--fingerprint-locale=de-DE");
+    expect(argsB).toContain("--fingerprint-hardware-concurrency=4");
+    expect(argsB).toContain("--fingerprint-gpu-host");
+    expect(argsB).not.toContain("--fingerprint=11111");
+    expect(argsB).not.toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");
+  } finally {
+    queue.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

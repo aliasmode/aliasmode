@@ -20,7 +20,20 @@ import { CartIcon, ProxyProviderOffer, ProxyStoreContext, proxyOfferUrl, type Pr
 import { ReplacementBuy, StorePage, useCloudStore } from "./store.tsx";
 import { trackStoreEvent, useStoreEvents } from "./store-events.ts";
 import { TrashPage } from "./trash.tsx";
-import { parsePastedProxy, proxyPreflight, proxyTypeLabel, withProxyType, type ProxyKind, type ProxyPreflight } from "./proxy-input.ts";
+import {
+  buildBatchProfileInputs,
+  formatProxyDisplay,
+  formatProxyLegacy,
+  parsePastedProxy,
+  parseProxyList,
+  proxyPreflight,
+  proxyTypeLabel,
+  withProxyType,
+  type ParsedProxyInput,
+  type ParsedProxyType,
+  type ProxyKind,
+  type ProxyPreflight,
+} from "./proxy-input.ts";
 import { RunOnOpenField, ScriptRunPanel, ScriptsPage } from "./scripts.tsx";
 import { I18nProvider, availableLanguages, languageNativeName, useTranslation } from "./i18n.tsx";
 import { ConfirmProvider, useConfirm } from "./confirm.tsx";
@@ -1338,6 +1351,34 @@ const BLANK_FORM = {
 
 const BLANK_COOKIE_FORM = { name: "", value: "", domain: "", path: "/" };
 
+async function readClipboardText(): Promise<string> {
+  if (!navigator.clipboard?.readText) {
+    throw new Error("Clipboard read is unavailable here. Paste into the box instead (Ctrl+V / Cmd+V).");
+  }
+  try {
+    return await navigator.clipboard.readText();
+  } catch {
+    throw new Error("Clipboard permission denied. Allow clipboard access or paste into the box (Ctrl+V / Cmd+V).");
+  }
+}
+
+function normalizeProxyFallback(value: string | undefined): ParsedProxyType {
+  if (value === "socks5") return "socks5";
+  if (value === "https") return "https";
+  return "http";
+}
+
+function proxyAutofillSummary(
+  parsed: ParsedProxyInput,
+  t: (source: string, values?: Record<string, string | number>) => string,
+): string {
+  const type = proxyTypeLabel(parsed.type);
+  const fields = parsed.user ? (parsed.pass ? "host, port, user, pass" : "host, port, user") : "host, port";
+  return parsed.explicitType
+    ? t("{type} detected · {fields} filled", { type, fields })
+    : t("{type} · {fields} filled", { type, fields });
+}
+
 type ProxyCheckUiState = {
   checking: boolean;
   result: ProxyCheckResult | null;
@@ -1584,12 +1625,17 @@ function App() {
   const [pendingView, setPendingView] = useState<{ profile: UiProfile; cookies: Array<{ domain: string; name: string }> | null; error: string | null; busy: boolean } | null>(null);
   const [proxyPaste, setProxyPaste] = useState("");
   const [proxyPasteOk, setProxyPasteOk] = useState<string | null>(null);
+  const [proxyPasteErr, setProxyPasteErr] = useState<string | null>(null);
   // Edit modal + bulk export/update + group rename
   const [editId, setEditId] = useState<string | null>(null);
   const [editExpectedVersion, setEditExpectedVersion] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<Record<string, string>>({});
   const [editInitialFingerprint, setEditInitialFingerprint] = useState<Record<string, string>>({});
   const [editInitialProxy, setEditInitialProxy] = useState({ proxy: "", proxyType: "http" });
+  const [editProxyFields, setEditProxyFields] = useState({ host: "", port: "", user: "", pass: "" });
+  const [editProxyPaste, setEditProxyPaste] = useState("");
+  const [editProxyPasteOk, setEditProxyPasteOk] = useState<string | null>(null);
+  const [editProxyPasteErr, setEditProxyPasteErr] = useState<string | null>(null);
   const [outreachOfferDismissed, setOutreachOfferDismissed] = useState(() => {
     try { return localStorage.getItem("aliasmode.offers.xreacherDismissed") === "1"; } catch { return false; }
   });
@@ -1653,6 +1699,18 @@ function App() {
   // After an import, offer proxies for the profiles that have none, until dismissed.
   const [showImportOffer, setShowImportOffer] = useState(false);
   const bulkFileRef = useRef<HTMLInputElement>(null);
+  // Batch create profiles from a pasted clipboard list of proxies.
+  const [showBatchProxies, setShowBatchProxies] = useState(false);
+  const [batchProxyText, setBatchProxyText] = useState("");
+  const [batchProxyDefaultType, setBatchProxyDefaultType] = useState<ProxyKind>("http");
+  const [batchProxyPrefix, setBatchProxyPrefix] = useState("Profile");
+  const [batchProxyGroup, setBatchProxyGroup] = useState("");
+  const [batchProxyEngine, setBatchProxyEngine] = useState<"chromium" | "firefox">("chromium");
+  const [batchProxyDeduplicate, setBatchProxyDeduplicate] = useState(false);
+  const [batchProxyBusy, setBatchProxyBusy] = useState(false);
+  const [batchProxyProgress, setBatchProxyProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [batchProxyErr, setBatchProxyErr] = useState<string | null>(null);
+  const [batchProxyNotice, setBatchProxyNotice] = useState<string | null>(null);
   const authGeneration = useRef(0);
   const remoteMcpInFlight = useRef<Promise<void> | null>(null);
   const remoteMcpAccountExit = useRef(false);
@@ -1779,6 +1837,7 @@ function App() {
       if (pendingMode) { if (!modeBusy) setPendingMode(null); return; }
       if (logView || logErr) { setLogView(null); setLogErr(null); return; }
       if (showUpdate) { setShowUpdate(false); return; }
+      if (showBatchProxies) { if (!batchProxyBusy) closeBatchProxies(); return; }
       if (showBulk) { closeBulk(); return; }
       if (pendingView) { if (!pendingView.busy) setPendingView(null); return; }
       if (cookieTargets) { if (!cookieSaving) closeCookie(); return; }
@@ -2682,6 +2741,10 @@ function App() {
     (editHasProxy && editForm.proxyType !== editInitialProxy.proxyType);
 
   const pastedRecordCount = bulkText.trim() ? countPastedRecords(bulkText) : null;
+  const batchProxyParsed = useMemo(
+    () => parseProxyList(batchProxyText, batchProxyDefaultType, { deduplicate: batchProxyDeduplicate }),
+    [batchProxyText, batchProxyDefaultType, batchProxyDeduplicate],
+  );
 
   const folderMenuRef = useDismiss<HTMLSpanElement>(folderMenu !== null, () => setFolderMenu(null));
   const helpRef = useDismiss<HTMLDivElement>(helpMenu !== null, () => setHelpMenu(null));
@@ -3034,6 +3097,117 @@ function App() {
     }
   };
 
+  // ---- Batch create profiles from a pasted list of proxies ----
+  const openBatchProxies = () => {
+    setBatchProxyText("");
+    setBatchProxyDefaultType("http");
+    setBatchProxyPrefix("Profile");
+    setBatchProxyGroup(group !== "all" && (!isCloudMode || editableGroups.includes(group)) ? group : "");
+    setBatchProxyEngine(appMode?.defaultEngine ?? "chromium");
+    setBatchProxyDeduplicate(false);
+    setBatchProxyProgress(null);
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+    setShowBatchProxies(true);
+  };
+  const closeBatchProxies = () => {
+    if (batchProxyBusy) return;
+    setShowBatchProxies(false);
+    setBatchProxyText("");
+    setBatchProxyProgress(null);
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+  };
+  const pasteBatchProxiesFromClipboard = async () => {
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+    try {
+      const text = await readClipboardText();
+      if (!text.trim()) {
+        setBatchProxyErr(t("Clipboard is empty. Copy a proxy list first."));
+        return;
+      }
+      setBatchProxyText(text);
+    } catch (error) {
+      setBatchProxyErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const submitBatchProxies = async () => {
+    const entries = batchProxyParsed.valid;
+    if (batchProxyBusy || entries.length === 0) return;
+    const rawLines = batchProxyText.split(/\r?\n/);
+    const inputs = buildBatchProfileInputs(entries, {
+      namePrefix: batchProxyPrefix,
+      group: batchProxyGroup,
+      engine: batchProxyEngine,
+      ...(batchProxyEngine === "chromium" && !appMode?.legacyRemote
+        ? { chromiumRuntime: appMode?.defaultChromiumRuntime || "cloakbrowser" }
+        : {}),
+    });
+    setBatchProxyBusy(true);
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+    setBatchProxyProgress({ completed: 0, total: inputs.length });
+    let completed = 0;
+    let created = 0;
+    const failures: Array<{ line: number; error: string; raw: string }> = [];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < inputs.length) {
+        const index = cursor++;
+        const entry = entries[index]!;
+        const input = inputs[index]!;
+        try {
+          const response = await createProfile(input);
+          if (response?.ok) {
+            created++;
+          } else {
+            failures.push({
+              line: entry.line,
+              error: response?.error || t("create failed"),
+              raw: rawLines[entry.line - 1] ?? "",
+            });
+          }
+        } catch (error) {
+          failures.push({
+            line: entry.line,
+            error: error instanceof Error ? error.message : String(error),
+            raw: rawLines[entry.line - 1] ?? "",
+          });
+        } finally {
+          completed++;
+          setBatchProxyProgress({ completed, total: inputs.length });
+        }
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, inputs.length) }, worker));
+      await load();
+      if (failures.length === 0) {
+        setShowBatchProxies(false);
+        setBatchProxyText("");
+        setBatchProxyProgress(null);
+        setBatchProxyErr(null);
+        setBatchProxyNotice(null);
+        flash(t("Created {count} profile(s) from proxy list.", { count: created }));
+      } else {
+        failures.sort((a, b) => a.line - b.line);
+        const invalidRaw = batchProxyParsed.errors.map((item) => rawLines[item.line - 1] ?? "").filter((line) => line.trim());
+        const remaining = [...failures.map((item) => item.raw).filter((line) => line.trim()), ...invalidRaw];
+        setBatchProxyText(remaining.join("\n"));
+        if (created > 0) {
+          setBatchProxyNotice(t("Created {created} of {total} profile(s). Only failed lines remain below.", { created, total: inputs.length }));
+        }
+        const summary = failures.slice(0, 5).map((item) => t("Line {line}: {error}", { line: item.line, error: item.error })).join(" · ");
+        const more = failures.length > 5 ? ` (+${failures.length - 5} more)` : "";
+        setBatchProxyErr(`${summary}${more}`);
+      }
+    } finally {
+      setBatchProxyBusy(false);
+      setBatchProxyProgress(null);
+    }
+  };
+
   const resetCreateProxyCheck = () => {
     createProxyCheckGeneration.current++;
     setCreateProxyCheck(EMPTY_PROXY_CHECK);
@@ -3044,6 +3218,7 @@ function App() {
       resetCreateProxyCheck();
       // A changed field is no longer the saved proxy, so that one stays saved.
       setPickedSavedProxy("");
+      setProxyPasteErr(null);
     }
     setForm((f) => ({ ...f, [k]: v }));
   };
@@ -3065,7 +3240,7 @@ function App() {
       const proxy = body.proxy;
       resetCreateProxyCheck();
       setForm((current) => ({ ...current, proxyType: proxy.type, host: proxy.host, port: String(proxy.port), user: proxy.user ?? "", pass: proxy.pass ?? "" }));
-      setProxyPaste(""); setProxyPasteOk(null); setCreateErr(null);
+      setProxyPaste(""); setProxyPasteOk(null); setProxyPasteErr(null); setCreateErr(null);
     } catch {
       setPickedSavedProxy("");
       void loadSavedProxies();
@@ -3079,6 +3254,7 @@ function App() {
     setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group: group !== "all" && (!isCloudMode || editableGroups.includes(group)) ? group : "", ...(defaultPreset ? presetCreateFields(defaultPreset.settings) : {}) });
     setProxyPaste("");
     setProxyPasteOk(null);
+    setProxyPasteErr(null);
     setCreateErr(null);
     // A first profile needs no proxy, so the section starts closed until profiles use one.
     setCreateProxyOpen(profiles.some((profile) => !!profile.proxy) || savedProxyCount > 0);
@@ -3092,12 +3268,14 @@ function App() {
     setForm(BLANK_FORM);
     setProxyPaste("");
     setProxyPasteOk(null);
+    setProxyPasteErr(null);
     setCreateErr(null);
   };
   const applyProxyPaste = (raw: string) => {
     try {
-      const parsed = parsePastedProxy(raw, form.proxyType === "socks5" ? "socks5" : "http");
+      const parsed = parsePastedProxy(raw, normalizeProxyFallback(form.proxyType));
       resetCreateProxyCheck();
+      setPickedSavedProxy("");
       setForm((current) => ({
         ...current,
         proxyType: parsed.type,
@@ -3107,18 +3285,33 @@ function App() {
         pass: parsed.pass,
       }));
       setProxyPaste("");
-      setProxyPasteOk(`✓ ${parsed.type.toUpperCase()} proxy fields filled`);
+      setProxyPasteOk(proxyAutofillSummary(parsed, t));
+      setProxyPasteErr(null);
       setCreateErr(null);
     } catch (error) {
       setProxyPasteOk(null);
-      setCreateErr(error instanceof Error ? error.message : String(error));
+      setProxyPasteErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const pasteProxyFromClipboard = async () => {
+    setProxyPasteOk(null);
+    setProxyPasteErr(null);
+    try {
+      const text = await readClipboardText();
+      if (!text.trim()) {
+        setProxyPasteErr(t("Clipboard is empty. Copy a proxy first."));
+        return;
+      }
+      applyProxyPaste(text);
+    } catch (error) {
+      setProxyPasteErr(error instanceof Error ? error.message : String(error));
     }
   };
   // A full proxy string pasted into Host, Port or User fills every proxy field. Anything else pastes as usual.
   const onProxyFieldPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData.getData("text");
     if (!/[:@\s]/.test(pasted.trim())) return;
-    try { parsePastedProxy(pasted, form.proxyType === "socks5" ? "socks5" : "http"); } catch { return; }
+    try { parsePastedProxy(pasted, normalizeProxyFallback(form.proxyType)); } catch { return; }
     e.preventDefault();
     applyProxyPaste(pasted);
   };
@@ -3222,6 +3415,10 @@ function App() {
     editFetchId.current = id;
     setEditId(id);
     setEditForm({});
+    setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+    setEditProxyPaste("");
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
     setEditInitialFingerprint({});
     setEditExts([]);
     setEditInitialExts([]);
@@ -3253,6 +3450,16 @@ function App() {
           fingerprintSeed: p.fingerprintSeed ?? "",
           blockMedia: p.blockMedia ? "1" : "",
         });
+        if (p.proxy.trim()) {
+          try {
+            const parsed = parsePastedProxy(p.proxy, normalizeProxyFallback(p.proxyType));
+            setEditProxyFields({ host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass });
+          } catch {
+            setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+          }
+        } else {
+          setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+        }
         setEditCredsOpen([p.username, p.password, p.email, p.emailPassword, p.twofa].some((v) => !!v));
         setEditInitialProxy({ proxy: p.proxy, proxyType: p.proxyType || "http" });
         setEditInitialFingerprint({
@@ -3286,11 +3493,66 @@ function App() {
     setTimezoneBusy(false);
     setEditLoading(false);
     setEditForm({});
+    setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+    setEditProxyPaste("");
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
     setEditInitialFingerprint({});
     setEditExts([]);
     setEditInitialExts([]);
     setEditErr(null);
     setEditMobile(null);
+  };
+  const setEditProxyField = (field: "host" | "port" | "user" | "pass", value: string) => {
+    const next = { ...editProxyFields, [field]: value };
+    setEditProxyFields(next);
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
+    setEF("proxy", formatProxyLegacy(next));
+  };
+  const clearEditProxy = () => {
+    setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+    setEditProxyPaste("");
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
+    setEF("proxy", "");
+  };
+  const applyEditProxyPaste = (raw: string) => {
+    try {
+      const parsed = parsePastedProxy(raw, normalizeProxyFallback(editForm.proxyType));
+      const nextFields = { host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass };
+      setEditProxyFields(nextFields);
+      setEF("proxyType", parsed.type);
+      setEF("proxy", formatProxyLegacy(nextFields));
+      setEditProxyPaste("");
+      setEditProxyPasteOk(proxyAutofillSummary(parsed, t));
+      setEditProxyPasteErr(null);
+      setEditErr(null);
+    } catch (error) {
+      setEditProxyPasteOk(null);
+      setEditProxyPasteErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const pasteEditProxyFromClipboard = async () => {
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
+    try {
+      const text = await readClipboardText();
+      if (!text.trim()) {
+        setEditProxyPasteErr(t("Clipboard is empty. Copy a proxy first."));
+        return;
+      }
+      applyEditProxyPaste(text);
+    } catch (error) {
+      setEditProxyPasteErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const onEditProxyFieldPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text");
+    if (!/[:@\s]/.test(pasted.trim())) return;
+    try { parsePastedProxy(pasted, normalizeProxyFallback(editForm.proxyType)); } catch { return; }
+    e.preventDefault();
+    applyEditProxyPaste(pasted);
   };
   const checkEditedProxy = async () => {
     const generation = ++editProxyCheckGeneration.current;
@@ -3302,7 +3564,12 @@ function App() {
     setEditProxyCheck({ checking: true, result: null, error: null });
     let proxy: ProxyCheckInput;
     try {
-      proxy = parsePastedProxy(value, editForm.proxyType === "socks5" ? "socks5" : "http");
+      const parsed = parsePastedProxy(value, normalizeProxyFallback(editForm.proxyType));
+      if (parsed.type === "https") {
+        setEditProxyCheck({ checking: false, result: null, error: "unavailable" });
+        return;
+      }
+      proxy = { type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass };
     } catch {
       if (generation === editProxyCheckGeneration.current) {
         setEditProxyCheck({ checking: false, result: null, error: "invalid" });
@@ -3336,11 +3603,12 @@ function App() {
     setTimezoneBusy(true);
     setEditErr(null);
     try {
-      const { timezone, locale } = await refreshProfileTimezone(id);
+      const { timezone, locale, restartRequired } = await refreshProfileTimezone(id);
       if (editFetchId.current !== id || generation !== editProxyCheckGeneration.current) return;
       setEditForm((form) => ({ ...form, timezone, locale }));
-      setEditInitialFingerprint((initial) => ({ ...initial, timezone }));
+      setEditInitialFingerprint((initial) => ({ ...initial, timezone, locale }));
       await load();
+      if (restartRequired) flash(t("Saved. The open browser keeps its current proxy and fingerprint until it restarts."));
     } catch (error) {
       if (editFetchId.current === id && generation === editProxyCheckGeneration.current) setEditErr(error instanceof Error ? error.message : String(error));
     } finally {
@@ -3355,7 +3623,12 @@ function App() {
     if (!force && editProxyChanged && editHasProxy && editForm.proxyType !== "https" && !/^\s*https:\/\//i.test(editProxyValue)
       && knownEdit !== "working" && knownEdit !== "unstable") {
       let proxy: ProxyCheckInput | null = null;
-      try { proxy = parsePastedProxy(editProxyValue, editForm.proxyType === "socks5" ? "socks5" : "http"); } catch { /* the save reports it */ }
+      try {
+        const parsed = parsePastedProxy(editProxyValue, normalizeProxyFallback(editForm.proxyType));
+        if (parsed.type !== "https") {
+          proxy = { type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass };
+        }
+      } catch { /* the save reports it */ }
       if (proxy) {
         const generation = ++editProxyCheckGeneration.current;
         setEditSaving(true);
@@ -4829,6 +5102,7 @@ function App() {
                           <div className="empty-actions">
                             <button className="btn primary" disabled={!canEditCloud} onClick={openCreate}><Icon name="plus" className="sm" />{t("New Profile")}</button>
                             <button className="btn" disabled={!canEditCloud} onClick={openBulk}><Icon name="fileImport" className="sm" />{t("Import profiles")}</button>
+                            <button className="btn" disabled={!canEditCloud} onClick={openBatchProxies}><Icon name="activity" className="sm" />{t("Batch from proxies")}</button>
                           </div>
                         </>
                       ) : (
@@ -5526,13 +5800,13 @@ function App() {
                   </label>}
                   <div className="proxy-paste-row">
                     <label className="fld grow">
-                      <span>{t("Paste proxy to autofill")} <span className="muted">{t("(select type first · host:port:username:password)")}</span></span>
+                      <span>{t("Paste proxy to autofill")} <span className="muted">{t("(auto-detects HTTP/HTTPS/SOCKS5 · host:port:user:pass or URL)")}</span></span>
                       <input
                         type="password"
                         autoComplete="off"
                         value={proxyPaste}
                         placeholder={t("Paste here — credentials stay hidden")}
-                        onChange={(e) => { setProxyPaste(e.target.value); setProxyPasteOk(null); }}
+                        onChange={(e) => { setProxyPaste(e.target.value); setProxyPasteOk(null); setProxyPasteErr(null); }}
                         onPaste={(e) => {
                           const pasted = e.clipboardData.getData("text");
                           if (pasted) { e.preventDefault(); applyProxyPaste(pasted); }
@@ -5540,9 +5814,13 @@ function App() {
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyProxyPaste(proxyPaste); } }}
                       />
                     </label>
+                    <button type="button" className="btn" onClick={() => void pasteProxyFromClipboard()} title={t("Read proxy from clipboard and split protocol, host, port, username, and password")}>
+                      <Icon name="copy" className="sm" />{t("Paste from clipboard")}
+                    </button>
                     <button type="button" className="btn accent" disabled={!proxyPaste.trim()} onClick={() => applyProxyPaste(proxyPaste)}>{t("Autofill")}</button>
                   </div>
                   {proxyPasteOk && <div className="proxy-paste-ok"><Icon name="check" className="sm" />{proxyPasteOk}</div>}
+                  {proxyPasteErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{proxyPasteErr}</div>}
                   <div className="fld-row">
                     <label className="fld type">
                       <span>{t("Proxy type")}</span>
@@ -5612,6 +5890,10 @@ function App() {
               )}
             </div>
             <div className="modal-foot">
+              <button type="button" className="tlink" onClick={() => { closeCreate(); openBatchProxies(); }}>
+                <Icon name="activity" className="sm" />{t("Batch from proxy list…")}
+              </button>
+              <span className="spacer" />
               <button className="btn ghost" onClick={closeCreate}>{t("Cancel")}</button>
               <button className="btn primary" disabled={creating} onClick={() => void submitCreate()}>{creating ? (createProxyCheck.checking ? t("Checking proxy…") : t("Creating…")) : t("Create profile")}</button>
             </div>
@@ -5711,6 +5993,29 @@ function App() {
                     <input value={editForm.tags ?? ""} placeholder="warmup, us, priority" onChange={(e) => setEF("tags", e.target.value)} />
                   </label>
                   <RunOnOpenField profileId={editId} />
+                  <div className="proxy-paste-row">
+                    <label className="fld grow">
+                      <span>{t("Paste proxy to autofill")} <span className="muted">{t("(auto-detects HTTP/HTTPS/SOCKS5 · host:port:user:pass or URL)")}</span></span>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={editProxyPaste}
+                        placeholder={t("Paste here — credentials stay hidden")}
+                        onChange={(e) => { setEditProxyPaste(e.target.value); setEditProxyPasteOk(null); setEditProxyPasteErr(null); }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData("text");
+                          if (pasted) { e.preventDefault(); applyEditProxyPaste(pasted); }
+                        }}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyEditProxyPaste(editProxyPaste); } }}
+                      />
+                    </label>
+                    <button type="button" className="btn" onClick={() => void pasteEditProxyFromClipboard()} title={t("Read proxy from clipboard and split protocol, host, port, username, and password")}>
+                      <Icon name="copy" className="sm" />{t("Paste from clipboard")}
+                    </button>
+                    <button type="button" className="btn accent" disabled={!editProxyPaste.trim()} onClick={() => applyEditProxyPaste(editProxyPaste)}>{t("Autofill")}</button>
+                  </div>
+                  {editProxyPasteOk && <div className="proxy-paste-ok"><Icon name="check" className="sm" />{editProxyPasteOk}</div>}
+                  {editProxyPasteErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{editProxyPasteErr}</div>}
                   <div className="fld-row">
                     <label className="fld type">
                       <span>{t("Proxy type")}</span>
@@ -5721,15 +6026,25 @@ function App() {
                       </select>
                     </label>
                     <label className="fld grow">
-                      <span>Proxy</span>
-                      <input value={editForm.proxy ?? ""} placeholder="host:port:username:password" onPaste={(e) => {
-                        // A pasted socks5:// or http:// address also sets the type selector; the text itself pastes as usual.
-                        const scheme = e.clipboardData.getData("text").trim().match(/^(socks5?|http)(:\/\/|\s)/i)?.[1]?.toLowerCase();
-                        if (scheme) setEF("proxyType", scheme === "http" ? "http" : "socks5");
-                      }} onChange={(e) => setEF("proxy", e.target.value)} />
-                      <small>{t("Leave blank to launch on a direct connection.")}</small>
+                      <span>{t("Host")}</span>
+                      <input value={editProxyFields.host} placeholder={t("blank = no proxy")} onPaste={onEditProxyFieldPaste} onChange={(e) => setEditProxyField("host", e.target.value)} />
+                    </label>
+                    <label className="fld port">
+                      <span>{t("Port")}</span>
+                      <input value={editProxyFields.port} inputMode="numeric" placeholder="8080" onPaste={onEditProxyFieldPaste} onChange={(e) => setEditProxyField("port", e.target.value)} />
                     </label>
                   </div>
+                  <div className="fld-row">
+                    <label className="fld grow">
+                      <span>{t("Proxy user")}</span>
+                      <input value={editProxyFields.user} onPaste={onEditProxyFieldPaste} onChange={(e) => setEditProxyField("user", e.target.value)} />
+                    </label>
+                    <label className="fld grow">
+                      <span>{t("Proxy pass")}</span>
+                      <input type="password" value={editProxyFields.pass} onChange={(e) => setEditProxyField("pass", e.target.value)} />
+                    </label>
+                  </div>
+                  <small className="muted">{t("Leave blank to launch on a direct connection.")}</small>
                   <div className="proxy-check-actions">
                     <button
                       type="button"
@@ -5741,6 +6056,11 @@ function App() {
                       <Icon name="activity" className="sm" />
                       {editProxyCheck.checking ? "Checking…" : t("Check proxy")}
                     </button>
+                    {editHasProxy && (
+                      <button type="button" className="btn ghost" disabled={editSaving || timezoneBusy} onClick={clearEditProxy}>
+                        {t("Clear proxy")}
+                      </button>
+                    )}
                   </div>
                   {editProxyHint && (
                     <ProxyTypeHint hint={editProxyHint} busy={editSaving}
@@ -5901,6 +6221,14 @@ function App() {
                 >
                   <Icon name="copy" className="sm" />{t("Paste text")}
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  onClick={() => { closeBulk(); openBatchProxies(); }}
+                >
+                  <Icon name="activity" className="sm" />{t("Proxy list")}
+                </button>
               </div>
 
               {bulkSource === "file" ? (
@@ -5992,6 +6320,195 @@ function App() {
               <button className="btn ghost" onClick={closeBulk}>{t("Cancel")}</button>
               <button className="btn primary" disabled={bulkBusy || (!bulkFiles.length && !bulkText.trim()) || (isCloudMode && !bulkGroup)} onClick={submitBulk}>
                 <Icon name="fileImport" className="sm" />{bulkBusy ? t("Importing…") : t("Import profiles")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBatchProxies && (
+        <div className="modal-backdrop">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="batch-proxies-title" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head" id="batch-proxies-title">
+              <Icon name="activity" />{t("Create profiles from proxy list")}
+              <button type="button" className="modal-close" aria-label={t("Close")} disabled={batchProxyBusy} onClick={closeBatchProxies}><Icon name="close" className="sm" /></button>
+            </div>
+            <div className="modal-body">
+              <div className="segmented" role="tablist" aria-label={t("Import source")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  disabled={batchProxyBusy}
+                  onClick={() => { closeBatchProxies(); openBulk(); }}
+                >
+                  <Icon name="fileImport" className="sm" />{t("From file")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  disabled={batchProxyBusy}
+                  onClick={() => { closeBatchProxies(); openBulk(); setBulkSource("paste"); }}
+                >
+                  <Icon name="copy" className="sm" />{t("Paste text")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  className="active"
+                >
+                  <Icon name="activity" className="sm" />{t("Proxy list")}
+                </button>
+              </div>
+              <p className="hint">{t("Paste one proxy per line to create one profile per proxy. Protocols (http://, https://, socks5://) are detected automatically; lines without a scheme use the default proxy type below.")}</p>
+              {batchProxyNotice && <div className="modal-ok" role="status"><Icon name="check" className="sm" />{batchProxyNotice}</div>}
+              {batchProxyErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{batchProxyErr}</div>}
+
+              <div className="fld">
+                <div className="fld-row" style={{ alignItems: "center", justifyContent: "space-between" }}>
+                  <span>{t("Proxy list")} <span className="muted">{t("(one per line · # comments and blank lines skipped)")}</span></span>
+                  <span style={{ display: "inline-flex", gap: 6 }}>
+                    <button type="button" className="btn xs" disabled={batchProxyBusy} onClick={() => void pasteBatchProxiesFromClipboard()}>
+                      <Icon name="copy" className="sm" />{t("Paste from clipboard")}
+                    </button>
+                    {batchProxyText && (
+                      <button type="button" className="btn xs ghost" disabled={batchProxyBusy} onClick={() => { setBatchProxyText(""); setBatchProxyErr(null); setBatchProxyNotice(null); }}>
+                        {t("Clear")}
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <textarea
+                  rows={7}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={batchProxyBusy}
+                  value={batchProxyText}
+                  placeholder={"socks5://user:pass@1.2.3.4:1080\nhttp://user:pass@proxy.example.com:8080\n1.2.3.5:8080:user:pass\nuser:pass@1.2.3.6:8080"}
+                  onChange={(event) => { setBatchProxyText(event.target.value); setBatchProxyErr(null); }}
+                />
+                <small>
+                  {batchProxyParsed.totalLines === 0
+                    ? t("Accepts URLs, host:port:user:pass, user:pass@host:port, IPv6, and space/tab-separated lines.")
+                    : (() => {
+                        const counts = { http: 0, https: 0, socks5: 0 };
+                        for (const entry of batchProxyParsed.valid) counts[entry.proxy.type]++;
+                        const breakdown = ([
+                          counts.http ? `${counts.http} HTTP` : "",
+                          counts.https ? `${counts.https} HTTPS` : "",
+                          counts.socks5 ? `${counts.socks5} SOCKS5` : "",
+                        ]).filter(Boolean).join(" · ");
+                        const parts = [
+                          t("{count} valid proxy(ies)", { count: batchProxyParsed.valid.length }) + (breakdown ? ` (${breakdown})` : ""),
+                          ...(batchProxyParsed.errors.length ? [t("{count} invalid line(s)", { count: batchProxyParsed.errors.length })] : []),
+                          ...(batchProxyParsed.duplicates ? [t("{count} duplicate(s) skipped", { count: batchProxyParsed.duplicates })] : []),
+                        ];
+                        return parts.join(" · ");
+                      })()}
+                </small>
+              </div>
+
+              {batchProxyParsed.valid.length > 0 && (
+                <div className="fld">
+                  <span>{t("Parsed preview")}</span>
+                  <div style={{ maxHeight: 132, overflowY: "auto", border: "1px solid var(--line)", borderRadius: "var(--r-md)", padding: "6px 10px", background: "var(--surface-sunken)", fontSize: 12 }}>
+                    {batchProxyParsed.valid.slice(0, 8).map((entry, idx) => (
+                      <div key={`${entry.line}-${idx}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 0" }}>
+                        <span className="muted mono" style={{ minWidth: 32 }}>#{entry.line}</span>
+                        <span className="filechip" style={{ height: 20, padding: "0 6px" }}>{proxyTypeLabel(entry.proxy.type)}</span>
+                        <span className="mono">{formatProxyDisplay(entry.proxy)}</span>
+                        {entry.proxy.user && <span className="muted mono">({entry.proxy.user})</span>}
+                      </div>
+                    ))}
+                    {batchProxyParsed.valid.length > 8 && (
+                      <div className="muted" style={{ paddingTop: 4 }}>
+                        {t("… and {count} more", { count: batchProxyParsed.valid.length - 8 })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {batchProxyParsed.errors.length > 0 && (
+                <div className="modal-err" role="alert" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <Icon name="alert" className="sm" />
+                    <strong>{t("{count} line(s) could not be parsed (skipped on create):", { count: batchProxyParsed.errors.length })}</strong>
+                  </div>
+                  {batchProxyParsed.errors.slice(0, 6).map((item) => (
+                    <div key={item.line} className="mono" style={{ fontSize: 11.5 }}>
+                      {t("Line {line}: {error}", { line: item.line, error: item.error })}
+                    </div>
+                  ))}
+                  {batchProxyParsed.errors.length > 6 && (
+                    <div style={{ fontSize: 11.5 }}>{t("… and {count} more", { count: batchProxyParsed.errors.length - 6 })}</div>
+                  )}
+                </div>
+              )}
+
+              <div className="fld-row">
+                <label className="fld grow">
+                  <span>{t("Name prefix")}</span>
+                  <input
+                    value={batchProxyPrefix}
+                    disabled={batchProxyBusy}
+                    placeholder="Profile"
+                    onChange={(event) => setBatchProxyPrefix(event.target.value)}
+                  />
+                  <small>{batchProxyPrefix.trim()
+                    ? t("Profiles will be named “{prefix} 1”, “{prefix} 2”, …", { prefix: batchProxyPrefix.trim() })
+                    : t("Blank uses auto-generated names.")}</small>
+                </label>
+                <label className="fld grow">
+                  <span>{isCloudMode ? t("Destination folder") : t("Assign to group")}</span>
+                  <GroupPicker value={batchProxyGroup} onChange={setBatchProxyGroup} groups={editableGroups} allowCreate={!isCloudMode} />
+                </label>
+              </div>
+
+              <div className="fld-row">
+                <label className="fld grow">
+                  <span>{t("Browser")}</span>
+                  <select value={batchProxyEngine} disabled={batchProxyBusy} onChange={(event) => setBatchProxyEngine(event.target.value as "chromium" | "firefox")}>
+                    <option value="chromium">{t("Chrome")}</option>
+                    <option value="firefox">{t("Firefox")}</option>
+                  </select>
+                </label>
+                <label className="fld grow">
+                  <span>{t("Default proxy type")} <span className="muted">{t("(when omitted)")}</span></span>
+                  <select value={batchProxyDefaultType} disabled={batchProxyBusy} onChange={(event) => setBatchProxyDefaultType(event.target.value as ProxyKind)}>
+                    <option value="http">HTTP</option>
+                    <option value="socks5">SOCKS5</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="extchk">
+                <input type="checkbox" checked={batchProxyDeduplicate} disabled={batchProxyBusy} onChange={(event) => setBatchProxyDeduplicate(event.target.checked)} />
+                <span>{t("Skip duplicate proxies")}</span>
+              </label>
+            </div>
+            <div className="modal-foot">
+              {batchProxyProgress && (
+                <span className="hint" role="status">
+                  {t("Creating {completed} / {total}…", { completed: batchProxyProgress.completed, total: batchProxyProgress.total })}
+                </span>
+              )}
+              <span className="spacer" />
+              <button type="button" className="btn ghost" disabled={batchProxyBusy} onClick={closeBatchProxies}>{t("Cancel")}</button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={batchProxyBusy || batchProxyParsed.valid.length === 0}
+                onClick={() => void submitBatchProxies()}
+              >
+                <Icon name="plus" className="sm" />
+                {batchProxyBusy
+                  ? t("Creating…")
+                  : batchProxyParsed.valid.length === 1
+                    ? t("Create 1 profile")
+                    : t("Create {count} profiles", { count: batchProxyParsed.valid.length })}
               </button>
             </div>
           </div>

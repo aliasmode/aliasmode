@@ -927,6 +927,7 @@ async function resaveLapsedClose(
   pending: PendingClose,
   deviceId: string | undefined,
   keepAliveMs: number,
+  onAccepted?: (pending: PendingClose, version: number) => void,
 ): Promise<ResaveOutcome> {
   const keep = (error: string, outcome: ResaveOutcome): ResaveOutcome =>
     queue.setConflictError(pending.id, pending.accountId, error) ? outcome : "gone";
@@ -955,7 +956,11 @@ async function resaveLapsedClose(
       expectedVersion: opened.baseVersion,
       payload: pending.payload,
     }));
-    if (response.ok) return queue.remove(pending.id, pending.accountId) ? "accepted" : "gone";
+    if (response.ok) {
+      if (!queue.remove(pending.id, pending.accountId)) return "gone";
+      onAccepted?.(pending, response.version);
+      return "accepted";
+    }
     return keep(versionConflictError(response.error.currentVersion), "conflict");
   } catch (error) {
     await cloud.abandon(opened.registrationId).catch(() => {});
@@ -975,6 +980,7 @@ export async function retryPendingSync(
   deviceId?: string,
   keepAliveMs = 30_000,
   profileId?: string,
+  onAccepted?: (pending: PendingClose, version: number) => void,
 ): Promise<PendingSyncRetryResult> {
   const result: PendingSyncRetryResult = { accepted: 0, conflicts: 0, failed: 0 };
   /** Count a resave and report whether the pass should stop for transport loss. */
@@ -1004,7 +1010,7 @@ export async function retryPendingSync(
     }
     if (!pending) continue;
     if (resavable) {
-      if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs))) break;
+      if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs, onAccepted))) break;
       continue;
     }
     queue.markRetrying(pending.id, accountId);
@@ -1014,7 +1020,10 @@ export async function retryPendingSync(
         payload: pending.payload,
       }));
       if (response.ok) {
-        if (queue.remove(pending.id, accountId)) result.accepted++;
+        if (queue.remove(pending.id, accountId)) {
+          onAccepted?.(pending, response.version);
+          result.accepted++;
+        }
       } else if (pending.cloudVersion !== undefined && response.error.currentVersion >= pending.cloudVersion) {
         // A live checkpoint already saved this exact session, and any newer version continues
         // from it, so Cloud lacks nothing: drop it instead of parking it as a conflict.
@@ -1025,7 +1034,7 @@ export async function retryPendingSync(
           queue.setConflictError(pending.id, accountId, LEASE_EXPIRED);
           break;
         }
-        if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs))) break;
+        if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs, onAccepted))) break;
       } else if (queue.markConflict(
         pending.id,
         accountId,
