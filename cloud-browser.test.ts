@@ -5503,7 +5503,7 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
       screenHeight: 900,
       displayScale: 1.25,
       fingerprintSeed: 11111,
-      hardware: { cores: 8 },
+      hardware: { cores: 2 },
       identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" }, mediaCatalogue: 2 },
     },
     session: { cookies: [] },
@@ -5524,7 +5524,7 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
       screenWidth: 2560,
       screenHeight: 1440,
       fingerprintSeed: 22222,
-      hardware: { cores: 16 },
+      hardware: { cores: 4 },
       identity: { gpu: { vendor: "intel", anchor: "host" }, mediaCatalogue: 2 },
     },
     session: { cookies: [] },
@@ -5620,7 +5620,7 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
     expect(argsA).toContain("--fingerprint-platform=windows");
     expect(argsA).toContain("--fingerprint-timezone=America/New_York");
     expect(argsA).toContain("--fingerprint-locale=en-US");
-    expect(argsA).toContain("--fingerprint-hardware-concurrency=8");
+    expect(argsA).toContain("--fingerprint-hardware-concurrency=2");
     expect(argsA).toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");
 
     expect(argsB).toContain("--fingerprint=22222");
@@ -5629,7 +5629,7 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
     expect(argsB).toContain("--fingerprint-platform=linux");
     expect(argsB).toContain("--fingerprint-timezone=Europe/Berlin");
     expect(argsB).toContain("--fingerprint-locale=de-DE");
-    expect(argsB).toContain("--fingerprint-hardware-concurrency=16");
+    expect(argsB).toContain("--fingerprint-hardware-concurrency=4");
     expect(argsB).toContain("--fingerprint-gpu-host");
     expect(argsB).not.toContain("--fingerprint=11111");
     expect(argsB).not.toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");

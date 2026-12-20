@@ -811,7 +811,8 @@ const TIMEZONE_COUNTRIES: Readonly<Record<string, string>> = {
 };
 
 /** Canonical IANA casing for a valid timezone (e.g. "america/los_angeles" -> "America/Los_Angeles"). */
-export function canonicalTimezone(timezone: string): string {
+export function canonicalTimezone(timezone?: string): string {
+  if (typeof timezone !== "string") return "";
   const trimmed = timezone.trim();
   if (!trimmed) return "";
   try {
