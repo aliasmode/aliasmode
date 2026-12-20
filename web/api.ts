@@ -16,7 +16,15 @@ import type {
 } from "../contracts/cloud-v1.ts";
 import type { ScriptRun } from "../scripts.ts";
 import type { ScheduleJob, ScheduleState } from "../scheduler.ts";
-import type { AgentConversation, AgentConversationSummary, AgentMessage, AgentSettingsView } from "../agent-runner.ts";
+import type {
+  AgentConversation,
+  AgentConversationSummary,
+  AgentMessage,
+  AgentSecretKind,
+  AgentSecretSaveInput,
+  AgentSecretSummary,
+  AgentSettingsView,
+} from "../agent-runner.ts";
 import type { PythonRuntimeStatus } from "../python-runtime.ts";
 import type { ServicesResult } from "../services-directory.ts";
 import type { RuntimeDownload } from "../runtime-download.ts";
@@ -1291,7 +1299,15 @@ export async function fetchScriptLog(runId: string, offset: number): Promise<{ t
 }
 
 // ---- AI agent -------------------------------------------------------------------
-export type { AgentConversation, AgentConversationSummary, AgentMessage, AgentSettingsView };
+export type {
+  AgentConversation,
+  AgentConversationSummary,
+  AgentMessage,
+  AgentSecretKind,
+  AgentSecretSaveInput,
+  AgentSecretSummary,
+  AgentSettingsView,
+};
 
 /** The desktop window sends its script capability; the dashboard in a browser (source checkout) needs none. */
 async function agentRequest(path: string, init: RequestInit = {}): Promise<any> {
@@ -1340,4 +1356,16 @@ export async function stopAgentConversation(id: string): Promise<AgentConversati
 
 export async function deleteAgentConversation(id: string): Promise<void> {
   await agentRequest(`/ui/api/agent/conversations/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+export async function fetchAgentSecrets(): Promise<AgentSecretSummary[]> {
+  return (await agentRequest("/ui/api/agent/secrets")).secrets ?? [];
+}
+
+export async function saveAgentSecret(input: AgentSecretSaveInput): Promise<AgentSecretSummary> {
+  return (await agentRequest("/ui/api/agent/secrets", { method: "POST", body: JSON.stringify(input) })).secret;
+}
+
+export async function deleteAgentSecret(id: string): Promise<void> {
+  await agentRequest(`/ui/api/agent/secrets/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
 }

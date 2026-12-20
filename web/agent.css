@@ -458,6 +458,75 @@
 .agent-chat.compact .md table { font-size: 13px; }
 .agent-chat.compact .md th, .agent-chat.compact .md td { padding: 7px 10px; }
 
+/* Secrets button & vault modal */
+.agent-secrets-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px;
+  color: var(--ink-soft); background: none; border: 0; border-radius: var(--r-md);
+  font-size: 12.5px; font-weight: 550; white-space: nowrap;
+  transition: background .12s var(--ease), color .12s var(--ease);
+}
+.agent-secrets-btn:hover { color: var(--ink); background: var(--surface-hover); }
+.agent-secrets-badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px;
+  border-radius: 999px; color: var(--accent); background: var(--accent-soft);
+  font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.agent-secrets-modal {
+  display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--sh-modal);
+  overflow: hidden;
+}
+.agent-secrets-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.agent-secrets-title { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.agent-secrets-title .icon { color: var(--accent); }
+.agent-secrets-title h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.agent-secrets-body { display: flex; flex-direction: column; gap: 16px; padding: 16px; overflow-y: auto; }
+.agent-secrets-privacy {
+  display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 12px;
+  color: var(--ink-soft); background: var(--surface-sunken); border: 1px solid var(--line); border-radius: var(--r-md);
+  font-size: 12.5px; line-height: 1.45;
+}
+.agent-secrets-privacy .icon { flex-shrink: 0; color: var(--accent); }
+.agent-secrets-form { display: flex; flex-direction: column; gap: 11px; }
+.agent-secrets-tabs { align-self: flex-start; }
+.agent-secrets-parse-err { color: var(--danger-ink); }
+.agent-secrets-submit { display: flex; justify-content: flex-end; }
+.agent-secrets-section { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agent-secrets-section h4 {
+  margin: 0; color: var(--faint); font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase;
+}
+.agent-secrets-empty { margin: 0; color: var(--muted); font-size: 12.5px; }
+.agent-secrets-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.agent-secret-item {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  background: var(--surface-sunken); border: 1px solid var(--line); border-radius: var(--r-md);
+}
+.agent-secret-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.agent-secret-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.agent-secret-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.agent-secret-head strong { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-secret-kind {
+  flex-shrink: 0; padding: 1px 6px; border-radius: var(--r-xs);
+  font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--accent); background: var(--accent-soft);
+}
+.agent-secret-kind.proxy { color: var(--warn-ink); background: var(--warn-soft); }
+.agent-secret-kind.secret { color: var(--ink-soft); background: var(--surface-hover); }
+.agent-secret-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 12px; }
+.agent-secret-meta > span:not(:first-child)::before { content: "·"; margin-right: 6px; color: var(--faint); }
+.agent-secret-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.agent-secret-del:hover { color: var(--danger-ink); background: var(--danger-soft); }
+.agent-secret-tokens { display: flex; flex-wrap: wrap; gap: 5px; }
+.agent-secret-token {
+  padding: 2px 7px; border-radius: var(--r-xs); border: 1px solid var(--line);
+  color: var(--ink-soft); background: var(--surface); font: 11px/1.45 var(--mono);
+  transition: border-color .12s var(--ease), color .12s var(--ease), background .12s var(--ease);
+}
+.agent-secret-token:hover { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+
 /* Wallet top-up from the agent */
 .agent-wallet { width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: auto; border-radius: var(--r-xl); box-shadow: var(--sh-modal); }
 .agent-wallet > .store-funds { margin: 0; }

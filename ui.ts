@@ -821,6 +821,17 @@ export async function handleUiRequest(
       if (pathname === "/ui/api/agent/settings" && req.method === "POST") {
         return noStoreJson({ ok: true, settings: agent.saveSettings(await req.json()) });
       }
+      if (pathname === "/ui/api/agent/secrets" && req.method === "GET") {
+        return noStoreJson({ ok: true, secrets: agent.listSecrets() });
+      }
+      if (pathname === "/ui/api/agent/secrets" && req.method === "POST") {
+        return noStoreJson({ ok: true, secret: agent.saveSecret(await req.json()) });
+      }
+      const secretMatch = pathname.match(/^\/ui\/api\/agent\/secrets\/([^/]+)$/);
+      if (secretMatch && req.method === "DELETE") {
+        agent.deleteSecret(decodeURIComponent(secretMatch[1]!));
+        return noStoreJson({ ok: true });
+      }
       if (pathname === "/ui/api/agent/conversations" && req.method === "POST") {
         return noStoreJson({ ok: true, conversation: agent.start((await req.json())?.prompt) });
       }

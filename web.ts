@@ -39,6 +39,7 @@ import { PythonRuntime } from "./python-runtime.ts";
 import { resolvePlaywrightRuntime } from "./playwright-runtime.ts";
 
 import { exitLocationForEdit, handleUserApi, profileWithEdits, type ProfileRoster } from "./adspower-users.ts";
+import { decodePortableProfile } from "./portable-profile.ts";
 import { localeAfterProxyExit } from "./profile-locale.ts";
 import { proxyUrl } from "./proxy.ts";
 import { CloudProfileEditor } from "./cloud-profile-editor.ts";
@@ -350,6 +351,22 @@ export function serveDashboard(opts: DashboardServerOptions) {
       if (body.ok !== true) throw new Error(String(body.error ?? "Trash request failed"));
       const { ok: _ok, ...result } = body;
       return result;
+    },
+    getProfileSecrets: async (profileId) => {
+      const local = store.getProfile(profileId);
+      const profile = opts.cloudBrowser && opts.cloudConnection?.deviceId()
+        ? await opts.cloudConnection.client.getProfile(profileId)
+          .then((res) => decodePortableProfile(res.payload).profile)
+          .catch(() => local)
+        : local;
+      if (!profile) return null;
+      return {
+        username: profile.username || undefined,
+        password: profile.password || undefined,
+        email: profile.email || undefined,
+        emailPassword: profile.emailPassword || undefined,
+        twofa: profile.twofa || undefined,
+      };
     },
     log,
   }) : undefined;

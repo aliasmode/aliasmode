@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentTurns, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, toolLabel } from "./agent.tsx";
+import { agentTurns, appendComposerToken, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, toolLabel } from "./agent.tsx";
 import { translate } from "./i18n.tsx";
 import { parseInline, parseMarkdown, safeHref, type MdBlock } from "./markdown.tsx";
 
@@ -141,4 +141,16 @@ test("the composer is not a form, so the model settings form cannot be nested in
   expect(source).not.toContain('<form className="agent-composer"');
   expect(source).not.toContain('type="submit" className="agent-send"');
   expect(source).toContain('className="agent-settings"');
+});
+
+test("secrets vault step description and token insertion helper", () => {
+  const t = (source: string) => translate({ "en-US": {} }, "en-US", source);
+  expect(describeStep({ name: "aliasmode_secrets_list", args: "{}" }, t)).toEqual({
+    label: "Checked secrets vault",
+    icon: "lock",
+  });
+  expect(appendComposerToken("", "{{cred:x.password}}")).toBe("{{cred:x.password}}");
+  expect(appendComposerToken("Log in using", "{{cred:x.password}}")).toBe("Log in using {{cred:x.password}}");
+  expect(appendComposerToken("Log in using ", "{{cred:x.password}}")).toBe("Log in using {{cred:x.password}}");
+  expect(appendComposerToken("Keep", "   ")).toBe("Keep");
 });
