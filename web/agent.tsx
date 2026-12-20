@@ -5,12 +5,16 @@ import { useConfirm } from "./confirm.tsx";
 import { Markdown } from "./markdown.tsx";
 import { WalletPanel, formatUsd } from "./store.tsx";
 import { readPref, writePref } from "./shell-prefs.ts";
+import { formatProxyDisplay, parsePastedProxy, proxyTypeLabel, type ParsedProxyInput } from "./proxy-input.ts";
 import {
   deleteAgentConversation,
+  deleteAgentSecret,
   fetchAgent,
   fetchAgentConversation,
+  fetchAgentSecrets,
   fetchAgentUsage,
   resumeAgentConversation,
+  saveAgentSecret,
   saveAgentSettings,
   sendAgentMessage,
   startAgentConversation,
@@ -18,6 +22,8 @@ import {
   type AgentConversation,
   type AgentConversationSummary,
   type AgentMessage,
+  type AgentSecretKind,
+  type AgentSecretSummary,
   type AgentSettingsView,
 } from "./api.ts";
 import type { AiUsageResponse, GetWalletResponse } from "../contracts/cloud-v1.ts";
@@ -62,6 +68,7 @@ const GLYPHS = {
   trend: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></>,
   panel: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M9 4v16" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
+  lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V7.5a4 4 0 018 0V11" /></>,
 } as const;
 
 type GlyphName = keyof typeof GLYPHS;
@@ -119,6 +126,7 @@ export function describeStep(step: { name: string; args: string }, t: Translate)
     case "aliasmode_profile_update": return { label: t("Updated a profile"), icon: "user" };
     case "aliasmode_profile_delete": return { label: t("Moved a profile to Trash"), icon: "trash" };
     case "aliasmode_profiles_replace_proxies": return { label: t("Changed proxies"), icon: "shield" };
+    case "aliasmode_secrets_list": return { label: t("Checked secrets vault"), icon: "lock" };
     case "aliasmode_trash_list": return { label: t("Checked Trash"), icon: "trash" };
     case "aliasmode_trash_restore": return { label: t("Restored from Trash"), icon: "trash" };
     case "aliasmode_scripts_list": return { label: t("Listed scripts"), icon: "list" };
@@ -205,6 +213,14 @@ export function filterConversations<T extends { title: string }>(items: T[], que
   return needle ? items.filter((item) => item.title.toLowerCase().includes(needle)) : items;
 }
 
+/** Appends a secret placeholder token cleanly to the composer text with spacing. */
+export function appendComposerToken(current: string, token: string): string {
+  const clean = token.trim();
+  if (!clean) return current;
+  if (!current.trim()) return clean;
+  return /\s$/.test(current) ? `${current}${clean}` : `${current} ${clean}`;
+}
+
 /** Close a popover on an outside click or Escape. */
 function useDismiss<T extends HTMLElement>(open: boolean, close: () => void) {
   const ref = useRef<T>(null);
@@ -234,6 +250,7 @@ function useAgentController(visible: boolean) {
   const confirm = useConfirm();
   const [settings, setSettings] = useState<AgentSettingsView | null>(null);
   const [conversations, setConversations] = useState<AgentConversationSummary[]>([]);
+  const [secrets, setSecrets] = useState<AgentSecretSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [conversation, setConversation] = useState<AgentConversation | null>(null);
   const [usage, setUsage] = useState<AiUsageResponse | null>(null);
@@ -246,6 +263,7 @@ function useAgentController(visible: boolean) {
 
   const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure));
   const loadUsage = useCallback(() => fetchAgentUsage().then(setUsage, () => setUsage(null)), []);
+  const loadSecrets = useCallback(() => fetchAgentSecrets().then(setSecrets, () => setSecrets([])), []);
   const loadList = useCallback(() => fetchAgent().then((result) => {
     setSettings(result.settings);
     setConversations(result.conversations);
@@ -272,8 +290,9 @@ function useAgentController(visible: boolean) {
     void loadList().catch((failure) => { if (visible) fail(failure); });
     if (!visible) return;
     void loadUsage();
+    void loadSecrets();
     refresh();
-  }, [visible, loadList, loadUsage, refresh]);
+  }, [visible, loadList, loadUsage, loadSecrets, refresh]);
 
   // Runs continue in the background; poll while one is running.
   const anyRunning = conversation?.status === "running" || conversations.some((item) => item.status === "running");
@@ -306,8 +325,13 @@ function useAgentController(visible: boolean) {
     focus();
   };
   const running = conversation?.status === "running";
+  const insertToken = (token: string) => {
+    setComposer((prev) => appendComposerToken(prev, token));
+    focus();
+  };
   return {
-    settings, setSettings, conversations, selectedId, conversation, usage, loadUsage, composer, setComposer, busy, error,
+    settings, setSettings, conversations, secrets, setSecrets, loadSecrets, selectedId, conversation, usage, loadUsage,
+    composer, setComposer, insertToken, busy, error,
     focusKey, focus, running, anyRunning, open, newChat,
     remove: async (id: string, question: string) => {
       if (!await confirm({ title: t("Delete chat"), message: question, confirmLabel: t("Delete"), danger: true })) return;
@@ -359,6 +383,7 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
   const { t } = useTranslation();
   const [panelOpen, setPanelOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
+  const [secretsOpen, setSecretsOpen] = useState(false);
   const agent = useAgentController(active || panelOpen);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const [chatsHidden, setChatsHidden] = useState(() => readPref(CHATS_HIDDEN_KEY) === "1");
@@ -381,12 +406,13 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
   useEffect(() => { if (active) setPanelOpen(false); }, [active]);
 
   const openWallet = () => { setWalletOpen(true); void onReloadWallet(); };
+  const openSecrets = () => { setSecretsOpen(true); void agent.loadSecrets(); };
   const closePanel = () => {
     setPanelOpen(false);
     requestAnimationFrame(() => launcherRef.current?.focus());
   };
   const chat = (compact: boolean) => <AgentChat agent={agent} compact={compact} cloudMode={cloudMode} canTopUp={owner && !!wallet}
-    onAddFunds={openWallet} onUseCloud={onUseCloud} />;
+    onAddFunds={openWallet} onUseCloud={onUseCloud} onOpenSecrets={openSecrets} />;
 
   return <>
     {active && <div className={`workspace agent-page${chatsHidden ? " chats-hidden" : ""}`}>
@@ -448,6 +474,15 @@ export function AgentHost({ active, cloudMode, owner, wallet, draft, onReloadWal
         <WalletPanel wallet={wallet} owner={owner} onClose={() => setWalletOpen(false)} onReload={async () => { await onReloadWallet(); await agent.loadUsage(); }} />
       </div>
     </div>}
+
+    {secretsOpen && <AgentSecretsModal
+      secrets={agent.secrets}
+      onSaved={(saved) => agent.setSecrets((list) => [saved, ...list.filter((item) => item.id !== saved.id)]
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))}
+      onDeleted={(id) => agent.setSecrets((list) => list.filter((item) => item.id !== id))}
+      onInsert={(token) => { agent.insertToken(token); setSecretsOpen(false); }}
+      onClose={() => setSecretsOpen(false)}
+    />}
   </>;
 }
 
@@ -494,13 +529,14 @@ function ChatSwitcher({ agent }: { agent: Agent }) {
   </div>;
 }
 
-function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud }: {
+function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud, onOpenSecrets }: {
   agent: Agent;
   compact: boolean;
   cloudMode: boolean;
   canTopUp: boolean;
   onAddFunds: () => void;
   onUseCloud: () => void;
+  onOpenSecrets: () => void;
 }) {
   const { t, language } = useTranslation();
   const [modelOpen, setModelOpen] = useState(false);
@@ -636,7 +672,13 @@ function AgentChat({ agent, compact, cloudMode, canTopUp, onAddFunds, onUseCloud
         <textarea ref={composerRef} rows={1} value={agent.composer} aria-label={t("Message to the agent")} placeholder={t("Message the agent…")}
           onChange={(event) => agent.setComposer(event.target.value)} onKeyDown={onComposerKey} />
         <div className="agent-composer-bar">
-          {model}<span className="spacer" />{cost}
+          {model}
+          <button type="button" className="agent-secrets-btn" title={t("Secrets")} aria-label={t("Secrets")} onClick={onOpenSecrets}>
+            <Glyph name="lock" className="sm" />
+            <span>{t("Secrets")}</span>
+            {agent.secrets.length > 0 && <span className="agent-secrets-badge">{agent.secrets.length}</span>}
+          </button>
+          <span className="spacer" />{cost}
           {running
             ? <button type="button" className="agent-send stop" title={t("Stop")} aria-label={t("Stop")} disabled={busy} onClick={agent.stop}><Glyph name="stop" /></button>
             : <button type="button" className="agent-send" title={t("Send")} aria-label={t("Send")} disabled={!agent.composer.trim() || busy} onClick={send}><Glyph name="arrowUp" /></button>}
@@ -778,4 +820,240 @@ function AgentSettingsPanel({ settings, onSaved, onClose }: {
       <button type="submit" className="btn primary sm" disabled={busy || (source === "own" && (!baseUrl.trim() || !model.trim()))}>{busy ? t("Saving…") : t("Save")}</button>
     </div>
   </form>;
+}
+
+function AgentSecretsModal({ secrets, onSaved, onDeleted, onInsert, onClose }: {
+  secrets: AgentSecretSummary[];
+  onSaved: (secret: AgentSecretSummary) => void;
+  onDeleted: (id: string) => void;
+  onInsert: (token: string) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const confirm = useConfirm();
+  const [kind, setKind] = useState<AgentSecretKind>("credential");
+  const [label, setLabel] = useState("");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [totpSecret, setTotpSecret] = useState("");
+  const [proxyInput, setProxyInput] = useState("");
+  const [secretValue, setSecretValue] = useState("");
+  const [allowedDomains, setAllowedDomains] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  let parsedProxy: ParsedProxyInput | null = null;
+  let proxyParseError: string | null = null;
+  if (kind === "proxy" && proxyInput.trim()) {
+    try {
+      parsedProxy = parsePastedProxy(proxyInput);
+    } catch (failure) {
+      proxyParseError = failure instanceof Error ? failure.message : String(failure);
+    }
+  }
+
+  const resetFields = () => {
+    setLabel("");
+    setUsername("");
+    setEmail("");
+    setPassword("");
+    setTotpSecret("");
+    setProxyInput("");
+    setSecretValue("");
+    setAllowedDomains("");
+    setError(null);
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      let saved: AgentSecretSummary;
+      if (kind === "credential") {
+        saved = await saveAgentSecret({
+          kind: "credential",
+          label: label.trim(),
+          ...(username.trim() ? { username: username.trim() } : {}),
+          ...(email.trim() ? { email: email.trim() } : {}),
+          ...(password ? { password } : {}),
+          ...(totpSecret.trim() ? { totpSecret: totpSecret.trim() } : {}),
+          ...(allowedDomains.trim() ? { allowedDomains: allowedDomains.trim() } : {}),
+        });
+      } else if (kind === "proxy") {
+        const parsed = parsePastedProxy(proxyInput);
+        saved = await saveAgentSecret({
+          kind: "proxy",
+          label: label.trim(),
+          proxy: { type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass },
+        });
+      } else {
+        saved = await saveAgentSecret({
+          kind: "secret",
+          label: label.trim(),
+          value: secretValue,
+          ...(allowedDomains.trim() ? { allowedDomains: allowedDomains.trim() } : {}),
+        });
+      }
+      onSaved(saved);
+      resetFields();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (item: AgentSecretSummary) => {
+    if (!await confirm({ title: t("Delete secret"), message: t("Delete this secret?"), confirmLabel: t("Delete"), danger: true })) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteAgentSecret(item.id);
+      onDeleted(item.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canSubmit = !busy && Boolean(label.trim()) && (
+    kind === "credential"
+      ? Boolean(username.trim() || email.trim() || password || totpSecret.trim())
+      : kind === "proxy"
+        ? Boolean(parsedProxy)
+        : Boolean(secretValue)
+  );
+
+  const kindLabel = (value: AgentSecretKind) =>
+    value === "credential" ? t("Login") : value === "proxy" ? t("Proxy") : t("Secret");
+
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
+    onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+    <div className="agent-secrets-modal" role="dialog" aria-modal="true" aria-label={t("Agent secrets")}>
+      <header className="agent-secrets-head">
+        <div className="agent-secrets-title">
+          <Glyph name="lock" />
+          <h3>{t("Agent secrets")}</h3>
+        </div>
+        <button type="button" className="agent-iconbtn" title={t("Close")} aria-label={t("Close")} onClick={onClose}><Glyph name="close" /></button>
+      </header>
+
+      <div className="agent-secrets-body">
+        <p className="agent-secrets-privacy">
+          <Glyph name="shield" className="sm" />
+          <span>{t("Stored locally; values are never sent to the AI model.")}</span>
+        </p>
+
+        <form className="agent-secrets-form" onSubmit={(event) => { event.preventDefault(); if (canSubmit) void submit(); }}>
+          <div className="segmented agent-secrets-tabs" role="tablist" aria-label={t("Agent secrets")}>
+            {(["credential", "proxy", "secret"] as const).map((tab) => (
+              <button key={tab} type="button" role="tab" aria-selected={kind === tab} className={kind === tab ? "active" : undefined}
+                onClick={() => { setKind(tab); setError(null); }}>{kindLabel(tab)}</button>
+            ))}
+          </div>
+
+          <label className="fld">
+            <span>{t("Label")}</span>
+            <input className="input" value={label}
+              placeholder={kind === "credential" ? t("e.g. X main account") : kind === "proxy" ? t("e.g. US Residential 1") : t("e.g. API token")}
+              onChange={(event) => setLabel(event.target.value)} />
+          </label>
+
+          {kind === "credential" && <>
+            <div className="fld-row">
+              <label className="fld grow">
+                <span>{t("Username")}</span>
+                <input className="input" autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
+              </label>
+              <label className="fld grow">
+                <span>{t("Email")}</span>
+                <input className="input" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
+              </label>
+            </div>
+            <div className="fld-row">
+              <label className="fld grow">
+                <span>{t("Password")}</span>
+                <input className="input" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+              </label>
+              <label className="fld grow">
+                <span>{t("2FA / TOTP secret")}</span>
+                <input className="input" type="password" autoComplete="off" value={totpSecret} placeholder={t("Base32 secret (optional)")}
+                  onChange={(event) => setTotpSecret(event.target.value)} />
+              </label>
+            </div>
+            <label className="fld">
+              <span>{t("Allowed domains")}</span>
+              <input className="input" value={allowedDomains} placeholder="x.com, twitter.com"
+                onChange={(event) => setAllowedDomains(event.target.value)} />
+              <small>{t("Optional. Only allow entering this login on matching domains.")}</small>
+            </label>
+          </>}
+
+          {kind === "proxy" && <label className="fld">
+            <span>{t("Proxy")}</span>
+            <input className="input" autoComplete="off" value={proxyInput} placeholder="socks5://user:pass@host:port"
+              onChange={(event) => setProxyInput(event.target.value)} />
+            {parsedProxy && <small className="count-ok">
+              {proxyTypeLabel(parsedProxy.type)} · {formatProxyDisplay(parsedProxy)}{parsedProxy.user ? ` · ${t("Authenticated")}` : ""}
+            </small>}
+            {proxyParseError && <small className="agent-secrets-parse-err">{proxyParseError}</small>}
+          </label>}
+
+          {kind === "secret" && <>
+            <label className="fld">
+              <span>{t("Secret value")}</span>
+              <input className="input" type="password" autoComplete="off" value={secretValue} onChange={(event) => setSecretValue(event.target.value)} />
+            </label>
+            <label className="fld">
+              <span>{t("Allowed domains")}</span>
+              <input className="input" value={allowedDomains} placeholder="example.com"
+                onChange={(event) => setAllowedDomains(event.target.value)} />
+              <small>{t("Optional. Only allow entering this secret on matching domains.")}</small>
+            </label>
+          </>}
+
+          {error && <div className="agent-error" role="alert">{error}</div>}
+          <div className="agent-secrets-submit">
+            <button type="submit" className="btn primary sm" disabled={!canSubmit}>{busy ? t("Saving…") : t("Add to vault")}</button>
+          </div>
+        </form>
+
+        <section className="agent-secrets-section">
+          <h4>{t("Saved secrets")}</h4>
+          {!secrets.length ? <p className="agent-secrets-empty">{t("No secrets saved yet.")}</p> : <ul className="agent-secrets-list">
+            {secrets.map((item) => <li key={item.id} className="agent-secret-item">
+              <div className="agent-secret-row">
+                <div className="agent-secret-info">
+                  <div className="agent-secret-head">
+                    <span className={`agent-secret-kind ${item.kind}`}>{kindLabel(item.kind)}</span>
+                    <strong>{item.label}</strong>
+                  </div>
+                  <div className="agent-secret-meta">
+                    {item.usernamePreview && <span>{item.usernamePreview}</span>}
+                    {item.proxyHostPort && <span>{proxyTypeLabel(item.proxyType ?? "http")} · {item.proxyHostPort}</span>}
+                    {item.hasTotp && <span>2FA</span>}
+                    {item.allowedDomains.length > 0 && <span>{item.allowedDomains.join(", ")}</span>}
+                  </div>
+                </div>
+                <div className="agent-secret-actions">
+                  <button type="button" className="btn sm" onClick={() => onInsert(item.placeholders.join(" "))}>{t("Insert")}</button>
+                  <button type="button" className="agent-iconbtn agent-secret-del" title={t("Delete")}
+                    aria-label={t("Delete secret {label}", { label: item.label })} disabled={busy}
+                    onClick={() => void remove(item)}><Glyph name="trash" className="sm" /></button>
+                </div>
+              </div>
+              {item.placeholders.length > 0 && <div className="agent-secret-tokens">
+                {item.placeholders.map((token) => (
+                  <button key={token} type="button" className="agent-secret-token" title={t("Insert {token}", { token })}
+                    onClick={() => onInsert(token)}>{token}</button>
+                ))}
+              </div>}
+            </li>)}
+          </ul>}
+        </section>
+      </div>
+    </div>
+  </div>;
 }

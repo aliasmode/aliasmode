@@ -5,6 +5,20 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { CloudApiError } from "./cloud-client.ts";
+import {
+  AgentSecretError,
+  AgentSecretVault,
+  extractHostnameFromEvaluateResult,
+  resolveToolCallSecrets,
+  type AgentSecretKind,
+  type AgentSecretSaveInput,
+  type AgentSecretSummary,
+  type GetProfileSecrets,
+  type ProfileSecretValues,
+} from "./agent-secrets.ts";
+import { maskSecrets } from "./script-secrets.ts";
+
+export type { AgentSecretKind, AgentSecretSaveInput, AgentSecretSummary, GetProfileSecrets, ProfileSecretValues };
 
 /** OpenAI chat-completions message, the format DeepSeek, OpenRouter, Ollama and LM Studio all accept. */
 export interface AgentMessage {
@@ -108,12 +122,19 @@ How to work:
 - Use aliasmode_profiles_list to find profiles by name, group, or proxy. When you create profiles that reuse proxies from other profiles, copy those proxy settings.
 - Deleting a profile moves it to Trash. You can list Trash and restore profiles from it. You cannot empty Trash; only the user can.
 - Close browsers you opened when the task no longer needs them, unless the user wants them open.
+- Never ask the user to paste raw passwords, proxy credentials, 2FA/TOTP seeds, or API keys in chat. Direct them to add them to the Agent Secrets vault (the lock button in the composer) and call aliasmode_secrets_list to inspect available entries and placeholder tokens.
+- Use opaque placeholders such as {{cred:<id>.username}}, {{cred:<id>.email}}, {{cred:<id>.password}}, {{cred:<id>.totp}}, {{proxy:<id>}}, {{secret:<id>}}, or {{profile:<profileId>.password}} / {{profile:<profileId>.totp}} in browser_type, browser_fill_form, aliasmode_profile_create / aliasmode_profile_update (or proxySecretId / credentialSecretId), and aliasmode_scripts_run inputs. Never place secret placeholders in URLs, browser_evaluate, or script source.
 - You can run library scripts on profiles. Pass useCredentials when a script needs the profiles' saved logins. You can also create schedules and set a profile's run-on-open script.
 - Use New identity only when the user asks for it and names the profile.
 - When you write posts or messages, write natural text that fits the site and the account. Follow any SOP the user gives step by step.
 - Finish with a brief report: the result first, then only what matters (findings, failures). Use a few short lines or a compact table; skip filler, step-by-step narration, side notes that do not change the result, and offers of further help.`;
 
 const LOCAL_TOOLS: AgentTool[] = [
+  {
+    name: "aliasmode_secrets_list",
+    description: "List saved credentials, proxies, and secrets in the Agent Secrets vault (safe metadata and placeholder tokens only; never raw secret values).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
   {
     name: "aliasmode_trash_list",
     description: "List profiles in Trash.",
@@ -141,6 +162,8 @@ export interface AgentRunnerOptions {
   cloudChat?: () => AgentChat | undefined;
   ownChat?: (settings: Required<Pick<AgentSettings, "baseUrl" | "model">> & { apiKey?: string }) => AgentChat;
   trash: (operation: "list" | "restore", profileIds?: string[]) => Promise<unknown>;
+  /** Resolves live saved login fields for a profile id (for `{{profile:<id>.*}}` placeholders); never exposed to the LLM. */
+  getProfileSecrets?: GetProfileSecrets;
   log?: (message: string) => void;
 }
 
@@ -152,6 +175,7 @@ interface Active {
 export class AgentRunner {
   private readonly active = new Map<string, Active>();
   private readonly helpers = new Map<string, { session: AgentToolSession; timer?: ReturnType<typeof setTimeout> }>();
+  private readonly ephemeralSecrets = new Map<string, Set<string>>();
   private pauses = 0;
   private closing = false;
 
@@ -175,6 +199,45 @@ export class AgentRunner {
 
   private settingsPath(): string {
     return join(this.options.root, "agent", "settings.json");
+  }
+
+  private vault(): AgentSecretVault {
+    return new AgentSecretVault(this.dir());
+  }
+
+  listSecrets(): AgentSecretSummary[] {
+    return this.vault().list();
+  }
+
+  saveSecret(input: unknown): AgentSecretSummary {
+    try {
+      return this.vault().save(input);
+    } catch (error) {
+      if (error instanceof AgentSecretError) throw new AgentError(error.message, error.status);
+      throw error;
+    }
+  }
+
+  deleteSecret(id: string): void {
+    try {
+      this.vault().delete(id);
+    } catch (error) {
+      if (error instanceof AgentSecretError) throw new AgentError(error.message, error.status);
+      throw error;
+    }
+  }
+
+  private scrub(text: string, conversationId?: string, extra: Iterable<string> = []): string {
+    if (!text) return text;
+    const combined = new Set<string>(extra);
+    if (conversationId) {
+      for (const value of this.ephemeralSecrets.get(conversationId) ?? []) combined.add(value);
+    }
+    try {
+      return this.vault().scrub(text, combined);
+    } catch {
+      return maskSecrets(text, combined);
+    }
   }
 
   settings(): AgentSettings {
@@ -299,6 +362,7 @@ export class AgentRunner {
   async remove(id: string): Promise<void> {
     await this.stop(id);
     this.closeHelper(id);
+    this.ephemeralSecrets.delete(id);
     rmSync(this.conversationPath(id), { force: true });
   }
 
@@ -307,6 +371,7 @@ export class AgentRunner {
     for (const active of this.active.values()) active.controller.abort();
     await Promise.all([...this.active.values()].map((active) => active.done));
     for (const id of [...this.helpers.keys()]) this.closeHelper(id);
+    this.ephemeralSecrets.clear();
   }
 
   async shutdown(): Promise<void> {
@@ -331,7 +396,7 @@ export class AgentRunner {
           conversation.status = "idle";
         } else {
           conversation.status = "error";
-          conversation.error = error instanceof Error ? error.message : String(error);
+          conversation.error = this.scrub(error instanceof Error ? error.message : String(error), conversation.id);
           this.options.log?.(`agent run failed: ${conversation.error}`);
         }
       })
@@ -394,14 +459,17 @@ export class AgentRunner {
       compact(conversation.messages);
       const result = await chat({
         messages: [{ role: "system", content: `${AGENT_SYSTEM_PROMPT}\n- You can upload files the user names in this chat, or files inside ${this.filesDir()}; files the browser downloads are saved there too.` }, ...conversation.messages],
-        tools: available.map((tool) => ({
-          type: "function",
-          function: {
-            name: tool.name,
-            description: tool.description ?? "",
-            parameters: tool.inputSchema ?? { type: "object", properties: {} },
-          },
-        })),
+        tools: available.map((tool) => {
+          const augmented = augmentToolForAgent(tool);
+          return {
+            type: "function",
+            function: {
+              name: augmented.name,
+              description: augmented.description ?? "",
+              parameters: augmented.inputSchema ?? { type: "object", properties: {} },
+            },
+          };
+        }),
       }, signal);
       conversation.billedMicro += result.billedMicro ?? 0;
       const calls = result.message.tool_calls?.filter((call) => call?.function?.name) ?? [];
@@ -413,14 +481,14 @@ export class AgentRunner {
       this.save(conversation);
       if (!calls.length) return;
       for (const call of calls) {
-        const content = signal.aborted ? "Stopped by the user." : await this.callTool(tools, call.function.name, call.function.arguments, conversation.messages);
+        const content = signal.aborted ? "Stopped by the user." : await this.callTool(tools, call.function.name, call.function.arguments, conversation.messages, conversation.id);
         conversation.messages.push({ role: "tool", tool_call_id: call.id, content });
         this.save(conversation);
       }
     }
   }
 
-  private async callTool(tools: AgentToolSession, name: string, rawArgs: string | undefined, messages: AgentMessage[]): Promise<string> {
+  private async callTool(tools: AgentToolSession, name: string, rawArgs: string | undefined, messages: AgentMessage[], conversationId: string): Promise<string> {
     if (HIDDEN_TOOLS.has(name)) return "Error: this tool is not available.";
     let args: Record<string, unknown>;
     try {
@@ -430,9 +498,36 @@ export class AgentRunner {
     } catch {
       return "Error: the tool arguments were not a valid JSON object.";
     }
+    const callEphemeral: string[] = [];
     try {
+      const resolved = await resolveToolCallSecrets({
+        name,
+        args,
+        vault: this.vault(),
+        getProfileSecrets: this.options.getProfileSecrets,
+        getCurrentHostname: async () => {
+          try {
+            const evalResult = await tools.callTool("browser_evaluate", { function: "() => window.location.hostname" });
+            return extractHostnameFromEvaluateResult(evalResult);
+          } catch {
+            return null;
+          }
+        },
+      });
+      if (resolved.ephemeralSecrets.length) {
+        callEphemeral.push(...resolved.ephemeralSecrets);
+        let bucket = this.ephemeralSecrets.get(conversationId);
+        if (!bucket) {
+          bucket = new Set();
+          this.ephemeralSecrets.set(conversationId, bucket);
+        }
+        for (const secret of resolved.ephemeralSecrets) bucket.add(secret);
+      }
+      args = resolved.args;
+
       let text: string;
-      if (name === "aliasmode_trash_list") text = JSON.stringify(await this.options.trash("list"));
+      if (name === "aliasmode_secrets_list") text = JSON.stringify({ secrets: this.listSecrets() });
+      else if (name === "aliasmode_trash_list") text = JSON.stringify(await this.options.trash("list"));
       else if (name === "aliasmode_trash_restore") {
         const ids = Array.isArray(args.profileIds) ? args.profileIds.filter((id): id is string => typeof id === "string") : [];
         text = JSON.stringify(await this.options.trash("restore", ids));
@@ -444,6 +539,8 @@ export class AgentRunner {
         if (!paths) return `Error: upload only files the user named in this chat, or files inside ${this.filesDir()}.`;
         text = await tools.callTool(name, { ...args, paths });
       } else text = await tools.callTool(name, args);
+
+      text = this.scrub(text, conversationId, callEphemeral);
       if (name === "aliasmode_scripts_get") {
         return text.length > SCRIPT_SOURCE_MAX_CHARS ? "Error: this script is too large for the agent to edit. Ask the user to edit it by hand." : text;
       }
@@ -451,9 +548,33 @@ export class AgentRunner {
         ? `${text.slice(0, TOOL_RESULT_MAX_CHARS)}\n[Output cut at ${TOOL_RESULT_MAX_CHARS} characters.]`
         : text;
     } catch (error) {
-      return `Error: ${error instanceof Error ? error.message : String(error)}`;
+      return `Error: ${this.scrub(error instanceof Error ? error.message : String(error), conversationId, callEphemeral)}`;
     }
   }
+}
+
+/** Enriches profile tool schemas with vault secret fields so the LLM uses opaque IDs/placeholders. */
+function augmentToolForAgent(tool: AgentTool): AgentTool {
+  if (tool.name !== "aliasmode_profile_create" && tool.name !== "aliasmode_profile_update") return tool;
+  const schema = tool.inputSchema ? structuredClone(tool.inputSchema) : { type: "object", properties: {} };
+  const props = (schema.properties ??= {}) as Record<string, unknown>;
+  if (tool.name === "aliasmode_profile_create") {
+    props.proxySecretId = { type: "string", description: "ID of a saved proxy in the Agent Secrets vault (preferred over raw proxy credentials)." };
+    props.credentialSecretId = { type: "string", description: "ID of a saved login credential in the Agent Secrets vault to auto-populate username, email, password, and 2FA." };
+    props.username = { type: "string", description: "Account username (supports {{cred:<id>.username}} placeholder)." };
+    props.password = { type: "string", description: "Account password (supports {{cred:<id>.password}} or {{secret:<id>}} placeholder)." };
+    props.email = { type: "string", description: "Account email (supports {{cred:<id>.email}} placeholder)." };
+    props.emailPassword = { type: "string", description: "Email password (supports {{secret:<id>}} placeholder)." };
+    props.twofa = { type: "string", description: "Base32 2FA/TOTP secret (supports {{cred:<id>.totpSecret}} placeholder)." };
+    const existingProxy = props.proxy as Record<string, unknown> | undefined;
+    if (existingProxy && Array.isArray(existingProxy.anyOf)) {
+      existingProxy.anyOf = [...existingProxy.anyOf, { type: "string", description: "Vault proxy placeholder {{proxy:<id>}}." }];
+    }
+  } else {
+    props.proxySecretId = { type: "string", description: "ID of a saved proxy in the Agent Secrets vault." };
+    props.credentialSecretId = { type: "string", description: "ID of a saved login credential in the Agent Secrets vault to auto-populate username, email, password, and 2FA." };
+  }
+  return { ...tool, inputSchema: schema };
 }
 
 function answerOpenToolCalls(messages: AgentMessage[]): void {
