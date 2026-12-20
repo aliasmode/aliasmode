@@ -1,20 +1,13 @@
 {
   "_notes": "Run spec for .github/workflows/engine-checks.yml (throwaway branch gates/c160-engine). rows = matrix rows; dry = short run that tests the workflow.",
-  "engine_ref": "d3bd5cb4baecb341d51ec4c8e3c6ed303bfcc4b3",
+  "engine_ref": "f5806f022051581bad0d3f693eb6dd5c671f1245",
   "baseline": "v159.0.8154.34-aliasmode.1",
   "rows": [
     {
-      "os": "macos",
-      "runner": "macos-15",
-      "asset": "macos-arm64.zip",
-      "candidate": "gates-candidate-chromium-160-3",
-      "dry": ""
-    },
-    {
-      "os": "macos-intel",
-      "runner": "macos-15-intel",
-      "asset": "macos-x64.zip",
-      "candidate": "gates-candidate-chromium-160-3",
+      "os": "windows",
+      "runner": "windows-latest",
+      "asset": "windows-x64.zip",
+      "candidate": "gates-candidate-chromium-160-6",
       "dry": ""
     }
   ]

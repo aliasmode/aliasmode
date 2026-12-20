@@ -71,9 +71,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://dl.google.com/dl/chrome/install/beta/googlechromebetastandaloneenterprise64.msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
+          Invoke-WebRequest "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
           Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
-          $exe = "C:\Program Files\Google\Chrome Beta\Application\chrome.exe"
+          $exe = "C:\Program Files\Google\Chrome\Application\chrome.exe"
           $version = (Get-Item $exe).VersionInfo.ProductVersion
           "Chrome beta $version"
           if ($version.Split(".")[0] -ne $env:CHROME_MAJOR) { "Chrome beta is not major $env:CHROME_MAJOR: no stock control"; $exe = "" }
