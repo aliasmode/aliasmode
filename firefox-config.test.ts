@@ -735,3 +735,21 @@ test("on a computer that draws in software, a Firefox launch shows the host's re
   expect(rest(software)).toEqual(rest(normal));
   expect(p.firefox!.config["webGl:vendor"]).toBe("AMD");
 });
+
+test("firefoxLaunchConfig and completeProfileFingerprint keep config.timezone synced with profile.timezone", () => {
+  const drifted: Profile = {
+    ...profile(7, { timezone: "America/Chicago" }),
+    timezone: "America/Los_Angeles",
+    timezoneManual: true,
+  };
+  expect(firefoxLaunchConfig(drifted).timezone).toBe("America/Los_Angeles");
+  expect(completeProfileFingerprint(drifted).firefox!.config.timezone).toBe("America/Los_Angeles");
+
+  const lowercase: Profile = {
+    ...profile(7, { timezone: "America/Chicago" }),
+    timezone: "america/los_angeles",
+    timezoneManual: true,
+  };
+  expect(firefoxLaunchConfig(lowercase).timezone).toBe("America/Los_Angeles");
+  expect(completeProfileFingerprint(lowercase).firefox!.config.timezone).toBe("America/Los_Angeles");
+});

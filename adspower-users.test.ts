@@ -668,3 +668,126 @@ test("user/list reports an empty verdict for a profile with no expectation", asy
   expect(row.fp_verdict).toBe("");
   expect(row.fp_captured_at).toBe("");
 });
+
+test.each([false, true])("user/create applies expanded fingerprint_config fields (Cloud: %s)", async (cloud) => {
+  const { store, launcher } = setup();
+  let cloudProfile: any;
+  let geoipCalls = 0;
+  const countingGeoip = async () => {
+    geoipCalls++;
+    return { json: async () => ({ timezone: "America/New_York", country: "US", status: "success" }) };
+  };
+  const roster = cloud ? {
+    listProfiles: async () => [],
+    createProfile: async (profile: any) => { cloudProfile = profile; return { id: profile.id }; },
+  } : null;
+
+  const res = await handleUserApi(
+    post("/api/v1/user/create", {
+      name: "fp-full",
+      user_proxy_config: { proxy_type: "http", proxy_host: "9.9.9.9", proxy_port: "8000" },
+      fingerprint_config: {
+        screen_resolution: "1440x900",
+        language: ["de-DE", "de"],
+        timezone: "Europe/Berlin",
+        hardware_concurrency: 12,
+        platform_os: "windows",
+        block_media: true,
+      },
+    }),
+    launcher,
+    store,
+    null,
+    countingGeoip,
+    roster,
+  );
+  const body = await res!.json();
+  expect(body.code).toBe(0);
+  // Both timezone and language were explicit, so proxy geoip lookup is skipped.
+  expect(geoipCalls).toBe(0);
+
+  const p = cloud ? cloudProfile : store.getProfile(body.data.id)!;
+  expect(p.screenWidth).toBe(1440);
+  expect(p.screenHeight).toBe(900);
+  expect(p.locale).toBe("de-DE");
+  expect(p.localeManual).toBe(true);
+  expect(p.timezone).toBe("Europe/Berlin");
+  expect(p.timezoneManual).toBe(true);
+  expect(p.hardware).toEqual({ cores: 12 });
+  expect(p.platformOs).toBe("windows");
+  expect(p.blockMedia).toBe(true);
+});
+
+test("user/create accepts single-string language, aliases, auto/empty values, and Firefox timezone sync", async () => {
+  const { store, launcher } = setup();
+  const create = async (body: object) => {
+    const res = await (await handleUserApi(post("/api/v1/user/create", body), launcher, store, null, geoip))!.json();
+    expect(res.code).toBe(0);
+    return store.getProfile(res.data.id)!;
+  };
+
+  const singleLang = await create({
+    name: "single-lang",
+    fingerprint_config: { language: "fr-ca" },
+  });
+  expect(singleLang.locale).toBe("fr-CA");
+  expect(singleLang.localeManual).toBe(true);
+
+  const aliases = await create({
+    name: "aliases",
+    engine: "firefox",
+    user_proxy_config: { proxy_type: "http", proxy_host: "9.9.9.9", proxy_port: "8000" },
+    fingerprint_config: {
+      locale: "ja-JP",
+      timezone: "Asia/Tokyo",
+      cores: "8",
+      os: "linux",
+      blockMedia: true,
+    },
+  });
+  expect(aliases.locale).toBe("ja-JP");
+  expect(aliases.localeManual).toBe(true);
+  expect(aliases.timezone).toBe("Asia/Tokyo");
+  expect(aliases.timezoneManual).toBe(true);
+  expect(aliases.firefox!.config.timezone).toBe("Asia/Tokyo");
+  expect(aliases.hardware).toEqual({ cores: 8 });
+  expect(aliases.platformOs).toBe("linux");
+  expect(aliases.blockMedia).toBe(true);
+
+  const autoValues = await create({
+    name: "auto-values",
+    fingerprint_config: { language: "auto", timezone: "auto" },
+  });
+  expect(autoValues.localeManual).toBeUndefined();
+  expect(autoValues.timezoneManual).toBeUndefined();
+
+  const emptyArray = await create({
+    name: "empty-lang-array",
+    fingerprint_config: { language: [] },
+  });
+  expect(emptyArray.localeManual).toBeUndefined();
+});
+
+test("user/create rejects invalid fingerprint_config values", async () => {
+  const { store, launcher } = setup();
+  const cases: Array<[string, unknown, string]> = [
+    ["non-object", ["en-US"], "fingerprint_config must be an object"],
+    ["bad screen_resolution", { screen_resolution: "not-a-res" }, "invalid resolution"],
+    ["bad language tag", { language: ["not_a_valid_bcp47_tag!!!"] }, "invalid locale"],
+    ["non-string language item", { language: [123] }, "fingerprint_config.language"],
+    ["bad timezone", { timezone: "Mars/Olympus_Mons" }, "invalid timezone"],
+    ["bad hardware_concurrency", { hardware_concurrency: 0 }, "invalid CPU cores"],
+    ["boolean hardware_concurrency", { hardware_concurrency: true }, "invalid CPU cores"],
+    ["bad platform_os", { platform_os: "android" }, "invalid operating system"],
+    ["bad block_media", { block_media: "yes" }, "fingerprint_config.block_media must be a boolean"],
+  ];
+  for (const [label, fingerprint_config, expectedMsg] of cases) {
+    const res = await (await handleUserApi(
+      post("/api/v1/user/create", { name: "invalid", fingerprint_config }),
+      launcher,
+      store,
+    ))!.json();
+    expect(res.code, label).toBe(-1);
+    expect(res.msg, label).toContain(expectedMsg);
+  }
+});

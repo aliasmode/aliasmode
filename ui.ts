@@ -672,11 +672,16 @@ export async function handleUiRequest(
     }
     try {
       if (pathname === "/ui/api/scripts/run") {
-        if (req.method === "GET") return noStoreJson({ ok: true, run: scripts.runner.status() });
+        if (req.method === "GET") {
+          const runId = new URL(req.url).searchParams.get("runId") ?? undefined;
+          return noStoreJson({ ok: true, run: scripts.runner.status(runId), runs: scripts.runner.listRuns() });
+        }
         if (req.method === "POST") return noStoreJson({ ok: true, run: scripts.runner.start(await req.json()) });
       }
       if (pathname === "/ui/api/scripts/stop" && req.method === "POST") {
-        return noStoreJson({ ok: true, run: await scripts.runner.stop() });
+        const body = await req.json().catch(() => ({})) as { runId?: unknown };
+        const runId = typeof body?.runId === "string" && body.runId ? body.runId : undefined;
+        return noStoreJson({ ok: true, run: await scripts.runner.stop(runId), runs: scripts.runner.listRuns() });
       }
       if (pathname === "/ui/api/scripts/schedules" || pathname.startsWith("/ui/api/scripts/schedules/") || pathname.startsWith("/ui/api/scripts/on-open/")) {
         const scheduler = scripts.scheduler;

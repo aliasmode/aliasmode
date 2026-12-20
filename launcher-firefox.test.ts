@@ -218,6 +218,21 @@ test("a proxied Firefox launch saves the proxy exit's timezone in its config, an
   }
 });
 
+test("a manual Firefox timezone stays across launch even if firefox.config.timezone drifted", async () => {
+  const f = fixture();
+  const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
+  const firefox = { ...f.profile.firefox!, config: { ...f.profile.firefox!.config, timezone: "America/Chicago" } };
+  f.store.upsertProfile({ ...f.profile, proxy, timezone: "America/Los_Angeles", timezoneManual: true, firefox });
+  const launcher = new Launcher({
+    ...f.options,
+    lookupExitLocation: async () => ({ timezone: "America/Chicago", country: "US", ip: "45.58.227.192" }),
+  });
+  await launcher.start(f.profile.id);
+  expect(f.store.getProfile(f.profile.id)!.timezone).toBe("America/Los_Angeles");
+  expect(f.config()).toMatchObject({ timezone: "America/Los_Angeles" });
+  expect(await launcher.stop(f.profile.id)).toBe(true);
+});
+
 test("a proxied Firefox launch moves the default language to the proxy exit's, and keeps a typed language or the saved one without an answer", async () => {
   const paris = { timezone: "Europe/Paris", country: "FR", ip: "203.0.113.7" };
   const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };

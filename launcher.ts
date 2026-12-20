@@ -35,7 +35,7 @@ import type { CookieRecord, LaunchInfo, LaunchPersona, Profile, ProxySpec } from
 import { cookiesForEngine } from "./parse.ts";
 import type { ProfileStore } from "./store.ts";
 import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type ProfileGeolocation } from "./geoip.ts";
-import { localeAfterProxyExit } from "./profile-locale.ts";
+import { canonicalTimezone, localeAfterProxyExit } from "./profile-locale.ts";
 import type { AutofillBridge } from "./autofill-bridge.ts";
 import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-extension.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
@@ -1524,6 +1524,8 @@ export class Launcher {
     // that drew a small seed resolution (e.g. 1366 -> 683px) from opening as an unusable sliver.
     // Chromium 155 on a scaled Windows display measures both in CSS pixels; see pageScreen.
     const screen = this.pageScreen(profile);
+    const timezone = canonicalTimezone(profile.timezone);
+    const fingerprintProfile = timezone !== screen.timezone ? { ...screen, timezone } : screen;
     const [winW, winH] = launchWindowSize(screen.screenWidth, screen.screenHeight, this.windowWidthScale, this.windowHeightScale);
     const args = [
       `--remote-debugging-port=${port}`,
@@ -1546,7 +1548,7 @@ export class Launcher {
       // and across thousands of Cloud profiles that reached 166 GB on one operator's
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
-      ...deriveFingerprintFlags(screen, undefined, softwareHost),
+      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost),
       // On a computer that draws in software, the profile's Windows text bucket (real-variation.ts).
       ...(softwareHost && this.hostPlatform === "win32" ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : []),
       // Only profiles made with the engine's second media device table; the rest keep their devices.
@@ -2191,20 +2193,22 @@ export class Launcher {
     const proxy = profile.proxy;
     const lookupExit = () => proxy && this.lookupExitLocationFn ? this.lookupExitLocationFn(proxy).catch(() => null) : Promise.resolve(null);
     let exit = await lookupExit();
+    const savedTimezone = canonicalTimezone(profile.timezone);
     const needsExitIp = !!proxy && (profile.engine === "firefox" || this.chromiumWebRtcIp(profile));
-    const needsExitTimezone = !!proxy && !!this.lookupExitLocationFn && !profile.timezoneManual && (!profile.timezone || profile.timezone === this.hostTimezone);
+    const needsExitTimezone = !!proxy && !!this.lookupExitLocationFn && !profile.timezoneManual && (!savedTimezone || savedTimezone === canonicalTimezone(this.hostTimezone));
     // Without the exit IP, WebRTC behind the proxy finds no address at all, which a real browser
     // never shows, and a timezone that is still this computer's would show next to the proxy's IP.
     // A slow lookup gets more time through the proxy; a failed one is asked again after a minute.
     if ((needsExitIp && !exit?.ip) || (needsExitTimezone && !exit?.timezone)) exit = await lookupExit();
-    if (exit?.timezone && exit.timezone !== profile.timezone && !profile.timezoneManual) {
+    const exitTimezone = exit?.timezone ? canonicalTimezone(exit.timezone) : "";
+    if (exitTimezone && exitTimezone !== savedTimezone && !profile.timezoneManual) {
       const unchanged = this.requireUnchangedProfile(profileId, profileSnapshot, "proxy exit lookup");
-      const updated = { ...unchanged, timezone: exit.timezone, locale: localeAfterProxyExit(unchanged, exit) };
+      const updated = { ...unchanged, timezone: exitTimezone, locale: localeAfterProxyExit(unchanged, { ...exit!, timezone: exitTimezone }) };
       syncFirefoxTimezone(updated);
       this.store.upsertProfile(updated);
       profile = this.store.getProfile(profileId)!;
       profileSnapshot = JSON.stringify(profile);
-      this.log(`profile ${profileId} timezone set to ${exit.timezone}${profile.locale !== unchanged.locale ? ` and language to ${profile.locale}` : ""} from its proxy exit`);
+      this.log(`profile ${profileId} timezone set to ${exitTimezone}${profile.locale !== unchanged.locale ? ` and language to ${profile.locale}` : ""} from its proxy exit`);
     }
     // Still no answer: the browser opens, and the user is told.
     if (needsExitTimezone && !exit?.timezone) this.startWarnings.set(profileId, PROXY_TIMEZONE_WARNING);

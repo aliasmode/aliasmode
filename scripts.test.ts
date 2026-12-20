@@ -529,21 +529,133 @@ test("saved login fields require opt-in and never enter status or cached scripts
   expect(JSON.stringify(await h.library.get(script.id))).not.toContain("test-password");
 });
 
-test("Stop kills active work before close, cancels remaining profiles, and rejects overlapping runs", async () => {
-  let started!: () => void;
-  const ready = new Promise<void>((resolve) => { started = resolve; });
-  const h = harness(async ({ signal }) => {
-    started();
-    await new Promise<void>((_, reject) => signal.addEventListener("abort", () => { h.events.push("terminated"); reject(new Error("stopped")); }, { once: true }));
+test("Stop kills active work before close, cancels remaining profiles, and can target one concurrent run", async () => {
+  const gates = new Map<string, () => void>();
+  const h = harness(async ({ input: data, signal }) => {
+    const gate = Promise.withResolvers<void>();
+    gates.set(data.profile.id, gate.resolve);
+    const abort = () => { h.events.push(`terminated:${data.profile.id}`); gate.reject(new Error("stopped")); };
+    signal.addEventListener("abort", abort, { once: true });
+    try { await gate.promise; } finally { signal.removeEventListener("abort", abort); }
   });
   const script = await h.library.save(input);
-  const request = { scriptId: script.id, profileIds: ["a", "b"], inputs: {}, useCredentials: false, concurrency: 1 };
-  h.supervisor.start(request);
-  await ready;
-  expect(() => h.supervisor.start(request)).toThrow("already running");
-  await h.supervisor.stop();
-  expect(h.events).toEqual(["open:a", "terminated", "close:a"]);
-  expect(h.supervisor.status()?.profiles.map((p) => p.status)).toEqual(["cancelled", "cancelled"]);
+  const run1 = h.supervisor.start({ scriptId: script.id, profileIds: ["a", "b"], inputs: {}, useCredentials: false, concurrency: 1 });
+  const run2 = h.supervisor.start({ scriptId: script.id, profileIds: ["c"], inputs: {}, useCredentials: false, concurrency: 1 });
+  await until(() => gates.has("a") && gates.has("c"));
+  expect(h.supervisor.activeRuns().map((r) => r.id).sort()).toEqual([run1.id, run2.id].sort());
+
+  const stopped = await h.supervisor.stop(run1.id);
+  expect(stopped?.status).toBe("finished");
+  expect(stopped?.profiles.map((p) => p.status)).toEqual(["cancelled", "cancelled"]);
+  expect(h.events).toContain("terminated:a");
+  expect(h.events).toContain("close:a");
+  expect(h.events).not.toContain("open:b");
+  // The other concurrent run stays running until finished on its own.
+  expect(h.supervisor.getRun(run2.id)?.status).toBe("running");
+  gates.get("c")!();
+  await h.supervisor.settled(run2.id);
+  expect(h.supervisor.getRun(run2.id)?.profiles[0]?.status).toBe("succeeded");
+});
+
+test("multiple runs on disjoint profiles execute concurrently with isolated logs and status", async () => {
+  const waiting = new Map<string, () => void>();
+  const h = harness(async ({ input: data, logFd, signal }) => {
+    writeFileSync(logFd, `running:${data.profile.id}\n`);
+    const gate = Promise.withResolvers<void>();
+    waiting.set(data.profile.id, gate.resolve);
+    signal.addEventListener("abort", () => gate.resolve(), { once: true });
+    await gate.promise;
+  });
+  const scriptA = await h.library.save({ ...input, name: "Script A" });
+  const scriptB = await h.library.save({ ...input, name: "Script B" });
+  const runA = h.supervisor.start({ scriptId: scriptA.id, profileIds: ["a"], inputs: {}, useCredentials: false });
+  const runB = h.supervisor.start({ scriptId: scriptB.id, profileIds: ["b"], inputs: {}, useCredentials: false });
+  await until(() => waiting.has("a") && waiting.has("b"));
+  expect(h.supervisor.activeRuns()).toHaveLength(2);
+  expect(h.supervisor.usesProfile("a")).toBe(true);
+  expect(h.supervisor.usesProfile("b")).toBe(true);
+  expect(h.supervisor.usesProfile("c")).toBe(false);
+
+  waiting.get("a")!();
+  await h.supervisor.settled(runA.id);
+  expect(h.supervisor.getRun(runA.id)?.status).toBe("finished");
+  expect(h.supervisor.getRun(runB.id)?.status).toBe("running");
+  expect(h.supervisor.usesProfile("a")).toBe(false);
+  expect(h.supervisor.usesProfile("b")).toBe(true);
+
+  waiting.get("b")!();
+  await h.supervisor.settled();
+  expect(h.supervisor.activeRuns()).toEqual([]);
+  expect(h.supervisor.log(runA.id, 0).text).toContain("running:a");
+  expect(h.supervisor.log(runA.id, 0).text).not.toContain("running:b");
+  expect(h.supervisor.log(runB.id, 0).text).toContain("running:b");
+  expect(h.supervisor.log(runB.id, 0).text).not.toContain("running:a");
+});
+
+test("concurrent runs serialize overlapping profiles without blocking unrelated profiles", async () => {
+  const timeline: string[] = [];
+  const gates = new Map<string, () => void>();
+  let seq = 0;
+  const h = harness(async ({ input: data, signal }) => {
+    const tag = `${data.profile.id}#${++seq}`;
+    timeline.push(`start:${tag}`);
+    const gate = Promise.withResolvers<void>();
+    gates.set(tag, gate.resolve);
+    signal.addEventListener("abort", () => gate.resolve(), { once: true });
+    await gate.promise;
+    timeline.push(`end:${tag}`);
+  });
+  const script = await h.library.save(input);
+  const run1 = h.supervisor.start({ scriptId: script.id, profileIds: ["a"], inputs: {}, useCredentials: false, concurrency: 1 });
+  await until(() => gates.has("a#1"));
+
+  // run2 asks for ["a", "b"] with concurrency 1 while run1 holds "a": "b" runs immediately without waiting for "a".
+  const run2 = h.supervisor.start({ scriptId: script.id, profileIds: ["a", "b"], inputs: {}, useCredentials: false, concurrency: 1 });
+  await until(() => gates.has("b#2"));
+  expect(h.supervisor.getRun(run2.id)?.profiles).toMatchObject([
+    { id: "a", status: "queued" },
+    { id: "b", status: "running" },
+  ]);
+
+  // Finish "b" in run2; "a" in run2 must stay queued until run1 finishes AND closes "a".
+  gates.get("b#2")!();
+  await until(() => h.supervisor.getRun(run2.id)?.profiles[1]?.status === "succeeded");
+  await Bun.sleep(15);
+  expect(h.supervisor.getRun(run2.id)?.profiles[0]?.status).toBe("queued");
+
+  // Finish "a" in run1; run2 now acquires "a" after run1's close:a.
+  gates.get("a#1")!();
+  await until(() => gates.has("a#3"));
+  expect(h.events.slice(0, 5)).toEqual(["open:a", "open:b", "close:b", "close:a", "open:a"]);
+  gates.get("a#3")!();
+  await h.supervisor.settled();
+  expect(h.supervisor.getRun(run1.id)?.profiles[0]?.status).toBe("succeeded");
+  expect(h.supervisor.getRun(run2.id)?.profiles.map((p) => p.status)).toEqual(["succeeded", "succeeded"]);
+});
+
+test("stopping a run waiting on a busy profile cancels it immediately without affecting the holder", async () => {
+  const hold = Promise.withResolvers<void>();
+  let running = false;
+  const h = harness(async ({ signal }) => {
+    running = true;
+    signal.addEventListener("abort", () => hold.resolve(), { once: true });
+    await hold.promise;
+  });
+  const script = await h.library.save(input);
+  const run1 = h.supervisor.start({ scriptId: script.id, profileIds: ["a"], inputs: {}, useCredentials: false });
+  await until(() => running);
+  const run2 = h.supervisor.start({ scriptId: script.id, profileIds: ["a"], inputs: {}, useCredentials: false });
+  await Bun.sleep(10);
+  expect(h.supervisor.getRun(run2.id)?.profiles[0]?.status).toBe("queued");
+
+  await h.supervisor.stop(run2.id);
+  expect(h.supervisor.getRun(run2.id)?.status).toBe("finished");
+  expect(h.supervisor.getRun(run2.id)?.profiles[0]?.status).toBe("cancelled");
+  expect(h.supervisor.getRun(run1.id)?.status).toBe("running");
+
+  hold.resolve();
+  await h.supervisor.settled();
+  expect(h.supervisor.getRun(run1.id)?.profiles[0]?.status).toBe("succeeded");
 });
 
 test("a profile failure does not retry or skip the remaining selected profiles", async () => {
@@ -819,15 +931,22 @@ test("agent control lists, runs, follows and stops library scripts", async () =>
   expect((await call("scripts.stop")).run.status).toBe("finished");
 });
 
-test("agent control reports a busy runner and missing script support", async () => {
-  const release = Promise.withResolvers<void>();
-  const h = harness(async () => { await release.promise; });
+test("agent control supports concurrent runs and reports missing script support", async () => {
+  const gates = new Map<string, () => void>();
+  const h = harness(async ({ input: data }) => {
+    const gate = Promise.withResolvers<void>();
+    gates.set(data.profile.id, gate.resolve);
+    await gate.promise;
+  });
   const script = await h.library.save(input);
   const session = new AgentControlSession({ scripts: { library: h.library, runner: h.supervisor } } as any);
-  const run = () => session.enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.run", params: { scriptId: script.id, profileIds: ["a"] } }));
-  expect((await run()).ok).toBe(true);
-  expect(await run()).toMatchObject({ ok: false, error: { message: "A script is already running" } });
-  release.resolve();
+  const run = (profileIds: string[]) => session.enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.run", params: { scriptId: script.id, profileIds } }));
+  expect((await run(["a"])).ok).toBe(true);
+  expect((await run(["b"])).ok).toBe(true);
+  await until(() => gates.has("a") && gates.has("b"));
+  expect(h.supervisor.activeRuns()).toHaveLength(2);
+  gates.get("a")!();
+  gates.get("b")!();
   await h.supervisor.settled();
   const bare = await new AgentControlSession({} as any).enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.list" }));
   expect(bare).toMatchObject({ ok: false, error: { code: "scripts_unavailable" } });
@@ -1018,4 +1137,40 @@ test("opening a profile from the dashboard queues its run-on-open script", async
   const response = await handleUiRequest(new Request("http://127.0.0.1/ui/api/profiles/p1/open", { method: "POST" }), launcher, store, null, options);
   expect(response?.status).toBe(200);
   expect(queued).toEqual(["p1"]);
+});
+
+test("due schedules on different profiles execute concurrently through ScriptSupervisor with per-job concurrency", async () => {
+  const waiting = new Map<string, () => void>();
+  const h = harness(async ({ input: data, signal }) => {
+    const gate = Promise.withResolvers<void>();
+    waiting.set(data.profile.id, gate.resolve);
+    signal.addEventListener("abort", () => gate.resolve(), { once: true });
+    await gate.promise;
+  }, { profileIds: ["a", "b", "c", "d"] });
+  const scriptA = await h.library.save({ ...input, name: "Job A" });
+  const scriptB = await h.library.save({ ...input, name: "Job B" });
+  let now = Date.now();
+  const scheduler = new Scheduler({ root: h.directory, runner: h.supervisor, scope: () => h.library.scope(), now: () => now });
+  scheduler.save({ scriptId: scriptA.id, profileIds: ["a", "b"], inputs: {}, everyHours: 1, concurrency: 2 });
+  scheduler.save({ scriptId: scriptB.id, profileIds: ["c", "d"], inputs: {}, everyHours: 1, concurrency: 1 });
+  now += 3_600_000;
+
+  const ticking = scheduler.tick();
+  // Job A opens "a" and "b" concurrently (concurrency 2) while Job B opens "c" concurrently (concurrency 1).
+  await until(() => waiting.has("a") && waiting.has("b") && waiting.has("c"));
+  expect(waiting.has("d")).toBe(false);
+  expect(h.supervisor.activeRuns()).toHaveLength(2);
+
+  waiting.get("c")!();
+  await until(() => waiting.has("d"));
+  waiting.get("a")!();
+  waiting.get("b")!();
+  waiting.get("d")!();
+  await ticking;
+
+  expect(h.supervisor.activeRuns()).toEqual([]);
+  const history = scheduler.list().history;
+  expect(history).toHaveLength(2);
+  expect(history.every((entry) => entry.status === "succeeded")).toBe(true);
+  expect(new Set(history.map((entry) => entry.runId)).size).toBe(2);
 });

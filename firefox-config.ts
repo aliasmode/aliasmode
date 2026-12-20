@@ -12,7 +12,7 @@ import { availableParallelism } from "node:os";
 import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, ProfileEngine } from "./types.ts";
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
-import { localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
+import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
 import type { ProfileGeolocation } from "./geoip.ts";
 
@@ -325,6 +325,10 @@ export function firefoxLaunchConfig(
   closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform), softwareHost = false,
 ): Record<string, JsonValue> {
   const config = { ...profile.firefox!.config };
+  // Keep the launched timezone authoritative with profile.timezone even if an update wrote
+  // profiles.timezone without calling syncFirefoxTimezone (e.g. store.setTimezone / Cloud restore).
+  if (profile.timezone) config.timezone = canonicalTimezone(profile.timezone);
+  else if (typeof config.timezone === "string" && config.timezone.trim()) config.timezone = canonicalTimezone(config.timezone);
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
   // The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). An engine
   // without the key ignores it; it is a launch value of this run and never stored.
@@ -726,6 +730,7 @@ export function completeProfileFingerprint(profile: Profile): Profile {
 
   profile = updateFirefoxRuntime(profile);
   const config = { ...profile.firefox!.config };
+  if (profile.timezone) config.timezone = canonicalTimezone(profile.timezone);
   const tag = new Intl.Locale(locale);
   const previousLocale = configuredFirefoxLocale(config);
   config["locale:language"] = tag.language;
@@ -751,9 +756,10 @@ export function syncFirefoxTimezone(profile: Profile): void {
   if (profile.engine !== "firefox") return;
   if (!profile.firefox) throw new Error("Firefox profile is missing its saved configuration");
   const { timezone: _timezone, ...config } = profile.firefox.config;
+  const timezone = canonicalTimezone(profile.timezone);
   profile.firefox = {
     ...profile.firefox,
-    config: { ...config, ...(profile.timezone ? { timezone: profile.timezone } : {}) },
+    config: { ...config, ...(timezone ? { timezone } : {}) },
   };
 }
 

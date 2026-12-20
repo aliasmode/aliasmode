@@ -983,7 +983,7 @@ export async function updateProfile(id: string, set: Record<string, unknown>, ex
   return { ...body, status: r.status };
 }
 
-export async function refreshProfileTimezone(id: string): Promise<{ timezone: string; locale: string }> {
+export async function refreshProfileTimezone(id: string): Promise<{ timezone: string; locale: string; restartRequired?: boolean }> {
   const path = `/ui/api/profiles/${encodeURIComponent(id)}/timezone`;
   const response = await fetch(path, {
     method: "POST",
@@ -994,7 +994,11 @@ export async function refreshProfileTimezone(id: string): Promise<{ timezone: st
   if (!response.ok || body.ok !== true || typeof body.timezone !== "string") {
     throw new Error(body.error || "timezone lookup failed");
   }
-  return { timezone: body.timezone, locale: typeof body.locale === "string" ? body.locale : "" };
+  return {
+    timezone: body.timezone,
+    locale: typeof body.locale === "string" ? body.locale : "",
+    ...(body.restartRequired ? { restartRequired: true } : {}),
+  };
 }
 
 export async function convertMobileProfile(id: string): Promise<any> {
@@ -1226,15 +1230,21 @@ export async function fetchScriptRun(): Promise<ScriptRun | null> {
   return body.run === null ? null : body.run as ScriptRun;
 }
 
+export async function fetchScriptRuns(): Promise<ScriptRun[]> {
+  const body = await scriptRequest("/ui/api/scripts/run");
+  if (Array.isArray(body.runs)) return body.runs as ScriptRun[];
+  return body.run === null ? [] : [body.run as ScriptRun];
+}
+
 export async function startScriptRun(input: { scriptId: string; profileIds: string[]; inputs: object; useCredentials: boolean; headless?: boolean; concurrency?: number }): Promise<ScriptRun> {
   return (await scriptRequest("/ui/api/scripts/run", { method: "POST", body: JSON.stringify(input) })).run as ScriptRun;
 }
 
-export async function stopScriptRun(): Promise<ScriptRun> {
-  return (await scriptRequest("/ui/api/scripts/stop", { method: "POST", body: "{}" })).run as ScriptRun;
+export async function stopScriptRun(runId?: string): Promise<ScriptRun> {
+  return (await scriptRequest("/ui/api/scripts/stop", { method: "POST", body: JSON.stringify(runId ? { runId } : {}) })).run as ScriptRun;
 }
 
-export type ScheduleJobInput = Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "everyHours" | "dailyAt" | "enabled">;
+export type ScheduleJobInput = Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "concurrency" | "everyHours" | "dailyAt" | "enabled">;
 
 export async function fetchSchedules(): Promise<ScheduleState> {
   const { ok: _ok, ...state } = await scriptRequest("/ui/api/scripts/schedules");

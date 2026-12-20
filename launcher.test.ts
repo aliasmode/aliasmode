@@ -5810,6 +5810,33 @@ test("every proxied Chromium launch takes the proxy exit's timezone, and no answ
   }
 });
 
+test("a manual non-canonical timezone launches Chromium with canonical IANA casing", async () => {
+  const store = new ProfileStore(":memory:");
+  const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
+  const profile = {
+    ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false),
+    proxy,
+    timezone: "america/los_angeles",
+    timezoneManual: true,
+  };
+  store.upsertProfile(profile);
+  const spawnedArgs: string[][] = [];
+  const launcher = newLauncher(store, fleet(), spawnedArgs, undefined, undefined, {
+    hostPlatform: "darwin",
+    hostArch: "arm64",
+    chromiumRuntimeRoot: "/fake/runtimes",
+    ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
+    chromiumSandboxBlocked: () => false,
+    captureFingerprint: async () => null,
+    lookupExitLocation: async () => ({ timezone: "America/Chicago", country: "US", ip: "45.58.227.192" }),
+  });
+  await launcher.start(profile.id);
+  expect(spawnedArgs[0]!.filter((arg) => arg.startsWith("--fingerprint-timezone="))).toEqual(["--fingerprint-timezone=America/Los_Angeles"]);
+  expect(store.getProfile(profile.id)!.timezone).toBe("america/los_angeles");
+  await launcher.stop(profile.id);
+  store.close();
+});
+
 test("a proxied Chromium launch moves the default language to the proxy exit's, and keeps a typed language or the saved one without an answer", async () => {
   const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
   const launch = async (locale: string, exit: ExitLocation | null) => {

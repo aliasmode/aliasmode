@@ -742,8 +742,17 @@ export function ProxiesPage({ groups, folders = [], onChanged, active, profilesW
             onChange={(event) => { setAddInput(event.target.value); setError(null); }} /></label>
         <div className="proxy-replace-meta">
           <span className="proxy-count">{t("{count} lines", { count: addInput.split(/\r?\n/).filter((line) => line.trim()).length.toLocaleString() })}</span>
-          <label className={`btn sm proxy-upload${busy ? " disabled" : ""}`}>{t("Upload a file")}<input type="file" hidden accept=".csv,.txt,text/csv,text/plain" disabled={!!busy}
-            onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void file.text().then(setAddInput, () => setError(t("The selected file could not be read."))); }} /></label>
+          <span style={{ display: "inline-flex", gap: 6 }}>
+            <button type="button" className="btn sm" disabled={!!busy} onClick={() => {
+              if (!navigator.clipboard?.readText) { setError(t("Clipboard read is unavailable here. Paste directly into the box instead.")); return; }
+              void navigator.clipboard.readText().then(
+                (text) => { if (!text.trim()) setError(t("Clipboard is empty.")); else { setAddInput(text); setError(null); } },
+                () => setError(t("Clipboard permission denied. Paste directly into the box instead.")),
+              );
+            }}>{t("Paste from clipboard")}</button>
+            <label className={`btn sm proxy-upload${busy ? " disabled" : ""}`}>{t("Upload a file")}<input type="file" hidden accept=".csv,.txt,text/csv,text/plain" disabled={!!busy}
+              onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void file.text().then(setAddInput, () => setError(t("The selected file could not be read."))); }} /></label>
+          </span>
         </div>
         {error && <div className="tools-alert" role="alert">{error}</div>}
       </div>

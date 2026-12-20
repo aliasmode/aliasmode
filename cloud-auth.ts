@@ -104,7 +104,7 @@ export class CloudAuthRuntime {
   }
 
   accessToken(): string | undefined {
-    if (!this.accessTokenValue || !this.expiresAtValue || this.expiresAtValue <= this.nowMs()) {
+    if (!this.accessTokenValue || !this.expiresAtValue || this.expiresAtValue - 30_000 <= this.nowMs()) {
       return undefined;
     }
     return this.accessTokenValue;

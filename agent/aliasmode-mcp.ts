@@ -92,31 +92,57 @@ function diagnose(message: string): void {
 }
 
 async function runProcess(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  return await new Promise((resolveCode, reject) => {
-    const child = spawn(command, args, {
-      stdio: ["pipe", "inherit", "inherit"],
-      windowsHide: true,
-      env,
-    });
-    diagnose(`child started pid=${child.pid ?? 0}`);
-    const childInput = child.stdin!;
-    let childInputEnded = false;
-    const endChildInput = (event: string) => {
-      diagnose(`stdin ${event}`);
-      if (childInputEnded) return;
-      childInputEnded = true;
-      childInput.end();
-    };
-    process.stdin.pipe(childInput, { end: false });
-    process.stdin.once("end", () => endChildInput("end"));
-    process.stdin.once("close", () => endChildInput("close"));
-    childInput.once("finish", () => diagnose("child stdin finish"));
-    child.once("error", reject);
-    child.once("exit", (code) => {
-      diagnose(`child exited code=${code ?? 1}`);
-      resolveCode(code ?? 1);
-    });
+  const { promise, resolve: resolveCode, reject } = Promise.withResolvers<number>();
+  const child = spawn(command, args, {
+    stdio: ["pipe", "inherit", "inherit"],
+    windowsHide: true,
+    env,
   });
+  diagnose(`child started pid=${child.pid ?? 0}`);
+  const childInput = child.stdin!;
+  let childInputEnded = false;
+  const endChildInput = (event: string) => {
+    diagnose(`stdin ${event}`);
+    if (childInputEnded) return;
+    childInputEnded = true;
+    try { childInput.end(); } catch {}
+  };
+  const onEnd = () => endChildInput("end");
+  const onClose = () => endChildInput("close");
+  const forwardSigint = () => {
+    diagnose("forwarding SIGINT to child");
+    endChildInput("SIGINT");
+    try { child.kill("SIGINT"); } catch {}
+  };
+  const forwardSigterm = () => {
+    diagnose("forwarding SIGTERM to child");
+    endChildInput("SIGTERM");
+    try { child.kill("SIGTERM"); } catch {}
+  };
+  const cleanup = () => {
+    process.stdin.unpipe(childInput);
+    process.stdin.off("end", onEnd);
+    process.stdin.off("close", onClose);
+    process.off("SIGINT", forwardSigint);
+    process.off("SIGTERM", forwardSigterm);
+  };
+  childInput.on("error", () => {});
+  process.stdin.pipe(childInput, { end: false });
+  process.stdin.once("end", onEnd);
+  process.stdin.once("close", onClose);
+  process.once("SIGINT", forwardSigint);
+  process.once("SIGTERM", forwardSigterm);
+  childInput.once("finish", () => diagnose("child stdin finish"));
+  child.once("error", (error) => {
+    cleanup();
+    reject(error);
+  });
+  child.once("exit", (code, signal) => {
+    cleanup();
+    diagnose(`child exited code=${code ?? 1} signal=${signal ?? "none"}`);
+    resolveCode(code ?? (signal ? 0 : 1));
+  });
+  return promise;
 }
 
 async function serve(): Promise<never> {
