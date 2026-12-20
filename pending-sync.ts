@@ -15,6 +15,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -710,6 +711,13 @@ function queueHasEncryptedState(path: string): boolean {
   }
 }
 
+function setAsideUnreadableQueue(path: string): void {
+  const aside = `${path}.unreadable-${Date.now()}`;
+  for (const suffix of ["", "-wal", "-shm"]) {
+    if (existsSync(path + suffix)) renameSync(path + suffix, aside + suffix);
+  }
+}
+
 function decodeQueueKey(encodedKey: string): Buffer {
   if (!/^[A-Za-z0-9+/]{43}=$/.test(encodedKey)) {
     throw new Error("pending sync encryption key must be base64-encoded AES-256 key material");
@@ -808,7 +816,10 @@ export class PendingSyncRuntime {
     }
     const selectedKey = storedKey ?? encodedKey;
     if (!selectedKey && queueStateExists(this.path) && queueHasEncryptedState(this.path)) {
-      throw new Error("an existing pending queue requires its stored encryption key");
+      // The desktop app keeps this key in the OS credential store, apart from the data folder.
+      // A data folder copied to another machine or account arrives without it. The queue can
+      // never be read again, so keep it aside and start a new one instead of blocking sign-in.
+      setAsideUnreadableQueue(this.path);
     }
 
     const key = selectedKey ? decodeQueueKey(selectedKey) : randomBytes(32);
