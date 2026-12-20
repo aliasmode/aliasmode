@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "./i18n.tsx";
-import { OfficialBadge, RunOnOpenField, ScriptAiCard, ScriptRunPanel, ScriptsPage, fixScriptPrompt } from "./scripts.tsx";
+import { ActiveRunsStrip, OfficialBadge, RunOnOpenField, SchedulesPanel, ScriptAiCard, ScriptRunPanel, ScriptsPage, fixScriptPrompt } from "./scripts.tsx";
+import type { ScriptRun } from "../scripts.ts";
 
 test("script run panel defaults to 10 parallel browsers without an upper limit", () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -77,4 +78,88 @@ test("official public scripts get a badge with a check icon", () => {
   const badge = renderToStaticMarkup(<I18nProvider><OfficialBadge /></I18nProvider>);
   expect(badge).toContain("Official");
   expect(badge).toContain("<svg");
+});
+
+test("schedules panel exposes parallel browsers concurrency in the form and schedule list", () => {
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <SchedulesPanel
+        scripts={[{ id: "s1", name: "Warm up", description: "", language: "javascript", revision: 1, createdAt: "", updatedAt: "" }]}
+        profiles={[]}
+        onAskAgent={() => {}}
+        initialForm={{
+          name: "Morning",
+          scriptId: "s1",
+          profileIds: ["p1", "p2"],
+          inputs: "{}",
+          useCredentials: false,
+          headless: false,
+          concurrency: "3",
+          mode: "every",
+          hours: "6",
+          dailyAt: "09:00",
+          enabled: true,
+        }}
+        initialState={{
+          jobs: [{
+            id: "j1",
+            name: "Morning",
+            scriptId: "s1",
+            profileIds: ["p1", "p2", "p3"],
+            inputs: {},
+            useCredentials: false,
+            concurrency: 3,
+            everyHours: 6,
+            enabled: true,
+            nextRun: Date.now() + 60_000,
+          }],
+          history: [],
+          onOpen: {},
+        }}
+      />
+    </I18nProvider>,
+  );
+  expect(html).toContain("Parallel browsers");
+  expect(html).toMatch(/aria-label="Parallel browsers"[^>]*value="3"|value="3"[^>]*aria-label="Parallel browsers"/);
+  expect(html).toContain("3 parallel");
+});
+
+test("active runs strip and script run panel show multiple concurrent runs with individual stop and stop all", () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true, value: { __TAURI_INTERNALS__: { invoke: async () => "test-capability" } },
+  });
+  const runs: ScriptRun[] = [
+    { id: "r1", scriptId: "s1", scriptName: "Check inbox", useCredentials: false, status: "running", profiles: [{ id: "p1", name: "P1", status: "running" }] },
+    { id: "r2", scriptId: "s2", scriptName: "Post feed", useCredentials: false, status: "running", profiles: [{ id: "p2", name: "P2", status: "running" }, { id: "p3", name: "P3", status: "queued" }] },
+  ];
+  try {
+    const strip = renderToStaticMarkup(
+      <I18nProvider>
+        <ActiveRunsStrip runs={runs} busy={false} onViewRun={() => {}} onStopRun={() => {}} onStopAll={() => {}} />
+      </I18nProvider>,
+    );
+    expect(strip).toContain("2 scripts running");
+    expect(strip).toContain("Check inbox");
+    expect(strip).toContain("Post feed");
+    expect(strip).toContain("Stop all");
+
+    const panel = renderToStaticMarkup(
+      <I18nProvider>
+        <ScriptRunPanel open selectedProfiles={[]} onClose={() => {}} initialRuns={runs} />
+      </I18nProvider>,
+    );
+    expect(panel).toContain('role="tablist"');
+    expect(panel).toContain("Check inbox");
+    expect(panel).toContain("Post feed");
+    // Launch controls remain enabled even while multiple scripts are active.
+    const concurrencyField = panel.match(/<input[^>]*type="number"[^>]*>/)?.[0];
+    expect(concurrencyField).toBeDefined();
+    expect(concurrencyField).not.toContain("disabled=");
+    expect(panel).toContain("Stop all");
+    expect(panel).toContain("Run script");
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
 });

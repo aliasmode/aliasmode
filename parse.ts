@@ -261,11 +261,10 @@ export function parseStrictTimezone(value: unknown): string {
   const timezone = parseTimezone(value);
   if (!timezone) throw new Error("invalid timezone: expected an IANA timezone such as Europe/Paris");
   try {
-    new Intl.DateTimeFormat("en", { timeZone: timezone });
+    return new Intl.DateTimeFormat("en", { timeZone: timezone }).resolvedOptions().timeZone;
   } catch {
     throw new Error("invalid timezone: expected an IANA timezone such as Europe/Paris");
   }
-  return timezone;
 }
 
 /** A typed processor count; "" means automatic. */

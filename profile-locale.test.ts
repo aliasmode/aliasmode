@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { localeForCountry, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
+import { canonicalTimezone, localeForCountry, localeForTimezone, localeTimezoneMismatch, normalizeProfileLocale } from "./profile-locale.ts";
 import { completeProfileFingerprint } from "./firefox-config.ts";
 import { buildNewProfile } from "./create.ts";
 import { deriveFingerprintFlags } from "./fingerprint.ts";
@@ -170,4 +170,13 @@ test("legacy Firefox keeps explicit locales and fonts and infers its saved OS", 
   expect(completed.firefox!.config.fonts).toEqual(fonts.mac);
   completed.firefox!.config.fonts = ["Custom Font"];
   expect(completeProfileFingerprint(completed).firefox!.config.fonts).toEqual(["Custom Font"]);
+});
+
+test("timezone helpers canonicalize IANA casing for locale defaults and mismatch detection", () => {
+  expect(canonicalTimezone("america/los_angeles")).toBe("America/Los_Angeles");
+  expect(canonicalTimezone("  europe/paris  ")).toBe("Europe/Paris");
+  expect(canonicalTimezone("")).toBe("");
+  expect(localeForTimezone("america/mexico_city")).toBe("es-MX");
+  expect(localeTimezoneMismatch("fr-FR", "america/los_angeles")).toBe(true);
+  expect(localeTimezoneMismatch("en-US", "america/los_angeles")).toBe(false);
 });

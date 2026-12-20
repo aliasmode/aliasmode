@@ -691,3 +691,25 @@ test("resetIdentity clears the saved session and cookies and keeps the account f
   expect(reset).toMatchObject({ name: saved.name, group: saved.group, password: saved.password, twofa: saved.twofa, proxy: saved.proxy, tags: ["t"], extensions: ["ext"] });
   store.close();
 });
+
+test("store persists cloudVersion in roster fields and clears displayScale and identity on authoritative restores", () => {
+  const store = memStore();
+  const base = parseExport(SAMPLE).profiles[0]!;
+  store.upsertProfile({
+    ...base,
+    chromiumRuntime: "aliasmode",
+    displayScale: 1.5,
+    identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" }, mediaCatalogue: 2 },
+  });
+  store.setCloudVersion(base.id, 4);
+  expect(store.listRosterFields().get(base.id)?.cloudVersion).toBe(4);
+
+  store.setDisplayScale(base.id, undefined);
+  store.setIdentity(base.id, undefined);
+  store.setCloudVersion(base.id, 5);
+  const reloaded = store.getProfile(base.id)!;
+  expect(reloaded.displayScale).toBeUndefined();
+  expect(reloaded.identity).toBeUndefined();
+  expect(store.listRosterFields().get(base.id)?.cloudVersion).toBe(5);
+  store.close();
+});

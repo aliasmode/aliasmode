@@ -500,3 +500,33 @@ test("Cloud client compresses large uploads and gives them the session upload ti
   expect(sent[0]!.body).toEqual({ expectedVersion: 4, payload: large });
   expect(sent[1]!.body).toEqual({ expectedVersion: 4, payload });
 });
+
+test("Cloud client profile writes invalidate the cached roster ETag", async () => {
+  const etags: Array<string | null> = [];
+  const cloud = client(async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/v1/profiles" && (!init?.method || init.method === "GET")) {
+      etags.push(new Headers(init?.headers).get("if-none-match"));
+      return Response.json({ ok: true, profiles: [] }, { headers: { etag: `"roster-${etags.length}"` } });
+    }
+    if (path === "/v1/profiles" && init?.method === "POST") {
+      return Response.json({ ok: true, profile: { id: "profile1", version: 1 }, payloadDigest: "d" }, { status: 201 });
+    }
+    if (path === "/v1/profiles/profile1" && init?.method === "PATCH") {
+      return Response.json({ ok: true, profile: { id: "profile1", version: 2 }, payloadDigest: "d2" });
+    }
+    if (path === "/v1/open-sessions/reg-1/close") {
+      return Response.json({ ok: true, status: "accepted", version: 3 });
+    }
+    return Response.json({ ok: true });
+  });
+
+  await cloud.listProfiles();
+  await cloud.updateProfile("profile1", { expectedVersion: 1, payload });
+  await cloud.listProfiles();
+  await cloud.createProfile({ payload });
+  await cloud.listProfiles();
+  await cloud.closeOpen("reg-1", { expectedVersion: 2, payload });
+  await cloud.listProfiles();
+  expect(etags).toEqual([null, null, null, null]);
+});

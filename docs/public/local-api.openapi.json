@@ -693,7 +693,7 @@
           "user"
         ],
         "summary": "Create a profile",
-        "description": "Creates an AliasMode profile from an AdsPower-shaped payload. A blank `name` is replaced by the generated profile id. `group_id` `\"0\"` means ungrouped. `fingerprint_config.screen_resolution` uses AdsPower's `WIDTH_HEIGHT` form; omit it for a realistic random resolution. Unless `engine` or `chromium_runtime` names another browser, the new profile is a Chromium profile on every computer, because most clients of this API use the CDP WebSocket from `browserStart`: AliasMode Chromium on Windows and the Chromium 155 beta on macOS and Linux. The dashboard, CLI, and MCP tools create AliasMode Firefox profiles on macOS and Linux instead. When a proxy is given, the browser timezone is matched to the proxy's location on a best-effort basis. Fails with `invalid JSON body` or the validation error.",
+        "description": "Creates an AliasMode profile from an AdsPower-shaped payload. A blank `name` is replaced by the generated profile id. `group_id` `\"0\"` means ungrouped. `fingerprint_config` accepts optional overrides for `screen_resolution`, `language` (or `locale`), `timezone`, `hardware_concurrency` (or `cores`), `platform_os` (or `os`), and `block_media` (or `blockMedia`); omitted fields use automatic realistic defaults. Unless `engine` or `chromium_runtime` names another browser, the new profile is a Chromium profile on every computer, because most clients of this API use the CDP WebSocket from `browserStart`: AliasMode Chromium on Windows and the Chromium 155 beta on macOS and Linux. The dashboard, CLI, and MCP tools create AliasMode Firefox profiles on macOS and Linux instead. When a proxy is given, the browser timezone and language are matched to the proxy's location on a best-effort basis unless explicitly set in `fingerprint_config`. Fails with `invalid JSON body` or the validation error.",
         "x-aliasmode-version-introduced": "0.1.0-beta.42",
         "requestBody": {
           "required": true,
@@ -719,7 +719,15 @@
                   "proxy_password": "EXAMPLE_PROXY_PASSWORD"
                 },
                 "fingerprint_config": {
-                  "screen_resolution": "1920_1080"
+                  "screen_resolution": "1920_1080",
+                  "language": [
+                    "en-US",
+                    "en"
+                  ],
+                  "timezone": "America/New_York",
+                  "hardware_concurrency": 8,
+                  "platform_os": "windows",
+                  "block_media": false
                 }
               }
             }
@@ -1632,11 +1640,127 @@
       },
       "FingerprintConfig": {
         "type": "object",
+        "description": "Optional fingerprint overrides for profile creation. Omitted, empty, or `\"auto\"` fields use automatic realistic defaults.",
         "properties": {
           "screen_resolution": {
             "type": "string",
-            "pattern": "^[0-9]+_[0-9]+$",
-            "description": "AdsPower form `WIDTH_HEIGHT`, for example `1920_1080`."
+            "pattern": "^[0-9]+[_x*][0-9]+$",
+            "examples": [
+              "1920_1080",
+              "1920x1080"
+            ],
+            "description": "Screen resolution in AdsPower `WIDTH_HEIGHT` form (for example `1920_1080`) or `WIDTHxHEIGHT` (`1920x1080`). Omit for a realistic random resolution."
+          },
+          "language": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "examples": [
+                  [
+                    "en-US",
+                    "en"
+                  ]
+                ]
+              },
+              {
+                "type": "string",
+                "examples": [
+                  "en-US",
+                  "de-DE",
+                  "auto"
+                ]
+              }
+            ],
+            "description": "Browser language as an AdsPower BCP-47 tag array (first entry is used, for example `[\"en-US\", \"en\"]`) or a single BCP-47 tag (for example `\"en-US\"`). An empty array, empty string, or `\"auto\"` leaves language automatic. Explicit values stay pinned when the proxy changes."
+          },
+          "locale": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Alias of `language`."
+          },
+          "timezone": {
+            "type": "string",
+            "examples": [
+              "America/New_York",
+              "Europe/Paris",
+              "auto"
+            ],
+            "description": "Explicit IANA timezone (for example `America/New_York` or `Europe/Paris`). When set, skips proxy geo-IP timezone override and stays pinned when the proxy changes. Empty string or `\"auto\"` follows the proxy or host timezone."
+          },
+          "hardware_concurrency": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            ],
+            "examples": [
+              8
+            ],
+            "description": "Logical CPU core count (`navigator.hardwareConcurrency`), whole number from `1` to `256`."
+          },
+          "cores": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            ],
+            "description": "Alias of `hardware_concurrency`."
+          },
+          "platform_os": {
+            "type": "string",
+            "enum": [
+              "windows",
+              "macos",
+              "linux"
+            ],
+            "examples": [
+              "windows"
+            ],
+            "description": "Operating system persona (`windows`, `macos`, or `linux`). Omit to match the host operating system."
+          },
+          "os": {
+            "type": "string",
+            "enum": [
+              "windows",
+              "macos",
+              "linux"
+            ],
+            "description": "Alias of `platform_os`."
+          },
+          "block_media": {
+            "type": "boolean",
+            "examples": [
+              true
+            ],
+            "description": "When `true`, blocks images and media autoplay to save proxy traffic."
+          },
+          "blockMedia": {
+            "type": "boolean",
+            "description": "Alias of `block_media`."
           }
         }
       },

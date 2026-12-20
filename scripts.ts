@@ -304,8 +304,14 @@ interface ActiveRun {
   secrets: Set<string>;
 }
 
+const MAX_RETAINED_FINISHED_RUNS = 20;
+
 export class ScriptSupervisor {
-  private active?: ActiveRun;
+  private readonly runs = new Map<string, ActiveRun>();
+  private latestRunId?: string;
+  /** Profile IDs currently owned by an executing profile worker across all concurrent runs. */
+  private readonly busyProfiles = new Set<string>();
+  private readonly profileWaiters = new Set<() => void>();
   private closing = false;
   private pauses = 0;
   constructor(private readonly options: AgentControlDeps & {
@@ -319,19 +325,68 @@ export class ScriptSupervisor {
     return () => { this.pauses--; };
   }
 
-  status(): ScriptRun | null {
-    if (!this.active) return null;
+  private currentScope(): string | null {
     try {
-      return this.active.scope === this.options.library.scope() ? structuredClone(this.active.view) : null;
+      return this.options.library.scope();
     } catch (error) {
       if (error instanceof ScriptError && error.status === 401) return null;
       throw error;
     }
   }
 
+  /** Lookup a specific run by id within the current account scope. */
+  getRun(id: string): ScriptRun | null {
+    const scope = this.currentScope();
+    if (!scope) return null;
+    const run = this.runs.get(id);
+    return run && run.scope === scope ? structuredClone(run.view) : null;
+  }
+
+  /** All active (running or stopping) runs in the current account scope, newest first. */
+  activeRuns(): ScriptRun[] {
+    const scope = this.currentScope();
+    if (!scope) return [];
+    const result: ScriptRun[] = [];
+    for (const run of this.runs.values()) {
+      if (run.scope === scope && run.view.status !== "finished") result.push(structuredClone(run.view));
+    }
+    return result.reverse();
+  }
+
+  /** All retained runs (active first, then recently finished) in the current account scope, newest first within each group. */
+  listRuns(): ScriptRun[] {
+    const scope = this.currentScope();
+    if (!scope) return [];
+    const active: ScriptRun[] = [];
+    const finished: ScriptRun[] = [];
+    for (const run of this.runs.values()) {
+      if (run.scope !== scope) continue;
+      if (run.view.status !== "finished") active.push(structuredClone(run.view));
+      else finished.push(structuredClone(run.view));
+    }
+    return [...active.reverse(), ...finished.reverse()];
+  }
+
+  /** Backwards-compatible alias for the latest run (or a specific run by id) in the current account scope. */
+  activeRun(): ScriptRun | null {
+    return this.status();
+  }
+
+  status(id?: string): ScriptRun | null {
+    if (id !== undefined) return this.getRun(id);
+    const scope = this.currentScope();
+    if (!scope) return null;
+    const latest = this.latestRunId ? this.runs.get(this.latestRunId) : undefined;
+    if (latest && latest.scope === scope) return structuredClone(latest.view);
+    let fallback: ActiveRun | undefined;
+    for (const run of this.runs.values()) {
+      if (run.scope === scope) fallback = run;
+    }
+    return fallback ? structuredClone(fallback.view) : null;
+  }
+
   start(request: RunRequest): ScriptRun {
     if (this.closing || this.pauses) throw new ScriptError("Script execution is paused while AliasMode changes accounts or shuts down", 409);
-    if (this.active && this.active.view.status !== "finished") throw new ScriptError("A script is already running", 409);
     if (!request || typeof request.scriptId !== "string" || !request.scriptId
       || !Array.isArray(request.profileIds) || !request.profileIds.length || !request.profileIds.every((id) => typeof id === "string" && id)
       || !request.inputs || typeof request.inputs !== "object" || Array.isArray(request.inputs) || typeof request.useCredentials !== "boolean"
@@ -341,7 +396,7 @@ export class ScriptSupervisor {
     const concurrency = request.concurrency === undefined ? 10 : request.concurrency;
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new ScriptError("Parallel browsers must be a positive whole number");
     const scope = this.options.library.scope();
-    if (this.active) rmSync(this.active.directory, { recursive: true, force: true });
+    this.pruneFinishedRuns();
     mkdirSync(this.options.library.directory, { recursive: true });
     const directory = mkdtempSync(join(this.options.library.directory, "run-"));
     const run: ActiveRun = {
@@ -349,22 +404,40 @@ export class ScriptSupervisor {
       scope, directory, logPath: join(directory, "output.log"), abort: new AbortController(), done: Promise.resolve(), secrets: new Set(),
     };
     writeFileSync(run.logPath, "", { mode: 0o600 });
-    this.active = run;
-    run.done = this.run(run, { ...request, concurrency });
+    this.runs.set(run.view.id, run);
+    this.latestRunId = run.view.id;
+    run.done = this.run(run, { ...request, concurrency }).finally(() => {
+      this.pruneFinishedRuns();
+    });
     return structuredClone(run.view);
   }
 
-  async stop(): Promise<ScriptRun | null> {
-    const run = this.active;
-    if (run && run.view.status !== "finished") {
+  async stop(id?: string): Promise<ScriptRun | null> {
+    if (id !== undefined) {
+      const scope = this.options.library.scope();
+      const run = this.runs.get(id);
+      if (!run || run.scope !== scope) throw new ScriptError("Run not found", 404);
+      if (run.view.status !== "finished") {
+        run.view.status = "stopping";
+        run.abort.abort();
+        await run.done;
+      }
+      return this.getRun(id);
+    }
+    const targets = [...this.runs.values()].filter((run) => run.view.status !== "finished");
+    for (const run of targets) {
       run.view.status = "stopping";
       run.abort.abort();
-      await run.done;
     }
+    await Promise.all(targets.map((run) => run.done));
     return this.status();
   }
 
-  settled(): Promise<void> { return this.active?.done ?? Promise.resolve(); }
+  settled(id?: string): Promise<void> {
+    if (id !== undefined) return this.runs.get(id)?.done ?? Promise.resolve();
+    const pending = [...this.runs.values()].map((run) => run.done);
+    return pending.length ? Promise.all(pending).then(() => undefined) : Promise.resolve();
+  }
 
   /** Up to `length` raw bytes of a run's log from `start`; for finding saved login values around an offset. */
   logBytes(id: string, start: number, length: number): Buffer {
@@ -377,25 +450,61 @@ export class ScriptSupervisor {
 
   /** The saved login values of the run's profiles; empty for an unknown run. */
   secrets(id: string): string[] {
-    return this.active?.view.id === id ? [...this.active.secrets] : [];
+    const run = this.runs.get(id);
+    return run ? [...run.secrets] : [];
   }
 
-  /** True while a run has this profile queued or running, in any account. */
+  /** True while any active run has this profile queued or running, in any account. */
   usesProfile(profileId: string): boolean {
-    const run = this.active?.view;
-    return !!run && run.status !== "finished"
-      && run.profiles.some((item) => item.id === profileId && (item.status === "queued" || item.status === "running"));
+    if (this.busyProfiles.has(profileId)) return true;
+    for (const { view } of this.runs.values()) {
+      if (view.status !== "finished"
+        && view.profiles.some((item) => item.id === profileId && (item.status === "queued" || item.status === "running"))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async shutdown(): Promise<void> {
     this.closing = true;
-    const run = this.active;
-    if (run) { run.abort.abort(); await run.done; rmSync(run.directory, { recursive: true, force: true }); }
+    const all = [...this.runs.values()];
+    for (const run of all) run.abort.abort();
+    await Promise.all(all.map((run) => run.done));
+    for (const run of all) rmSync(run.directory, { recursive: true, force: true });
+  }
+
+  private pruneFinishedRuns(): void {
+    const finished = [...this.runs.values()].filter((run) => run.view.status === "finished" && run.view.id !== this.latestRunId);
+    while (finished.length > MAX_RETAINED_FINISHED_RUNS) {
+      const oldest = finished.shift()!;
+      this.runs.delete(oldest.view.id);
+      rmSync(oldest.directory, { recursive: true, force: true });
+    }
+  }
+
+  private notifyProfileRelease(): void {
+    const waiters = [...this.profileWaiters];
+    this.profileWaiters.clear();
+    for (const wake of waiters) wake();
+  }
+
+  private waitForProfileRelease(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const done = () => {
+      this.profileWaiters.delete(done);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    this.profileWaiters.add(done);
+    signal.addEventListener("abort", done, { once: true });
+    return promise;
   }
 
   private logRun(id: string, offset: number): ActiveRun {
-    const run = this.active;
-    if (!run || run.scope !== this.options.library.scope() || run.view.id !== id) throw new ScriptError("Run not found", 404);
+    const run = this.runs.get(id);
+    if (!run || run.scope !== this.options.library.scope()) throw new ScriptError("Run not found", 404);
     if (!Number.isSafeInteger(offset) || offset < 0) throw new ScriptError("Invalid log offset");
     return run;
   }
@@ -548,9 +657,36 @@ export class ScriptSupervisor {
           await session.disconnect();
         }
       };
-      const profiles = run.view.profiles.values();
+      const pending = [...run.view.profiles];
+      const takeNextProfile = async (): Promise<ScriptRun["profiles"][number] | null> => {
+        while (pending.length > 0) {
+          if (signal.aborted) {
+            for (const item of pending.splice(0)) item.status = "cancelled";
+            return null;
+          }
+          // Pick the first pending profile not currently held by another concurrent run so busy
+          // profiles never block unrelated profiles in the same run.
+          const index = pending.findIndex((item) => !this.busyProfiles.has(item.id));
+          if (index >= 0) {
+            const [item] = pending.splice(index, 1);
+            this.busyProfiles.add(item!.id);
+            return item!;
+          }
+          await this.waitForProfileRelease(signal);
+        }
+        return null;
+      };
       await Promise.all(Array.from({ length: Math.min(request.concurrency, run.view.profiles.length) }, async () => {
-        for (const item of profiles) await runProfile(item);
+        for (;;) {
+          const item = await takeNextProfile();
+          if (!item) return;
+          try {
+            await runProfile(item);
+          } finally {
+            this.busyProfiles.delete(item.id);
+            this.notifyProfileRelease();
+          }
+        }
       }));
     } catch (error) {
       for (const item of run.view.profiles.filter((item) => item.status === "queued")) {

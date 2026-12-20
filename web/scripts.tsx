@@ -8,7 +8,7 @@ import type {
 } from "../contracts/cloud-v1.ts";
 import type { ScriptRun } from "../scripts.ts";
 import type { PythonRuntimeStatus } from "../python-runtime.ts";
-import type { ScheduleState, UiProfile } from "./api.ts";
+import type { ScheduleJobInput, ScheduleState, UiProfile } from "./api.ts";
 import { useTranslation } from "./i18n.tsx";
 import { useConfirm } from "./confirm.tsx";
 import { AGENT_FINISHED_EVENT, Glyph } from "./agent.tsx";
@@ -24,7 +24,6 @@ import {
   fetchScriptLibraryInfo,
   fetchScripts,
   fetchScriptLog,
-  fetchScriptRun,
   fetchSchedules,
   importPublishedScript,
   publishScript,
@@ -32,10 +31,94 @@ import {
   scriptsDesktopAvailable,
   setOnOpenScript,
   startScriptRun,
-  stopScriptRun,
   unpublishScript,
   updateScript,
 } from "./api.ts";
+
+let preferredRunId: string | null = null;
+
+function desktopInvoke(): ((cmd: string) => Promise<unknown>) | undefined {
+  if (typeof window !== "object" || !window || !("__TAURI_INTERNALS__" in window)) return undefined;
+  const internals = window.__TAURI_INTERNALS__;
+  if (!internals || typeof internals !== "object" || !("invoke" in internals)) return undefined;
+  return typeof internals.invoke === "function" ? internals.invoke as (cmd: string) => Promise<unknown> : undefined;
+}
+
+async function desktopScriptRequest(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  const invoke = desktopInvoke();
+  if (!invoke) throw new Error("Scripts require the desktop app.");
+  const capability = await invoke("script_capability");
+  if (typeof capability !== "string" || !capability) throw new Error("Scripts are unavailable in this desktop app.");
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${capability}`);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, { ...init, headers });
+  const body = await response.json() as Record<string, unknown>;
+  if (!response.ok || body.ok !== true) throw new Error(typeof body.error === "string" ? body.error : "Scripts request failed");
+  return body;
+}
+
+async function fetchScriptRuns(): Promise<ScriptRun[]> {
+  const body = await desktopScriptRequest("/ui/api/scripts/run");
+  if (Array.isArray(body.runs)) return body.runs as ScriptRun[];
+  return body.run && typeof body.run === "object" ? [body.run as ScriptRun] : [];
+}
+
+async function stopScriptRunById(runId?: string): Promise<{ run: ScriptRun | null; runs: ScriptRun[] }> {
+  const body = await desktopScriptRequest("/ui/api/scripts/stop", {
+    method: "POST",
+    body: JSON.stringify(runId ? { runId } : {}),
+  });
+  const run = body.run && typeof body.run === "object" ? body.run as ScriptRun : null;
+  const runs = Array.isArray(body.runs) ? body.runs as ScriptRun[] : (run ? [run] : []);
+  return { run, runs };
+}
+
+function isRunActive(run: ScriptRun): boolean {
+  return run.status === "running" || run.status === "stopping";
+}
+
+function runProgressSummary(run: ScriptRun): string {
+  const completed = run.profiles.filter((item) => item.status !== "queued" && item.status !== "running").length;
+  return `${completed}/${run.profiles.length}`;
+}
+
+export function ActiveRunsStrip({ runs, busy, onViewRun, onStopRun, onStopAll }: {
+  runs: ScriptRun[];
+  busy: boolean;
+  onViewRun: (runId: string) => void;
+  onStopRun: (runId: string) => void;
+  onStopAll: () => void;
+}) {
+  const { t } = useTranslation();
+  const active = runs.filter(isRunActive);
+  if (active.length === 0) {
+    const latest = runs[0];
+    if (!latest) return null;
+    return <button className="scripts-run-note" type="button" onClick={() => onViewRun(latest.id)}>
+      {t("{scriptName}: {status}. View run", { scriptName: latest.scriptName, status: latest.status })}
+    </button>;
+  }
+  return (
+    <div className="script-progress" aria-label={t("Active script runs")}>
+      <div className="script-actions" style={{ justifyContent: "space-between" }}>
+        <b>{active.length === 1 ? t("1 script running") : t("{n} scripts running", { n: String(active.length) })}</b>
+        {active.length > 1 && <button className="btn sm danger" type="button" disabled={busy} onClick={onStopAll}>{t("Stop all")}</button>}
+      </div>
+      {active.map((item) => (
+        <div key={item.id} className="script-profile running" style={{ alignItems: "center" }}>
+          <span>{item.scriptName} · {runProgressSummary(item)} · {item.status}</span>
+          <span className="script-actions">
+            <button className="btn sm" type="button" onClick={() => onViewRun(item.id)}>{t("View")}</button>
+            <button className="btn sm danger" type="button" disabled={busy || item.status === "stopping"} onClick={() => onStopRun(item.id)}>
+              {item.status === "stopping" ? t("Stopping…") : t("Stop")}
+            </button>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function languageFor(file: File): ScriptLanguage | null {
   const name = file.name.toLowerCase();
@@ -169,7 +252,7 @@ function PythonRuntimeNote({ status, onDownload }: { status: PythonRuntimeStatus
   return <p className="formnote">{t("Python scripts need the Python runtime ({size}). It downloads once, before the first Python script runs.", { size })} <button className="btn" type="button" onClick={onDownload}>{t("Download now")}</button></p>;
 }
 
-export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: () => void; onAskAgent: (prompt: string, send?: boolean) => void; profiles: UiProfile[] }) {
+export function ScriptsPage({ onViewRun, onAskAgent, profiles, initialRuns }: { onViewRun: () => void; onAskAgent: (prompt: string, send?: boolean) => void; profiles: UiProfile[]; initialRuns?: ScriptRun[] }) {
   const { t } = useTranslation();
   const confirm = useConfirm();
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
@@ -182,19 +265,20 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
   const [showEmail, setShowEmail] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [currentRun, setCurrentRun] = useState<ScriptRun | null>(null);
+  const [runs, setRuns] = useState<ScriptRun[]>(initialRuns ?? []);
   const importRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
   const selectionRequest = useRef(0);
   const desktop = scriptsDesktopAvailable();
   const [python, downloadPython] = usePythonRuntime(desktop && scripts.some((item) => item.language === "python"));
+  const hasActiveRuns = runs.some(isRunActive);
 
   const reload = async () => {
-    const [info, nextRun] = await Promise.all([fetchScriptLibraryInfo(), fetchScriptRun()]);
+    const [info, nextRuns] = await Promise.all([fetchScriptLibraryInfo(), fetchScriptRuns()]);
     setScripts(info.scripts);
     setCanPublish(info.canPublish);
     setPublicationDefaultName(info.publicationDefaults?.authorName ?? "");
-    if (nextRun) setCurrentRun(nextRun);
+    setRuns(nextRuns);
   };
 
   // After the agent finishes, reload the list and the open script so its saved changes are not overwritten.
@@ -217,14 +301,30 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
   }, [desktop]);
 
   useEffect(() => {
-    if (!desktop || (currentRun?.status !== "running" && currentRun?.status !== "stopping")) return;
+    if (!desktop) return;
+    const intervalMs = hasActiveRuns ? 1000 : 5000;
     const timer = window.setInterval(() => {
-      void fetchScriptRun().then((nextRun) => {
-        if (nextRun) setCurrentRun(nextRun);
+      void fetchScriptRuns().then((nextRuns) => {
+        setRuns(nextRuns);
       }).catch(() => {});
-    }, 1000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [desktop, currentRun?.status]);
+  }, [desktop, hasActiveRuns]);
+
+  const viewRun = (runId: string) => {
+    preferredRunId = runId;
+    onViewRun();
+  };
+
+  const stopOneOrAll = async (runId?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await stopScriptRunById(runId);
+      setRuns(result.runs);
+    } catch (nextError) { setError(errorText(nextError)); }
+    finally { setBusy(false); }
+  };
 
   const select = async (id: string) => {
     const request = ++selectionRequest.current;
@@ -363,9 +463,17 @@ export function ScriptsPage({ onViewRun, onAskAgent, profiles }: { onViewRun: ()
       </div>
       <div className="scripts-body">
       {error && <div className="modal-err" role="alert">{error}</div>}
+      {(tab === "mine" || tab === "schedules") && runs.length > 0 && (
+        <ActiveRunsStrip
+          runs={runs}
+          busy={busy}
+          onViewRun={viewRun}
+          onStopRun={(runId) => void stopOneOrAll(runId)}
+          onStopAll={() => void stopOneOrAll()}
+        />
+      )}
       {tab === "schedules" ? <SchedulesPanel scripts={scripts} profiles={profiles} onAskAgent={onAskAgent} /> : tab === "library" ? <PublicLibrary mine={scripts} onImported={imported} onAskAgent={onAskAgent} /> : <>
         <p className="scripts-lede">{t("Private scripts sync with your account in Cloud mode. Runs and logs stay on this computer.")}</p>
-        {currentRun && <button className="scripts-run-note" type="button" onClick={onViewRun}>{t("{scriptName}: {status}. View run", { scriptName: currentRun.scriptName, status: currentRun.status })}</button>}
         <PythonRuntimeNote status={python} onDownload={downloadPython} />
         <div className="scripts-layout">
           <div className="scripts-list" aria-label={t("Saved scripts")}>
@@ -530,7 +638,7 @@ function PublicLibrary({ mine, onImported, onAskAgent }: { mine: ScriptSummary[]
   </div>;
 }
 
-interface ScheduleForm {
+export interface ScheduleForm {
   id?: string;
   name: string;
   scriptId: string;
@@ -538,19 +646,26 @@ interface ScheduleForm {
   inputs: string;
   useCredentials: boolean;
   headless: boolean;
+  concurrency: string;
   mode: "every" | "daily";
   hours: string;
   dailyAt: string;
   enabled: boolean;
 }
 
-const NEW_SCHEDULE: ScheduleForm = { name: "", scriptId: "", profileIds: [], inputs: "{}", useCredentials: false, headless: false, mode: "every", hours: "6", dailyAt: "09:00", enabled: true };
+const NEW_SCHEDULE: ScheduleForm = { name: "", scriptId: "", profileIds: [], inputs: "{}", useCredentials: false, headless: false, concurrency: "1", mode: "every", hours: "6", dailyAt: "09:00", enabled: true };
 
-function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSummary[]; profiles: UiProfile[]; onAskAgent: (prompt: string, send?: boolean) => void }) {
+export function SchedulesPanel({ scripts, profiles, onAskAgent, initialForm, initialState }: {
+  scripts: ScriptSummary[];
+  profiles: UiProfile[];
+  onAskAgent: (prompt: string, send?: boolean) => void;
+  initialForm?: ScheduleForm | null;
+  initialState?: ScheduleState;
+}) {
   const { t } = useTranslation();
   const confirm = useConfirm();
-  const [state, setState] = useState<ScheduleState>({ jobs: [], history: [], onOpen: {} });
-  const [form, setForm] = useState<ScheduleForm | null>(null);
+  const [state, setState] = useState<ScheduleState>(initialState ?? { jobs: [], history: [], onOpen: {} });
+  const [form, setForm] = useState<ScheduleForm | null>(initialForm ?? null);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -579,6 +694,7 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
   };
   const edit = (job: ScheduleState["jobs"][number]) => setForm({
     id: job.id, name: job.name ?? "", scriptId: job.scriptId, profileIds: job.profileIds.filter((id) => profiles.some((item) => item.id === id)), inputs: JSON.stringify(job.inputs), useCredentials: job.useCredentials, headless: job.headless === true,
+    concurrency: String(job.concurrency ?? 1),
     mode: job.dailyAt ? "daily" : "every", hours: String(job.everyHours ?? 6), dailyAt: job.dailyAt ?? "09:00", enabled: job.enabled,
   });
   const run = async (work: () => Promise<unknown>) => {
@@ -596,12 +712,15 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
     if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) { setError(t("Inputs must be a JSON object.")); return; }
     const hours = Number(form.hours);
     if (form.mode === "every" && !(hours > 0)) { setError(t("Hours must be a number above zero.")); return; }
+    const parallel = Number(form.concurrency);
+    if (!Number.isSafeInteger(parallel) || parallel < 1) { setError(t("Parallel browsers must be a positive whole number.")); return; }
+    const payload: ScheduleJobInput & { concurrency?: number } = {
+      ...(form.name.trim() ? { name: form.name.trim() } : {}), scriptId: form.scriptId, profileIds: form.profileIds, inputs: inputs as Record<string, unknown>,
+      useCredentials: form.useCredentials, headless: form.headless, concurrency: parallel, enabled: form.enabled,
+      ...(form.mode === "every" ? { everyHours: hours } : { dailyAt: form.dailyAt }),
+    };
     await run(async () => {
-      await saveSchedule({
-        ...(form.name.trim() ? { name: form.name.trim() } : {}), scriptId: form.scriptId, profileIds: form.profileIds, inputs: inputs as Record<string, unknown>,
-        useCredentials: form.useCredentials, headless: form.headless, enabled: form.enabled,
-        ...(form.mode === "every" ? { everyHours: hours } : { dailyAt: form.dailyAt }),
-      }, form.id);
+      await saveSchedule(payload, form.id);
       setForm(null);
     });
   };
@@ -609,7 +728,7 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
   const toggle = (id: string) => form && setForm({ ...form, profileIds: form.profileIds.includes(id) ? form.profileIds.filter((item) => item !== id) : [...form.profileIds, id] });
 
   return <div className="scripts-library">
-    <p className="formnote">{t("Schedules run only while AliasMode is open. A script you run by hand delays a due schedule until it finishes. A missed run happens once when AliasMode is open again.")}</p>
+    <p className="formnote">{t("Schedules run only while AliasMode is open. Multiple schedules and manual runs can execute concurrently when they target different profiles; overlapping profiles wait until the earlier run finishes. A missed run happens once when AliasMode is open again.")}</p>
     {error && <div className="modal-err" role="alert">{error}</div>}
     <div className="script-actions"><button className="btn primary" type="button" disabled={busy || !!form} onClick={() => { setError(null); setForm(NEW_SCHEDULE); }}>{t("New schedule")}</button></div>
     {form && <section className="settings-card script-detail">
@@ -629,6 +748,7 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
               : <input className="input" type="time" aria-label={t("Time")} value={form.dailyAt} onChange={(event) => setForm({ ...form, dailyAt: event.target.value })} />}
           </div>
         </div>
+        <label className="fld"><span>{t("Parallel browsers")}</span><input className="input" type="number" min={1} step={1} aria-label={t("Parallel browsers")} value={form.concurrency} onChange={(event) => setForm({ ...form, concurrency: event.target.value })} /></label>
         <label className="fld"><span>{t("JSON inputs")}</span><textarea className="input script-inputs" value={form.inputs} onChange={(event) => setForm({ ...form, inputs: event.target.value })} /></label>
         <label className="script-credentials"><input type="checkbox" checked={form.useCredentials} onChange={(event) => setForm({ ...form, useCredentials: event.target.checked })} />{t("Use saved profile login details")}</label>
         <label className="script-credentials"><input type="checkbox" checked={form.headless} onChange={(event) => setForm({ ...form, headless: event.target.checked })} />{t("Run hidden (headless)")}</label>
@@ -640,18 +760,21 @@ function SchedulesPanel({ scripts, profiles, onAskAgent }: { scripts: ScriptSumm
       </form>
     </section>}
     <div className="scripts-list schedule-list" aria-label={t("Schedules")}>
-      {state.jobs.length === 0 ? <p className="formnote">{t("No schedules yet.")}</p> : state.jobs.map((job) => (
+      {state.jobs.length === 0 ? <p className="formnote">{t("No schedules yet.")}</p> : state.jobs.map((job) => {
+        const toggled: ScheduleJobInput & { concurrency?: number } = { ...job, enabled: !job.enabled };
+        return (
         <div className="script-row" key={job.id}>
           <b>{job.name || scriptName(job.scriptId)}</b>
-          <span>{scriptName(job.scriptId)} · {t("{n} profiles", { n: String(job.profileIds.length) })} · {cadence(job)}</span>
+          <span>{scriptName(job.scriptId)} · {t("{n} profiles", { n: String(job.profileIds.length) })}{job.concurrency && job.concurrency > 1 ? ` · ${t("{n} parallel", { n: String(job.concurrency) })}` : ""} · {cadence(job)}</span>
           <small>{job.enabled ? t("Next run: {time}", { time: new Date(job.nextRun).toLocaleString() }) : t("Off")}{job.lastRun ? ` · ${t("Last run: {status}", { status: statusText(job.lastRun.status) })} ${new Date(job.lastRun.at).toLocaleString()}` : ""}</small>
           <div className="script-actions">
             <button className="btn sm" type="button" disabled={busy} onClick={() => edit(job)}>{t("Edit")}</button>
-            <button className="btn sm" type="button" disabled={busy} onClick={() => void run(() => saveSchedule({ ...job, enabled: !job.enabled }, job.id))}>{job.enabled ? t("Turn off") : t("Turn on")}</button>
+            <button className="btn sm" type="button" disabled={busy} onClick={() => void run(() => saveSchedule(toggled, job.id))}>{job.enabled ? t("Turn off") : t("Turn on")}</button>
             <button className="btn sm danger" type="button" disabled={busy} onClick={async () => { if (await confirm({ title: t("Delete schedule"), message: t("Delete {name}?", { name: job.name || scriptName(job.scriptId) }), confirmLabel: t("Delete"), danger: true })) void run(() => deleteSchedule(job.id)); }}>{t("Delete")}</button>
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
     <section className="settings-card">
       <header><h2>{t("History")}</h2></header>
@@ -701,11 +824,12 @@ export function RunOnOpenField({ profileId }: { profileId: string }) {
   </label>;
 }
 
-export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent }: {
+export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent, initialRuns }: {
   open: boolean;
   selectedProfiles: UiProfile[];
   onClose: () => void;
   onAskAgent?: (prompt: string, send?: boolean) => void;
+  initialRuns?: ScriptRun[];
 }) {
   const { t } = useTranslation();
   const [scripts, setScripts] = useState<ScriptSummary[]>([]);
@@ -714,22 +838,32 @@ export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent }: 
   const [useCredentials, setUseCredentials] = useState(false);
   const [headless, setHeadless] = useState(false);
   const [concurrency, setConcurrency] = useState("10");
-  const [run, setRun] = useState<ScriptRun | null>(null);
+  const [runs, setRuns] = useState<ScriptRun[]>(initialRuns ?? []);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(initialRuns?.[0]?.id ?? null);
   const [log, setLog] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const offset = useRef(0);
   const desktop = scriptsDesktopAvailable();
-  const runActive = run?.status === "running" || run?.status === "stopping";
+  const run = runs.find((item) => item.id === selectedRunId) ?? runs[0] ?? null;
+  const activeRuns = runs.filter(isRunActive);
+  const runActive = !!run && isRunActive(run);
   const failed = run?.profiles.find((profile) => profile.status === "failed");
   const [python, downloadPython] = usePythonRuntime(open && desktop && scripts.find((script) => script.id === scriptId)?.language === "python");
 
   useEffect(() => {
     if (!open || !desktop) return;
     setError(null);
-    void Promise.all([fetchScripts(), fetchScriptRun()]).then(([nextScripts, nextRun]) => {
+    const requestedRunId = preferredRunId;
+    preferredRunId = null;
+    void Promise.all([fetchScripts(), fetchScriptRuns()]).then(([nextScripts, nextRuns]) => {
       setScripts(nextScripts);
-      if (nextRun) setRun(nextRun);
+      setRuns(nextRuns);
+      if (requestedRunId && nextRuns.some((item) => item.id === requestedRunId)) {
+        setSelectedRunId(requestedRunId);
+      } else if (nextRuns.length > 0) {
+        setSelectedRunId((current) => current && nextRuns.some((item) => item.id === current) ? current : nextRuns[0]!.id);
+      }
     }).catch((nextError) => setError(errorText(nextError)));
   }, [open, desktop]);
 
@@ -739,18 +873,18 @@ export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent }: 
     let timer: number | undefined;
     offset.current = 0;
     setLog("");
+    const currentRunId = run.id;
     const poll = async () => {
       try {
-        const nextRun = await fetchScriptRun();
+        const nextRuns = await fetchScriptRuns();
         const before = offset.current;
-        const nextLog = await fetchScriptLog(run.id, before);
+        const nextLog = await fetchScriptLog(currentRunId, before);
         if (!active) return;
-        if (nextRun) setRun(nextRun);
-        else setRun((current) => current?.id === run.id ? { ...current, status: "finished" } : current);
+        setRuns(nextRuns);
         if (nextLog.text) setLog((current) => current + nextLog.text);
         offset.current = nextLog.nextOffset;
-        const stillRunning = nextRun?.id === run.id && nextRun.status !== "finished";
-        if (stillRunning || nextLog.nextOffset !== before) timer = window.setTimeout(() => { void poll(); }, 1000);
+        const anyRunning = nextRuns.some(isRunActive);
+        if (anyRunning || nextLog.nextOffset !== before) timer = window.setTimeout(() => { void poll(); }, 1000);
       } catch (nextError) {
         if (!active) return;
         setError(errorText(nextError));
@@ -774,16 +908,20 @@ export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent }: 
     try {
       offset.current = 0;
       setLog("");
-      setRun(await startScriptRun({ scriptId, profileIds: selectedProfiles.map((profile) => profile.id), inputs: parsed, useCredentials, ...(headless ? { headless } : {}), concurrency: parallel }));
+      const started = await startScriptRun({ scriptId, profileIds: selectedProfiles.map((profile) => profile.id), inputs: parsed, useCredentials, ...(headless ? { headless } : {}), concurrency: parallel });
+      setRuns((current) => [started, ...current.filter((item) => item.id !== started.id)]);
+      setSelectedRunId(started.id);
     } catch (nextError) { setError(errorText(nextError)); }
     finally { setBusy(false); }
   };
 
-  const stop = async () => {
+  const stop = async (targetRunId?: string) => {
     setBusy(true);
     setError(null);
-    try { setRun(await stopScriptRun()); }
-    catch (nextError) { setError(errorText(nextError)); }
+    try {
+      const result = await stopScriptRunById(targetRunId);
+      setRuns(result.runs);
+    } catch (nextError) { setError(errorText(nextError)); }
     finally { setBusy(false); }
   };
 
@@ -797,18 +935,39 @@ export function ScriptRunPanel({ open, selectedProfiles, onClose, onAskAgent }: 
             <p className="formnote">{t("Scripts run locally with your computer permissions.")}</p>
             {error && <div className="modal-err" role="alert">{error}</div>}
             <PythonRuntimeNote status={python} onDownload={downloadPython} />
-            <label className="fld"><span>{t("Script")}</span><select className="select" value={scriptId} onChange={(event) => setScriptId(event.target.value)} disabled={busy || runActive}><option value="">{t("Choose a script…")}</option>{scripts.map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}</select></label>
-            <label className="fld"><span>{t("JSON inputs")}</span><textarea className="input script-inputs" value={inputs} onChange={(event) => setInputs(event.target.value)} disabled={busy || runActive} /></label>
-            <label className="script-credentials"><input type="checkbox" checked={useCredentials} onChange={(event) => setUseCredentials(event.target.checked)} disabled={busy || runActive} />{t("Use saved profile login details")}</label>
-            <label className="script-credentials"><input type="checkbox" checked={headless} onChange={(event) => setHeadless(event.target.checked)} disabled={busy || runActive} />{t("Run hidden (headless)")}</label>
-            <label className="fld"><span>{t("Parallel browsers")}</span><input className="input" type="number" min={1} step={1} value={concurrency} onChange={(event) => setConcurrency(event.target.value)} disabled={busy || runActive} /></label>
+            <label className="fld"><span>{t("Script")}</span><select className="select" value={scriptId} onChange={(event) => setScriptId(event.target.value)} disabled={busy}><option value="">{t("Choose a script…")}</option>{scripts.map((script) => <option key={script.id} value={script.id}>{script.name}</option>)}</select></label>
+            <label className="fld"><span>{t("JSON inputs")}</span><textarea className="input script-inputs" value={inputs} onChange={(event) => setInputs(event.target.value)} disabled={busy} /></label>
+            <label className="script-credentials"><input type="checkbox" checked={useCredentials} onChange={(event) => setUseCredentials(event.target.checked)} disabled={busy} />{t("Use saved profile login details")}</label>
+            <label className="script-credentials"><input type="checkbox" checked={headless} onChange={(event) => setHeadless(event.target.checked)} disabled={busy} />{t("Run hidden (headless)")}</label>
+            <label className="fld"><span>{t("Parallel browsers")}</span><input className="input" type="number" min={1} step={1} value={concurrency} onChange={(event) => setConcurrency(event.target.value)} disabled={busy} /></label>
             <p className="formnote">{t("{n} selected profiles. Run up to this many at a time; the rest wait for a free slot. Browser startup may be staggered. Parallel runs share the log below.", { n: String(selectedProfiles.length) })}</p>
+            {runs.length > 1 && (
+              <div className="script-actions" role="tablist" aria-label={t("Script runs")}>
+                {runs.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={run?.id === item.id}
+                    className={`btn sm${run?.id === item.id ? " primary" : ""}`}
+                    onClick={() => setSelectedRunId(item.id)}
+                  >
+                    {item.scriptName} · {runProgressSummary(item)} · {item.status}
+                  </button>
+                ))}
+              </div>
+            )}
             {run && <div className="script-progress"><b>{run.scriptName} · {run.status}</b>{run.profiles.map((profile) => <div key={profile.id} className={`script-profile ${profile.status}`}><span>{profile.name}</span><span>{profile.status}</span>{profile.error && <small>{profile.error}</small>}{profile.warning && <small className="warning">{profile.warning}</small>}</div>)}
               {failed && onAskAgent && <FixWithAiButton onClick={() => { onAskAgent(fixScriptPrompt({ id: run.scriptId, name: run.scriptName }, run, failed, log), false); onClose(); }} />}</div>}
             {run && <pre className="script-log" aria-label={t("Script log")}>{log || t("Waiting for log output…")}</pre>}
           </>}
         </div>
-        <div className="modal-foot"><button className="btn ghost" type="button" onClick={onClose}>{t("Close")}</button>{desktop && !runActive && <button className="btn primary" type="button" disabled={busy || !scriptId || selectedProfiles.length === 0} onClick={() => void start()}>{busy ? t("Starting…") : t("Run script")}</button>}{desktop && runActive && <button className="btn solid-danger" type="button" disabled={busy || run?.status === "stopping"} onClick={() => void stop()}>{run?.status === "stopping" ? t("Stopping…") : busy ? t("Stopping…") : t("Stop")}</button>}</div>
+        <div className="modal-foot">
+          <button className="btn ghost" type="button" onClick={onClose}>{t("Close")}</button>
+          {desktop && <button className="btn primary" type="button" disabled={busy || !scriptId || selectedProfiles.length === 0} onClick={() => void start()}>{busy ? t("Starting…") : t("Run script")}</button>}
+          {desktop && runActive && run && <button className="btn solid-danger" type="button" disabled={busy || run.status === "stopping"} onClick={() => void stop(run.id)}>{run.status === "stopping" ? t("Stopping…") : busy ? t("Stopping…") : t("Stop")}</button>}
+          {desktop && activeRuns.length > 1 && <button className="btn danger" type="button" disabled={busy} onClick={() => void stop()}>{t("Stop all")}</button>}
+        </div>
       </div>
     </div>
   );

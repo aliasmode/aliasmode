@@ -3,7 +3,7 @@
 import { connect as netConnect, type Socket } from "node:net";
 import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
 import type { ProxySpec } from "./types.ts";
-import { localeForCountry, localeForTimezone } from "./profile-locale.ts";
+import { canonicalTimezone, localeForCountry, localeForTimezone } from "./profile-locale.ts";
 import { canonicalIp } from "./ip.ts";
 import { deterministicSeed, seedFraction } from "./fingerprint.ts";
 import { TIMEZONE_CITIES } from "./timezone-cities.ts";
@@ -153,42 +153,104 @@ export async function lookupExitLocation(
       ...(relay ? { proxy: `http://127.0.0.1:${relay.port}` } : {}),
       signal: AbortSignal.timeout(10_000),
     } as RequestInit;
-    const ask = async (url: string, signal: AbortSignal, read: (row: any) => ExitLocation | null) => {
+    const ask = async (url: string, signal: AbortSignal, read: (row: Record<string, unknown>) => ExitLocation | null) => {
       try {
-        return read(await (await fetchFn(url, { ...init, signal })).json());
+        const raw: unknown = await (await fetchFn(url, { ...init, signal })).json();
+        return raw && typeof raw === "object" && !Array.isArray(raw) ? read(raw as Record<string, unknown>) : null;
       } catch {
         return null;
       }
+    };
+    const optionalString = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
+    const parseIpInfo = (row: Record<string, unknown>): ExitLocation | null => {
+      const timezone = validTimezone(row.timezone);
+      if (!timezone) return null;
+      const [lat, lon] = typeof row.loc === "string" ? row.loc.split(",") : [];
+      return withCoords(withIp({ timezone, country: optionalString(row.country) }, row.ip), lat, lon, row.city);
     };
     // IP check sites mostly locate an address with MaxMind's data, and ip-api.com, the app's first
     // source, names another zone for some addresses. GeoJS answers from MaxMind's free GeoLite2
     // City data, keyless over HTTPS, so both are asked at once and GeoJS's zone wins when it has
     // one. Its shorter timeout leaves a launch's 5 s wait for ip-api.com's answer if GeoJS hangs.
-    const maxMind = ask("https://get.geojs.io/v1/ip/geo.json", AbortSignal.timeout(4_000), (row) =>
-      typeof row?.timezone === "string" && row.timezone
-        ? withCoords(withIp({ timezone: row.timezone, country: row.country_code }, row.ip), row.latitude, row.longitude, row.city, row.accuracy)
-        : null);
-    const ipApi = ask("http://ip-api.com/json/?fields=status,timezone,countryCode,query,lat,lon,city", init.signal!, (row) =>
-      row?.status === "success" && row.timezone
-        ? withCoords(withIp({ timezone: row.timezone, country: row.countryCode }, row.query), row.lat, row.lon, row.city)
-        : null);
+    const maxMind = ask("https://get.geojs.io/v1/ip/geo.json", AbortSignal.timeout(4_000), (row) => {
+      const timezone = validTimezone(row.timezone);
+      return timezone
+        ? withCoords(withIp({ timezone, country: optionalString(row.country_code) }, row.ip), row.latitude, row.longitude, row.city, row.accuracy)
+        : null;
+    });
+    const ipApi = ask("http://ip-api.com/json/?fields=status,timezone,countryCode,query,lat,lon,city", init.signal!, (row) => {
+      const timezone = row.status === "success" ? validTimezone(row.timezone) : null;
+      return timezone
+        ? withCoords(withIp({ timezone, country: optionalString(row.countryCode) }, row.query), row.lat, row.lon, row.city)
+        : null;
+    });
     // GeoLite2 knows some addresses only to their country and then names the zone of the country's
     // centre (America/Chicago for every such US address, also one in California). That answer
-    // gives way to ip-api.com's, and is used only when ip-api.com has none.
+    // gives way to ip-api.com or ipinfo.io (the same HTTPS service Check proxy uses), and is used
+    // only when no service has a city-level answer.
     const first = await maxMind;
-    const found = first && first.cityLevel !== false ? first : await ipApi ?? first;
-    if (found) return found;
-    // ip-api.com is IPv4-only; an IPv6-only exit falls through to v6.ipinfo.io.
-    const res = await fetchFn("https://v6.ipinfo.io/json", { ...init, signal: AbortSignal.timeout(10_000) });
-    const row = (await res.json()) as { timezone?: string; country?: string; ip?: string; loc?: string; city?: string } | null;
-    if (typeof row?.timezone !== "string" || !row.timezone) return null;
-    const [lat, lon] = typeof row.loc === "string" ? row.loc.split(",") : [];
-    return withCoords(withIp({ timezone: row.timezone, country: row.country }, row.ip), lat, lon, row.city);
+    if (first && first.cityLevel !== false) return first;
+    // Give the already-running ip-api.com call a short window to finish before starting ipinfo.io,
+    // without letting a blackholed plain-HTTP port 80 stall the HTTPS fallback.
+    const grace = Promise.withResolvers<{ done: false }>();
+    const graceTimer = setTimeout(() => grace.resolve({ done: false }), 1_000);
+    const quickIpApi = await Promise.race([
+      ipApi.then((value) => ({ done: true as const, value })),
+      grace.promise,
+    ]);
+    clearTimeout(graceTimer);
+    if (quickIpApi.done && quickIpApi.value && quickIpApi.value.cityLevel !== false) return quickIpApi.value;
+    const ipInfoV4 = ask("https://ipinfo.io/json", AbortSignal.timeout(10_000), parseIpInfo);
+    const cityAnswer = quickIpApi.done
+      ? await firstCityLevel([ipInfoV4])
+      : await firstCityLevel([ipApi, ipInfoV4]);
+    if (cityAnswer) return cityAnswer;
+    // ip-api.com and ipinfo.io are IPv4-only; an IPv6-only exit falls through to v6.ipinfo.io.
+    const ipInfoV6 = await ask("https://v6.ipinfo.io/json", AbortSignal.timeout(10_000), parseIpInfo);
+    if (ipInfoV6 && ipInfoV6.cityLevel !== false) return ipInfoV6;
+    return ipInfoV6 ?? await ipInfoV4 ?? await ipApi ?? first;
   } catch {
     return null;
   } finally {
     relay?.close();
   }
+}
+
+/** Validate and canonicalize an IANA timezone from a geoip response. */
+function validTimezone(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: trimmed }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve with the first city-level answer, or null once every promise settles without one. */
+function firstCityLevel(promises: readonly Promise<ExitLocation | null>[]): Promise<ExitLocation | null> {
+  const { promise, resolve } = Promise.withResolvers<ExitLocation | null>();
+  let remaining = promises.length;
+  let settled = false;
+  if (remaining === 0) {
+    resolve(null);
+    return promise;
+  }
+  for (const item of promises) {
+    void item.then((value) => {
+      if (!settled && value && value.cityLevel !== false) {
+        settled = true;
+        resolve(value);
+        return;
+      }
+      if (--remaining === 0 && !settled) {
+        settled = true;
+        resolve(null);
+      }
+    });
+  }
+  return promise;
 }
 
 function withIp<T extends object>(location: T, raw: unknown): T & { ip?: string } {
@@ -200,10 +262,13 @@ function withIp<T extends object>(location: T, raw: unknown): T & { ip?: string 
 const COUNTRY_DEFAULTS = [[37.751, -97.822]];
 
 function withCoords(location: ExitLocation, rawLat: unknown, rawLon: unknown, city: unknown, radiusKm?: unknown): ExitLocation {
+  const countryRadius = Number(radiusKm) >= 1000;
   const latitude = rawLat === "" || rawLat === null ? NaN : Number(rawLat);
   const longitude = rawLon === "" || rawLon === null ? NaN : Number(rawLon);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return location;
-  const cityLevel = typeof city === "string" && !!city.trim() && !(Number(radiusKm) >= 1000)
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    return countryRadius ? { ...location, cityLevel: false } : location;
+  }
+  const cityLevel = typeof city === "string" && !!city.trim() && !countryRadius
     && !COUNTRY_DEFAULTS.some(([lat, lon]) => lat === latitude && lon === longitude);
   return { ...location, latitude, longitude, cityLevel };
 }
@@ -221,10 +286,12 @@ const EARTH_RADIUS_M = 6_371_008.8;
  */
 export function profileGeolocation(exit: ExitLocation | null, timezone: string, seed: number): ProfileGeolocation | null {
   if (!exit) return null;
-  const exitCity = exit.cityLevel && exit.timezone === timezone && exit.latitude !== undefined && exit.longitude !== undefined
+  const zone = canonicalTimezone(timezone);
+  const exitZone = canonicalTimezone(exit.timezone);
+  const exitCity = exit.cityLevel && exitZone === zone && exit.latitude !== undefined && exit.longitude !== undefined
     ? [exit.latitude, exit.longitude] as const
     : undefined;
-  const base = exitCity ?? TIMEZONE_CITIES[timezone];
+  const base = exitCity ?? TIMEZONE_CITIES[zone];
   if (!base) return null;
   const fraction = (key: string) => seedFraction(deterministicSeed(`${seed}:geolocation:${key}`));
   const distance = (1_000 + fraction("distance") * 4_000) / EARTH_RADIUS_M;
