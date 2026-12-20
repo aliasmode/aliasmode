@@ -4,6 +4,7 @@ mod releases;
 mod runtime_descriptor;
 mod shutdown;
 mod sidecar;
+mod storage_location;
 mod tray;
 mod update_attempt;
 mod update_download;
@@ -314,6 +315,49 @@ fn raise_window(pid: u32) {
     let _ = pid;
 }
 
+#[tauri::command]
+async fn pick_storage_directory(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    origin: tauri::State<'_, CredentialOrigin>,
+    initial_dir: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    credentials::authorize(&window, &origin)?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(title.as_deref().unwrap_or("Choose storage folder"));
+    if let Some(dir) = initial_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            dialog = dialog.set_directory(path);
+        }
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.pick_folder(move |folder| {
+        let _ = tx.send(folder);
+    });
+    let picked = rx
+        .await
+        .map_err(|_| "folder picker dialog did not return a result".to_owned())?;
+    let Some(folder) = picked else {
+        return Ok(None);
+    };
+    let path = folder
+        .into_path()
+        .map_err(|_| "selected folder path is unavailable".to_owned())?;
+    Ok(Some(
+        cli_compatible_windows_path(&path)
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -550,6 +594,7 @@ pub fn run() {
             credential_set,
             credential_delete,
             raise_window,
+            pick_storage_directory,
             runtime_descriptor::agent_runtime_ready,
             runtime_descriptor::script_capability,
             shutdown::restart_after_mode_change,
@@ -562,7 +607,13 @@ pub fn run() {
             releases::update_now,
         ])
         .setup(move |app| {
-            let data_dir = app.path().app_data_dir()?;
+            let default_data_dir = app.path().app_data_dir()?;
+            fs::create_dir_all(&default_data_dir)?;
+            let storage = storage_location::resolve_storage_paths(&default_data_dir);
+            if let Some(warning) = storage.warning.as_deref() {
+                eprintln!("AliasMode storage location fallback: {warning}");
+            }
+            let data_dir = storage.data_dir.clone();
             match import_request {
                 Err(error) => {
                     present_import_result(
@@ -601,7 +652,7 @@ pub fn run() {
             fs::create_dir_all(data_dir.join("profiles"))?;
             fs::create_dir_all(data_dir.join("inbox"))?;
             #[cfg(not(windows))]
-            credentials::set_secret_dir(&data_dir);
+            credentials::set_secret_dir(&default_data_dir);
 
             let resource_dir = app.path().resource_dir()?;
             let mut firefox = browser::verify_firefox_resource(&resource_dir).map_err(boxed)?;
@@ -671,7 +722,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let (sidecar, port) = tauri::async_runtime::block_on(sidecar::launch_and_verify(
                 &handle,
+                &default_data_dir,
                 &data_dir,
+                storage.runtimes_dir.as_deref(),
+                storage.warning.as_deref(),
                 &firefox,
                 &playwright_runtime,
                 &nonce,
@@ -685,7 +739,7 @@ pub fn run() {
             });
 
             let runtime_descriptor = runtime_descriptor::RuntimeDescriptorState::new(
-                &data_dir,
+                &default_data_dir,
                 nonce,
                 agent_nonce,
                 port,
@@ -697,7 +751,7 @@ pub fn run() {
             let origin = format!("http://127.0.0.1:{port}");
             app.manage(CredentialOrigin(origin.clone()));
             app.manage(sidecar.clone());
-            app.manage(tray::TrayState::new(&data_dir));
+            app.manage(tray::TrayState::new(&default_data_dir));
             if let Err(error) = app.add_capability(
                 CapabilityBuilder::new(format!("loopback-{port}"))
                     .local(false)
@@ -708,7 +762,8 @@ pub fn run() {
                     .permission("allow-script-capability")
                     .permission("allow-update-bridge")
                     .permission("allow-raise-window")
-                    .permission("allow-close-to-tray"),
+                    .permission("allow-close-to-tray")
+                    .permission("allow-storage-picker"),
             ) {
                 return Err(error.into());
             }
@@ -809,7 +864,8 @@ pub fn run() {
             } else if background {
                 window.hide()?;
             }
-            if let Err(error) = update_attempt::reconcile_after_startup(&data_dir, &update_relaunch)
+            if let Err(error) =
+                update_attempt::reconcile_after_startup(&default_data_dir, &update_relaunch)
             {
                 eprintln!("AliasMode could not reconcile the previous update result: {error}");
             }

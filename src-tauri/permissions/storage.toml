@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-storage-picker"
+description = "Allows the AliasMode UI to open a native folder picker for data storage."
+commands.allow = ["pick_storage_directory"]

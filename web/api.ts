@@ -29,6 +29,14 @@ import type { PythonRuntimeStatus } from "../python-runtime.ts";
 import type { ServicesResult } from "../services-directory.ts";
 import type { RuntimeDownload } from "../runtime-download.ts";
 import type { FolderInfo } from "../folders.ts";
+import type {
+  StorageInfo,
+  StorageKind,
+  StorageValidationResult,
+  StorageWarning,
+} from "../storage-location.ts";
+
+export type { StorageInfo, StorageKind, StorageValidationResult, StorageWarning };
 import {
   CLOUD_DIAGNOSTIC_TYPES,
   type CloudDiagnosticEvent,
@@ -1368,4 +1376,67 @@ export async function saveAgentSecret(input: AgentSecretSaveInput): Promise<Agen
 
 export async function deleteAgentSecret(id: string): Promise<void> {
   await agentRequest(`/ui/api/agent/secrets/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+export async function fetchStorageInfo(): Promise<StorageInfo> {
+  const path = "/ui/api/storage";
+  const response = await fetch(path);
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.error || "Storage information is unavailable");
+  }
+  return body as StorageInfo;
+}
+
+export async function validateStoragePath(
+  targetPath: string,
+  kind: StorageKind,
+): Promise<StorageValidationResult> {
+  const path = "/ui/api/storage/validate";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: targetPath, kind }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true || !body.validation) {
+    throw new Error(body.error || "Could not validate storage folder");
+  }
+  return body.validation as StorageValidationResult;
+}
+
+export async function migrateStorage(input: {
+  dataDir?: string;
+  runtimesDir?: string;
+  keepBackup: boolean;
+}): Promise<{ ok: true; storage: StorageInfo; restartRequired: true }> {
+  const path = "/ui/api/storage/migrate";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.error || "Could not move storage directory");
+  }
+  return body as { ok: true; storage: StorageInfo; restartRequired: true };
+}
+
+export async function resetStorage(input?: {
+  kind?: StorageKind | "all";
+  migrate?: boolean;
+  keepBackup?: boolean;
+}): Promise<{ ok: true; storage: StorageInfo; restartRequired: true }> {
+  const path = "/ui/api/storage/reset";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input ?? { kind: "all" }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.error || "Could not reset storage directory");
+  }
+  return body as { ok: true; storage: StorageInfo; restartRequired: true };
 }

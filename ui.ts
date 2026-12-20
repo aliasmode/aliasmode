@@ -76,6 +76,16 @@ import { runtimeDownloads } from "./runtime-download.ts";
 import { loadServices } from "./services-directory.ts";
 import { newIdentityErrorStatus, startNewIdentity } from "./new-identity.ts";
 import { payerDeviceId } from "./payer-device.ts";
+import {
+  getStorageInfo,
+  migrateStorageDirectory,
+  resetStorageDirectory,
+  StorageMigrationError,
+  validateStorageTarget,
+  type MigrateStorageResult,
+  type StorageKind,
+  type StorageRuntimeContext,
+} from "./storage-location.ts";
 
 /** Readiness metadata supplied by the desktop parent process. */
 export interface UiHealthMetadata {
@@ -627,6 +637,7 @@ export interface UiRuntimeOptions {
   agent?: AgentRunner;
   appConfig?: AppConfigStore;
   paths?: StatePaths;
+  storage?: StorageRuntimeContext;
   defaultCloudUrl?: string;
   cloudAuth?: CloudAuthRuntime;
   cloudConnection?: CloudConnectionRuntime;
@@ -872,6 +883,143 @@ export async function handleUiRequest(
   if (pathname === "/ui/api/disk-space" && req.method === "GET") {
     const freeBytes = launcher.dataDriveFreeBytes();
     return noStoreJson({ ok: true, freeBytes, low: freeBytes !== null && freeBytes < LOW_DISK_SPACE_BYTES });
+  }
+
+  if (pathname === "/ui/api/storage" || pathname.startsWith("/ui/api/storage/")) {
+    const storageContext: StorageRuntimeContext | null = options.storage
+      ?? (options.paths
+        ? {
+            defaultDataDir: options.paths.root,
+            activeDataDir: options.paths.root,
+            activeRuntimesDir: options.paths.runtimes,
+            warning: null,
+          }
+        : null);
+    if (!storageContext) {
+      return noStoreJson({ ok: false, error: "Storage configuration is unavailable" }, 503);
+    }
+    const runningBrowsers = () => store.listLaunches().length;
+
+    if (pathname === "/ui/api/storage" && req.method === "GET") {
+      return noStoreJson({ ok: true, ...getStorageInfo(storageContext, runningBrowsers()) });
+    }
+
+    if (pathname === "/ui/api/storage/validate" && req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => null)) as { path?: unknown; kind?: unknown } | null;
+      if (!body || typeof body !== "object") {
+        return noStoreJson({ ok: false, error: "Invalid validation request" }, 400);
+      }
+      const kind: StorageKind = body.kind === "runtimes" ? "runtimes" : "data";
+      const targetPath = typeof body.path === "string" ? body.path : "";
+      const currentRoot = kind === "runtimes" ? storageContext.activeRuntimesDir : storageContext.activeDataDir;
+      const validation = validateStorageTarget(targetPath, currentRoot, kind);
+      return noStoreJson({ ok: true, validation });
+    }
+
+    if (pathname === "/ui/api/storage/migrate" && req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => null)) as {
+        dataDir?: unknown;
+        runtimesDir?: unknown;
+        keepBackup?: unknown;
+      } | null;
+      if (!body || typeof body !== "object") {
+        return noStoreJson({ ok: false, error: "Invalid migration request" }, 400);
+      }
+      const nextDataDir = typeof body.dataDir === "string" && body.dataDir.trim() ? body.dataDir.trim() : undefined;
+      const nextRuntimesDir = typeof body.runtimesDir === "string" && body.runtimesDir.trim() ? body.runtimesDir.trim() : undefined;
+      if (!nextDataDir && !nextRuntimesDir) {
+        return noStoreJson({ ok: false, error: "Provide a target data directory or browser runtimes directory." }, 400);
+      }
+      const keepBackup = body.keepBackup !== false;
+      const hasRunningBrowsers = () => runningBrowsers() > 0;
+      if (hasRunningBrowsers()) {
+        return noStoreJson(
+          { ok: false, error: "Close all running browser profiles before changing the storage directory." },
+          409,
+        );
+      }
+      try {
+        if (nextDataDir) {
+          const check = validateStorageTarget(nextDataDir, storageContext.activeDataDir, "data");
+          if (!check.ok) return noStoreJson({ ok: false, error: check.error ?? "Invalid data directory." }, 400);
+        }
+        if (nextRuntimesDir) {
+          const check = validateStorageTarget(nextRuntimesDir, storageContext.activeRuntimesDir, "runtimes");
+          if (!check.ok) return noStoreJson({ ok: false, error: check.error ?? "Invalid browser runtimes directory." }, 400);
+        }
+        const results: MigrateStorageResult[] = [];
+        if (nextDataDir) {
+          results.push(await migrateStorageDirectory({
+            fromDir: storageContext.activeDataDir,
+            toDir: nextDataDir,
+            defaultStateRoot: storageContext.defaultDataDir,
+            kind: "data",
+            keepBackup,
+            hasRunningBrowsers,
+            hasSeparateRuntimesDir: Boolean(nextRuntimesDir) ||
+              storageContext.activeRuntimesDir !== join(storageContext.activeDataDir, "runtimes"),
+          }));
+        }
+        if (nextRuntimesDir) {
+          results.push(await migrateStorageDirectory({
+            fromDir: storageContext.activeRuntimesDir,
+            toDir: nextRuntimesDir,
+            defaultStateRoot: storageContext.defaultDataDir,
+            kind: "runtimes",
+            keepBackup,
+            hasRunningBrowsers,
+          }));
+        }
+        return noStoreJson({
+          ok: true,
+          results,
+          storage: getStorageInfo(storageContext, runningBrowsers()),
+          restartRequired: true,
+        });
+      } catch (error) {
+        const status = error instanceof StorageMigrationError ? error.status : 500;
+        return noStoreJson({ ok: false, error: msg(error) }, status);
+      }
+    }
+
+    if (pathname === "/ui/api/storage/reset" && req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => ({}))) as {
+        kind?: unknown;
+        migrate?: unknown;
+        keepBackup?: unknown;
+      };
+      const kind = body?.kind === "data" || body?.kind === "runtimes" || body?.kind === "all"
+        ? body.kind
+        : "all";
+      try {
+        const result = await resetStorageDirectory({
+          defaultStateRoot: storageContext.defaultDataDir,
+          activeDataDir: storageContext.activeDataDir,
+          activeRuntimesDir: storageContext.activeRuntimesDir,
+          kind,
+          migrate: body?.migrate === true,
+          keepBackup: body?.keepBackup !== false,
+          hasRunningBrowsers: () => runningBrowsers() > 0,
+        });
+        return noStoreJson({
+          ok: true,
+          config: result.config,
+          storage: getStorageInfo(storageContext, runningBrowsers()),
+          restartRequired: true,
+        });
+      } catch (error) {
+        const status = error instanceof StorageMigrationError ? error.status : 500;
+        return noStoreJson({ ok: false, error: msg(error) }, status);
+      }
+    }
+
+    return noStoreJson({ ok: false, error: "Unknown storage operation" }, 404);
   }
 
   if (pathname === "/ui/api/logs" && req.method === "GET") {

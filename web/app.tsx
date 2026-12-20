@@ -90,6 +90,12 @@ import {
   fetchHealth,
   fetchDiskSpace,
   type DiskSpace,
+  fetchStorageInfo,
+  validateStoragePath,
+  migrateStorage,
+  resetStorage,
+  type StorageInfo,
+  type StorageValidationResult,
   fetchLogs,
   fetchDiagnose,
   checkProxy,
@@ -1571,6 +1577,19 @@ function App() {
   const [logDir, setLogDir] = useState<string | undefined>(undefined);
   const [diskSpace, setDiskSpace] = useState<DiskSpace | null>(null);
   const [diskWarningDismissed, setDiskWarningDismissed] = useState(false);
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+  const [storageWarningDismissed, setStorageWarningDismissed] = useState(false);
+  const [storageDataInput, setStorageDataInput] = useState("");
+  const [storageRuntimesInput, setStorageRuntimesInput] = useState("");
+  const [storageSeparateRuntimes, setStorageSeparateRuntimes] = useState(false);
+  const [storageKeepBackup, setStorageKeepBackup] = useState(true);
+  const [storageDataValidation, setStorageDataValidation] = useState<StorageValidationResult | null>(null);
+  const [storageRuntimesValidation, setStorageRuntimesValidation] = useState<StorageValidationResult | null>(null);
+  const [storageValidating, setStorageValidating] = useState(false);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [storageResetting, setStorageResetting] = useState(false);
+  const [storageErr, setStorageErr] = useState<string | null>(null);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
   const [logView, setLogView] = useState<{ file: string; content: string } | null>(null);
   const [logErr, setLogErr] = useState<string | null>(null);
   const [diag, setDiag] = useState<DiagnoseReport | null>(null);
@@ -2426,6 +2445,186 @@ function App() {
       .then((value) => setCloseToTray(value === true ? "tray" : value === false ? "quit" : "ask"))
       .catch(() => {});
   }, [view, settingsTab]);
+
+  const loadStorageInfo = useCallback(async () => {
+    try {
+      const info = await fetchStorageInfo();
+      setStorageInfo(info);
+      if (info.customRuntimesDir) setStorageSeparateRuntimes(true);
+    } catch {
+      // Storage info is optional in tests or legacy setups without a state root.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStorageInfo();
+  }, [loadStorageInfo]);
+
+  useEffect(() => {
+    if (view === "settings" && settingsTab === "general") {
+      void loadStorageInfo();
+    }
+  }, [view, settingsTab, loadStorageInfo]);
+
+  useEffect(() => {
+    const trimmed = storageDataInput.trim();
+    if (!trimmed) {
+      setStorageDataValidation(null);
+      return;
+    }
+    let cancelled = false;
+    setStorageValidating(true);
+    const timer = window.setTimeout(() => {
+      void validateStoragePath(trimmed, "data")
+        .then((result) => {
+          if (!cancelled) setStorageDataValidation(result);
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setStorageDataValidation({
+              ok: false,
+              normalizedPath: trimmed,
+              error: error instanceof Error ? error.message : String(error),
+              warnings: [],
+              freeBytes: null,
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setStorageValidating(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [storageDataInput]);
+
+  useEffect(() => {
+    const trimmed = storageSeparateRuntimes ? storageRuntimesInput.trim() : "";
+    if (!trimmed) {
+      setStorageRuntimesValidation(null);
+      return;
+    }
+    let cancelled = false;
+    setStorageValidating(true);
+    const timer = window.setTimeout(() => {
+      void validateStoragePath(trimmed, "runtimes")
+        .then((result) => {
+          if (!cancelled) setStorageRuntimesValidation(result);
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setStorageRuntimesValidation({
+              ok: false,
+              normalizedPath: trimmed,
+              error: error instanceof Error ? error.message : String(error),
+              warnings: [],
+              freeBytes: null,
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setStorageValidating(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [storageRuntimesInput, storageSeparateRuntimes]);
+
+  const formatStorageBytes = (bytes: number): string => {
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${bytes} B`;
+  };
+
+  const browseStorageFolder = async (kind: "data" | "runtimes") => {
+    const invoke = desktopInvoke();
+    if (!invoke) return;
+    setStorageErr(null);
+    try {
+      const current = kind === "data"
+        ? (storageDataInput.trim() || storageInfo?.activeDataDir)
+        : (storageRuntimesInput.trim() || storageInfo?.activeRuntimesDir);
+      const picked = await invoke("pick_storage_directory", {
+        initialDir: current || null,
+        title: kind === "data" ? t("Choose data folder") : t("Choose browser runtimes folder"),
+      });
+      if (typeof picked === "string" && picked.trim()) {
+        if (kind === "data") setStorageDataInput(picked);
+        else setStorageRuntimesInput(picked);
+      }
+    } catch (error) {
+      setStorageErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const applyStorageMigration = async () => {
+    const nextDataDir = storageDataInput.trim() || undefined;
+    const nextRuntimesDir = storageSeparateRuntimes && storageRuntimesInput.trim()
+      ? storageRuntimesInput.trim()
+      : undefined;
+    if (!nextDataDir && !nextRuntimesDir) return;
+    setStorageBusy(true);
+    setStorageErr(null);
+    setStorageNotice(null);
+    try {
+      const result = await migrateStorage({
+        ...(nextDataDir ? { dataDir: nextDataDir } : {}),
+        ...(nextRuntimesDir ? { runtimesDir: nextRuntimesDir } : {}),
+        keepBackup: storageKeepBackup,
+      });
+      setStorageInfo(result.storage);
+      setStorageDataInput("");
+      setStorageRuntimesInput("");
+      setStorageDataValidation(null);
+      setStorageRuntimesValidation(null);
+      setRestartRequired(true);
+      setStorageNotice(t("Storage location updated. Restart AliasMode to use the new folder."));
+      const invoke = desktopInvoke();
+      if (invoke) {
+        await invoke("restart_after_mode_change");
+      }
+    } catch (error) {
+      setStorageErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const handleResetStorage = async () => {
+    const ok = await confirm({
+      title: t("Reset to default"),
+      message: t("Reset storage location to default? AliasMode will switch back to the default folder on restart. Your custom folder will remain on disk."),
+      confirmLabel: t("Reset to default"),
+    });
+    if (!ok) return;
+    setStorageResetting(true);
+    setStorageErr(null);
+    setStorageNotice(null);
+    try {
+      const result = await resetStorage({ kind: "all" });
+      setStorageInfo(result.storage);
+      setStorageDataInput("");
+      setStorageRuntimesInput("");
+      setStorageSeparateRuntimes(false);
+      setStorageDataValidation(null);
+      setStorageRuntimesValidation(null);
+      setRestartRequired(true);
+      setStorageNotice(t("Storage location reset to default. Restart AliasMode to apply."));
+      const invoke = desktopInvoke();
+      if (invoke) {
+        await invoke("restart_after_mode_change");
+      }
+    } catch (error) {
+      setStorageErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStorageResetting(false);
+    }
+  };
 
   const changeCloseToTray = async (choice: "ask" | "tray" | "quit") => {
     const previous = closeToTray;
@@ -4643,6 +4842,18 @@ function App() {
           </button>
         </div>
       )}
+      {storageInfo?.warning && !storageWarningDismissed && (
+        <div className="update-banner update-result warning" role="alert">
+          <Icon name="warning" />
+          <div className="update-copy">
+            <strong>{t("Storage location fallback")}</strong>
+            <span>{storageInfo.warning}</span>
+          </div>
+          <button className="update-result-dismiss" type="button" aria-label={t("Dismiss storage warning")} onClick={() => setStorageWarningDismissed(true)}>
+            <Icon name="close" className="sm" />
+          </button>
+        </div>
+      )}
       {desktopUpdateResultSummary && !desktopUpdateResultDismissed && (
         <div
           className={`update-banner update-result ${desktopUpdateResultSummary.tone}`}
@@ -5367,6 +5578,171 @@ function App() {
             </div>
             </div>
           </section>
+{storageInfo && (() => {
+            const hasDataInput = storageDataInput.trim().length > 0;
+            const hasRuntimesInput = storageSeparateRuntimes && storageRuntimesInput.trim().length > 0;
+            const dataValid = !hasDataInput || storageDataValidation?.ok === true;
+            const runtimesValid = !hasRuntimesInput || storageRuntimesValidation?.ok === true;
+            const anyRunning = runningCount > 0 || storageInfo.runningBrowsers > 0;
+            const canMove = (hasDataInput || hasRuntimesInput) && dataValid && runtimesValid && !storageValidating && !anyRunning && !storageBusy && !storageResetting;
+            const storageWarnings = [
+              ...(storageDataValidation?.warnings ?? []),
+              ...(storageSeparateRuntimes ? (storageRuntimesValidation?.warnings ?? []) : []),
+            ];
+            return (
+              <section className="settings-card">
+                <header><Icon name="folder" className="sm" /><h2>{t("Data storage")}</h2></header>
+                <div className="card-body">
+                  <p>{t("Choose where AliasMode stores profiles, databases, logs, and downloaded browser runtimes.")}</p>
+                  {storageInfo.warning && (
+                    <div className="update-last-result warning" role="alert">
+                      <strong>{t("Storage location fallback")}</strong>
+                      <span>{storageInfo.warning}</span>
+                    </div>
+                  )}
+                  {(storageInfo.envOverrides.dataDir || storageInfo.envOverrides.runtimesDir) && (
+                    <div className="update-last-result warning" role="status">
+                      <span>{t("Environment variable override is active for storage paths.")}</span>
+                    </div>
+                  )}
+                  <div className="storage-summary">
+                    <div className="storage-path-item">
+                      <div className="storage-path-head">
+                        <span>{t("Current data folder")}</span>
+                        <span className="storage-path-meta">
+                          <span className="chip">{storageInfo.customDataDir ? t("Custom") : t("Default")}</span>
+                          <span>
+                            {storageInfo.dataFreeBytes !== null
+                              ? t("{size} used · {free} free", {
+                                  size: formatStorageBytes(storageInfo.dataDirSizeBytes),
+                                  free: formatStorageBytes(storageInfo.dataFreeBytes),
+                                })
+                              : t("{size} used", { size: formatStorageBytes(storageInfo.dataDirSizeBytes) })}
+                          </span>
+                        </span>
+                      </div>
+                      <code className="storage-path-val mono" title={storageInfo.activeDataDir}>{storageInfo.activeDataDir}</code>
+                    </div>
+                    <div className="storage-path-item">
+                      <div className="storage-path-head">
+                        <span>{t("Browser runtimes folder")}</span>
+                        <span className="storage-path-meta">
+                          <span className="chip">{storageInfo.customRuntimesDir ? t("Custom") : t("Default")}</span>
+                          <span>{t("{size} used", { size: formatStorageBytes(storageInfo.runtimesDirSizeBytes) })}</span>
+                        </span>
+                      </div>
+                      <code className="storage-path-val mono" title={storageInfo.activeRuntimesDir}>{storageInfo.activeRuntimesDir}</code>
+                    </div>
+                  </div>
+                  <label className="fld">
+                    <span>{t("New data folder")}</span>
+                    <div className="storage-input-row">
+                      <input
+                        className="input mono"
+                        type="text"
+                        placeholder={storageInfo.activeDataDir}
+                        value={storageDataInput}
+                        disabled={storageBusy || storageResetting}
+                        onChange={(e) => { setStorageDataInput(e.target.value); setStorageErr(null); setStorageNotice(null); }}
+                      />
+                      {desktopInvoke() && (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={storageBusy || storageResetting}
+                          onClick={() => void browseStorageFolder("data")}
+                        >{t("Browse…")}</button>
+                      )}
+                    </div>
+                  </label>
+                  {storageDataValidation && !storageDataValidation.ok && storageDataValidation.error && (
+                    <div className="modal-err" role="alert">{storageDataValidation.error}</div>
+                  )}
+                  <label className="extchk">
+                    <input
+                      type="checkbox"
+                      checked={storageSeparateRuntimes}
+                      disabled={storageBusy || storageResetting}
+                      onChange={(e) => {
+                        setStorageSeparateRuntimes(e.target.checked);
+                        if (!e.target.checked) {
+                          setStorageRuntimesInput("");
+                          setStorageRuntimesValidation(null);
+                        }
+                      }}
+                    />
+                    <span>{t("Store browser runtimes in a separate folder")}</span>
+                  </label>
+                  {storageSeparateRuntimes && (
+                    <label className="fld">
+                      <span>{t("New browser runtimes folder")}</span>
+                      <div className="storage-input-row">
+                        <input
+                          className="input mono"
+                          type="text"
+                          placeholder={storageInfo.activeRuntimesDir}
+                          value={storageRuntimesInput}
+                          disabled={storageBusy || storageResetting}
+                          onChange={(e) => { setStorageRuntimesInput(e.target.value); setStorageErr(null); setStorageNotice(null); }}
+                        />
+                        {desktopInvoke() && (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={storageBusy || storageResetting}
+                            onClick={() => void browseStorageFolder("runtimes")}
+                          >{t("Browse…")}</button>
+                        )}
+                      </div>
+                    </label>
+                  )}
+                  {storageSeparateRuntimes && storageRuntimesValidation && !storageRuntimesValidation.ok && storageRuntimesValidation.error && (
+                    <div className="modal-err" role="alert">{storageRuntimesValidation.error}</div>
+                  )}
+                  {storageValidating && <p className="hint">{t("Checking folder…")}</p>}
+                  {storageWarnings.map((warning, index) => (
+                    <div key={`${warning.code}-${index}`} className="update-last-result warning" role="status">
+                      <span>{warning.message}</span>
+                    </div>
+                  ))}
+                  <label className="extchk">
+                    <input
+                      type="checkbox"
+                      checked={storageKeepBackup}
+                      disabled={storageBusy || storageResetting}
+                      onChange={(e) => setStorageKeepBackup(e.target.checked)}
+                    />
+                    <span>{t("Keep old folder as backup")}</span>
+                  </label>
+                  {anyRunning && (
+                    <p className="hint" role="status">{t("Close all running browser profiles before moving data storage.")}</p>
+                  )}
+                  {storageErr && <div className="modal-err" role="alert">{storageErr}</div>}
+                  {storageNotice && <div className="update-last-result success" role="status"><span>{storageNotice}</span></div>}
+                  <div className="storage-actions">
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={!canMove}
+                      onClick={() => void applyStorageMigration()}
+                    >
+                      {storageBusy ? t("Moving…") : t("Move & restart")}
+                    </button>
+                    {(storageInfo.customDataDir || storageInfo.customRuntimesDir) && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={anyRunning || storageBusy || storageResetting}
+                        onClick={() => void handleResetStorage()}
+                      >
+                        {storageResetting ? t("Resetting…") : t("Reset to default")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
 {closeToTray && (
             <section className="settings-card">
               <header><Icon name="settings" className="sm" /><h2>{t("When the window closes")}</h2></header>

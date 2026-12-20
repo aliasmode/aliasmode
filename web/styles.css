@@ -1545,6 +1545,18 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
 .settings-row small { display: block; color: var(--faint); font-size: 10.5px; font-weight: 400; }
 .settings-row .select { height: 28px; font-size: 12px; }
 .update-actions { display: flex; gap: 8px; }
+.storage-summary { display: flex; flex-direction: column; gap: 8px; }
+.storage-path-item { display: flex; flex-direction: column; gap: 3px; }
+.storage-path-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.storage-path-head > span { color: var(--muted); font-size: 12px; }
+.storage-path-meta { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 11px; }
+.storage-path-val {
+  display: block; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface-sunken); color: var(--ink); font-size: 11.5px; word-break: break-all;
+}
+.storage-input-row { display: flex; gap: 6px; align-items: center; }
+.storage-input-row .input { flex: 1; min-width: 0; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .team-code { display: flex; gap: 6px; }
 .team-code .input, .team-code .select { height: 32px; }
 .team-code .input { flex: 1; min-width: 0; }
