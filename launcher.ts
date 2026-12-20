@@ -38,7 +38,7 @@ import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type Pr
 import { canonicalTimezone, localeAfterProxyExit } from "./profile-locale.ts";
 import type { AutofillBridge } from "./autofill-bridge.ts";
 import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-extension.ts";
-import { isFirefoxAddonId } from "./extensions.ts";
+import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
   chromiumHasExitSwitches, chromiumMediaArgs, DEFAULT_WINDOW_HEIGHT_SCALE, DEFAULT_WINDOW_WIDTH_SCALE, deriveFingerprintFlags, isMobileUserAgent, launchWindowSize,
@@ -2290,6 +2290,7 @@ export class Launcher {
 
     if (profile.proxy) await this.persistWebRtcPolicyPreference(profileId);
     await this.persistImagesPreference(profileId, !!profile.blockMedia);
+    await this.persistExtensionsDeveloperModePreference(profileId, this.profileNeedsExtensionsDeveloperMode(profile));
 
     // Identity bookmark (#2): `<name> · #<serial>` on a visible bookmark bar, pointing at the card.
     if (SESSION_LAUNCH) {
@@ -4490,6 +4491,66 @@ export class Launcher {
     mkdirSync(join(base, "Default"), { recursive: true });
     try { await writeFileAtomic(file, JSON.stringify(prefs)); }
     catch (error) { throw new Error(`cannot persist image setting for ${profileId}: ${error instanceof Error ? error.message : error}`); }
+  }
+
+  private profileNeedsExtensionsDeveloperMode(profile: Profile): boolean {
+    for (const id of profile.extensions ?? []) {
+      if (isFirefoxAddonId(id)) continue;
+      const extension = this.store.getExtension(id);
+      if (extension && extensionNeedsDeveloperMode(extension.id, extension.loadDir)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Enable `extensions.ui.developer_mode` in Default/Preferences when the profile has assigned
+   * local/file-uploaded extensions or extensions requesting `userScripts`. Never forces it off
+   * when disabled so a user's manual toggle stays intact. On Windows/macOS Chromium, this pref
+   * is also tracked in Secure Preferences (ENFORCE_ON_LOAD), so existing profiles may require
+   * an engine-side switch to guarantee persistence across pref-hash enforcement.
+   */
+  private async persistExtensionsDeveloperModePreference(profileId: string, enabled: boolean): Promise<void> {
+    if (!enabled) return;
+    const base = this.containedUserDataDir(profileId, "persistExtensionsDeveloperModePreference");
+    if (!base) throw new Error(`cannot persist extensions developer mode for unsafe profile id ${JSON.stringify(profileId)}`);
+    const dir = join(base, "Default");
+    const file = join(dir, "Preferences");
+    let parsed: unknown = {};
+    if (existsSync(file)) {
+      try {
+        parsed = JSON.parse(readFileSync(file, "utf8"));
+      } catch (error) {
+        throw new Error(
+          `cannot persist extensions developer mode for ${profileId}: Preferences is unreadable (${error instanceof Error ? error.message : error})`,
+        );
+      }
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(`cannot persist extensions developer mode for ${profileId}: Preferences root is not an object`);
+    }
+    const prefs = parsed as Record<string, unknown>;
+    const priorExtensions = prefs.extensions && typeof prefs.extensions === "object" && !Array.isArray(prefs.extensions)
+      ? (prefs.extensions as Record<string, unknown>)
+      : {};
+    const priorUi = priorExtensions.ui && typeof priorExtensions.ui === "object" && !Array.isArray(priorExtensions.ui)
+      ? (priorExtensions.ui as Record<string, unknown>)
+      : {};
+    if (priorUi.developer_mode === true) return;
+    prefs.extensions = {
+      ...priorExtensions,
+      ui: {
+        ...priorUi,
+        developer_mode: true,
+      },
+    };
+    mkdirSync(dir, { recursive: true });
+    try {
+      await writeFileAtomic(file, JSON.stringify(prefs));
+    } catch (error) {
+      throw new Error(
+        `cannot persist extensions developer mode for ${profileId}: ${error instanceof Error ? error.message : error}`,
+      );
+    }
   }
 
   /** Persist the WebRTC routing floor as profile state as well as argv state. */
