@@ -328,10 +328,8 @@ async function launchOwner(input) {
   try {
     return await runtime.firefox.launchPersistentContext(input.userDataDir, firefoxLaunchOptions(input));
   } catch (error) {
-    // The log keeps stderr's last lines when the worker ends. Without this, a failed start has no reason there.
     const lines = String(error?.message ?? error).split("\n").map((line) => line.trim()).filter((line) => line && !line.includes("<launching>"));
-    console.error([lines[0], ...lines.slice(1).slice(-4)].join("\n"));
-    throw typed("operation_failed");
+    throw Object.assign(typed("operation_failed"), { reason: [lines[0], ...lines.slice(1).slice(-4)].join("\n") });
   }
 }
 
@@ -594,6 +592,8 @@ if (process.argv.some((argument) => argument.startsWith("--aliasmode-firefox-own
     await run();
   } catch (error) {
     const code = ERROR_MESSAGES[error?.code] ? error.code : "operation_failed";
+    // The app logs stderr's last lines when the worker ends. Without this, a failed start has no reason there.
+    console.error(error?.reason ?? String(error?.stack ?? error).split("\n").slice(0, 3).join("\n"));
     process.stdout.write(`${JSON.stringify({ version: VERSION, ok: false, error: { code, message: ERROR_MESSAGES[code] } })}\n`);
     process.exitCode = 1;
   }
