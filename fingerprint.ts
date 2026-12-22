@@ -16,6 +16,7 @@
 import { availableParallelism } from "node:os";
 import type { Profile, ProfileEngine, ProfileHardware, ProfileIdentity } from "./types.ts";
 import { proxyUrl } from "./proxy.ts";
+import { ALIASMODE_CHROMIUM_VERSION } from "./aliasmode-chromium.ts";
 
 /** FNV-1a 32-bit hash → positive integer. Stable across runs and platforms. */
 export function deterministicSeed(profileId: string): number {
@@ -68,16 +69,18 @@ export function normalizeProfileIdentity(value: unknown): ProfileIdentity | unde
   const fail = () => { throw new Error("unsupported profile identity"); };
   const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const id = (v: unknown) => typeof v === "string" && IDENTITY_VALUE.test(v);
-  if (!isObject(value) || Object.keys(value).some((key) => key !== "gpu" && key !== "textBucket" && key !== "mediaCatalogue")) fail();
-  const { gpu, textBucket, mediaCatalogue } = value as Record<string, unknown>;
+  if (!isObject(value) || Object.keys(value).some((key) => key !== "gpu" && key !== "textBucket" && key !== "mediaCatalogue" && key !== "gpuCatalogue")) fail();
+  const { gpu, textBucket, mediaCatalogue, gpuCatalogue } = value as Record<string, unknown>;
   if (gpu !== undefined && (!isObject(gpu) || !id(gpu.vendor) || (gpu.anchor !== undefined && !id(gpu.anchor))
     || Object.keys(gpu).some((key) => key !== "vendor" && key !== "anchor"))) fail();
   if (textBucket !== undefined && !id(textBucket)) fail();
   if (mediaCatalogue !== undefined && !(Number.isSafeInteger(mediaCatalogue) && (mediaCatalogue as number) > 0)) fail();
+  if (gpuCatalogue !== undefined && !(Number.isSafeInteger(gpuCatalogue) && (gpuCatalogue as number) > 0)) fail();
   const identity: ProfileIdentity = {
     ...(isObject(gpu) ? { gpu: { vendor: gpu.vendor as string, ...(gpu.anchor !== undefined ? { anchor: gpu.anchor as string } : {}) } } : {}),
     ...(textBucket !== undefined ? { textBucket: textBucket as string } : {}),
     ...(mediaCatalogue !== undefined ? { mediaCatalogue: mediaCatalogue as number } : {}),
+    ...(gpuCatalogue !== undefined ? { gpuCatalogue: gpuCatalogue as number } : {}),
   };
   return Object.keys(identity).length ? identity : undefined;
 }
@@ -155,9 +158,21 @@ export const CHROMIUM_MEDIA_CATALOGUE_SWITCH = "--fingerprint-media-catalogue";
 /** The media device table new AliasMode Chromium profiles store (ProfileIdentity.mediaCatalogue). */
 export const NEW_PROFILE_MEDIA_CATALOGUE = 2;
 
-/** The stored identity of a new AliasMode Chromium profile: its GPU decision and the second media device table. */
-export function newChromiumIdentity(gpu: ProfileIdentity["gpu"]): ProfileIdentity {
-  return { ...(gpu ? { gpu } : {}), mediaCatalogue: NEW_PROFILE_MEDIA_CATALOGUE };
+/** Selects the engine's GPU table. */
+export const CHROMIUM_GPU_CATALOGUE_SWITCH = "--fingerprint-gpu-catalogue";
+/** The GPU table new AliasMode Chromium profiles store (ProfileIdentity.gpuCatalogue). */
+export const NEW_PROFILE_GPU_CATALOGUE = 2;
+
+/**
+ * The stored identity of a new AliasMode Chromium profile: its GPU decision, the second media device
+ * table and, from Chromium 160, the second GPU table. An older engine ignores the GPU table switch.
+ */
+export function newChromiumIdentity(gpu: ProfileIdentity["gpu"], engineVersion: string = ALIASMODE_CHROMIUM_VERSION): ProfileIdentity {
+  return {
+    ...(gpu ? { gpu } : {}),
+    mediaCatalogue: NEW_PROFILE_MEDIA_CATALOGUE,
+    ...(Number.parseInt(engineVersion, 10) >= 160 ? { gpuCatalogue: NEW_PROFILE_GPU_CATALOGUE } : {}),
+  };
 }
 
 /**
@@ -166,6 +181,14 @@ export function newChromiumIdentity(gpu: ProfileIdentity["gpu"]): ProfileIdentit
  */
 export function chromiumMediaArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
   return profile.chromiumRuntime && profile.identity?.mediaCatalogue === 2 ? [`${CHROMIUM_MEDIA_CATALOGUE_SWITCH}=2`] : [];
+}
+
+/**
+ * The GPU table flag of one AliasMode Chromium launch: only for a profile made with the second
+ * table. Every other profile keeps the GPU the engine's first table gave it.
+ */
+export function chromiumGpuCatalogueArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
+  return profile.chromiumRuntime && profile.identity?.gpuCatalogue === 2 ? [`${CHROMIUM_GPU_CATALOGUE_SWITCH}=2`] : [];
 }
 
 /** The hardware after the user types a processor count, or clears it: CloakBrowser then draws its count from the seed again. */

@@ -271,9 +271,9 @@ test("new profiles keep their Chromium runtime fixed locally and in Cloud payloa
 
   // Cloud carries the runtime in schema V3, which older clients reject
   // instead of opening it on CloakBrowser. Default profiles stay V1.
-  // (A new profile also stores an identity, which travels in V5; without it the runtime alone is V3.)
+  // (A new profile also stores an identity with a GPU catalogue, which travels in V6; without it the runtime alone is V3.)
   const { identity: _identity5, ...betaV3 } = beta;
-  expect(encodePortableProfile(beta).schemaVersion).toBe(5);
+  expect(encodePortableProfile(beta).schemaVersion).toBe(6);
   const payload = encodePortableProfile(betaV3);
   expect(payload.schemaVersion).toBe(3);
   expect(payload.profile).toMatchObject({ chromiumRuntime: "aliasmode" });

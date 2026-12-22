@@ -375,7 +375,19 @@ export interface PortableProfileV5 {
   session: PortableSessionV1;
 }
 
-export type PortableProfile = PortableProfileV1 | PortableProfileV2 | PortableProfileV3 | PortableProfileV4 | PortableProfileV5;
+/** V5 with the GPU table of the profile. Older clients reject it instead of opening it with another GPU. */
+export interface PortableProfileV6 {
+  schemaVersion: 6;
+  profile: PortableProfileV3["profile"] & {
+    identity: PortableProfileIdentity & {
+      /** The engine's GPU catalogue of the profile (a positive integer, e.g. 2). */
+      gpuCatalogue: number;
+    };
+  };
+  session: PortableSessionV1;
+}
+
+export type PortableProfile = PortableProfileV1 | PortableProfileV2 | PortableProfileV3 | PortableProfileV4 | PortableProfileV5 | PortableProfileV6;
 
 export interface CloudProfileSummary {
   id: string;

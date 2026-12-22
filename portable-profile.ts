@@ -1,4 +1,4 @@
-import type { PortableProfile, PortableProfileV1, PortableProfileV2, PortableProfileV3, PortableProfileV4, PortableProfileV5, PortableSessionV1 } from "./contracts/cloud-v1.ts";
+import type { PortableProfile, PortableProfileV1, PortableProfileV2, PortableProfileV3, PortableProfileV4, PortableProfileV5, PortableProfileV6, PortableSessionV1 } from "./contracts/cloud-v1.ts";
 import type { ChromiumRuntime, FirefoxProfileConfig, Profile, ProfileHardware } from "./types.ts";
 import { normalizeChromiumRuntime, normalizeProfileEngine } from "./firefox-config.ts";
 import { normalizeProfileHardware, normalizeProfileIdentity } from "./fingerprint.ts";
@@ -27,7 +27,7 @@ export function encodePortableProfile(
   sessionBundle?: string,
   newIdentity?: string,
 ): PortableProfileV2;
-export function encodePortableProfile(profile: Profile, sessionBundle?: string, newIdentity?: string): PortableProfileV1 | PortableProfileV3 | PortableProfileV4 | PortableProfileV5;
+export function encodePortableProfile(profile: Profile, sessionBundle?: string, newIdentity?: string): PortableProfileV1 | PortableProfileV3 | PortableProfileV4 | PortableProfileV5 | PortableProfileV6;
 export function encodePortableProfile(profile: Profile, sessionBundle?: string, newIdentity?: string): PortableProfile {
   assertValidProfile(profile);
   const engine = normalizeProfileEngine(profile.engine, profile.firefox);
@@ -90,6 +90,8 @@ export function encodePortableProfile(profile: Profile, sessionBundle?: string, 
     const chromium = { ...portableProfile, chromiumRuntime, ...(hardware ? { hardware } : {}), ...displayScale };
     // Also a new version for a stored identity: an older client would open the profile without it and save it without it.
     const identity = normalizeProfileIdentity(profile.identity);
+    const gpuCatalogue = identity?.gpuCatalogue;
+    if (gpuCatalogue !== undefined) return { schemaVersion: 6, profile: { ...chromium, identity: { ...identity, gpuCatalogue } }, session };
     if (identity) return { schemaVersion: 5, profile: { ...chromium, identity }, session };
     return { schemaVersion: 3, profile: chromium, session };
   }
@@ -133,21 +135,21 @@ export function decodePortableProfile(payload: PortableProfile): {
   if (portableProfile.blockMedia !== undefined && portableProfile.blockMedia !== true) {
     throw new Error("unsupported portable profile payload");
   }
-  // Only AliasMode Chromium (V3, and V5 with a stored identity) profiles carry a display scale.
+  // Only AliasMode Chromium (V3, and V5 or V6 with a stored identity) profiles carry a display scale.
   const schemaVersion = payload.schemaVersion as number;
-  if (portableProfile.displayScale !== undefined && ((schemaVersion !== 3 && schemaVersion !== 5) || !isDisplayScale(portableProfile.displayScale))) {
+  if (portableProfile.displayScale !== undefined && ((schemaVersion !== 3 && schemaVersion !== 5 && schemaVersion !== 6) || !isDisplayScale(portableProfile.displayScale))) {
     throw new Error("unsupported portable profile payload");
   }
-  if (portableProfile.identity !== undefined && schemaVersion !== 5) throw new Error("unsupported portable profile payload");
-  if (schemaVersion === 1 || schemaVersion === 3 || schemaVersion === 4 || schemaVersion === 5) {
+  if (portableProfile.identity !== undefined && schemaVersion !== 5 && schemaVersion !== 6) throw new Error("unsupported portable profile payload");
+  if (schemaVersion === 1 || schemaVersion === 3 || schemaVersion === 4 || schemaVersion === 5 || schemaVersion === 6) {
     if (portableProfile.engine !== undefined || portableProfile.firefox !== undefined) {
       throw new Error("portable Chromium profile cannot include a Firefox config");
     }
     engine = normalizeProfileEngine(undefined, undefined);
     chromiumRuntime = normalizeChromiumRuntime(portableProfile.chromiumRuntime, engine.engine);
     // V1 carries neither; V3 always has a runtime and may have hardware; V4 is CloakBrowser with hardware;
-    // V5 is V3 with a stored identity.
-    const carried = chromiumRuntime ? identity ? 5 : 3 : hardware ? 4 : 1;
+    // V5 is V3 with a stored identity; V6 is V5 with a GPU catalogue.
+    const carried = chromiumRuntime ? identity ? identity.gpuCatalogue !== undefined ? 6 : 5 : 3 : hardware ? 4 : 1;
     if (schemaVersion !== carried) throw new Error("unsupported portable profile payload");
   } else if (payload.schemaVersion === 2) {
     if (portableProfile.engine !== "firefox") throw new Error("unsupported portable profile payload");
