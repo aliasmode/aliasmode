@@ -1,30 +1,40 @@
 {
- "_notes": "Throwaway: Chromium 160 test build 6 against stock Chrome and released 159, software-host mode as the app launches it.",
+ "_notes": "Throwaway: iphey only, many visits.",
  "parts": [
   {
-   "part": "stock",
-   "engine": "chromium:gates-candidate-chromium-160-6",
-   "targets": "stock-chrome"
+   "part": "c160-1",
+   "engine": "chromium:gates-candidate-chromium-160-8",
+   "targets": "stock,rand,fixed,claimed,screen,rand"
   },
   {
-   "part": "c160-app1",
-   "engine": "chromium:gates-candidate-chromium-160-6",
-   "targets": "chromium-app-windows-s1"
+   "part": "c160-2",
+   "engine": "chromium:gates-candidate-chromium-160-8",
+   "targets": "stock,rand,fixed,claimed,screen,rand"
   },
   {
-   "part": "c160-app2",
-   "engine": "chromium:gates-candidate-chromium-160-6",
-   "targets": "chromium-app-windows-s2"
+   "part": "c160-3",
+   "engine": "chromium:gates-candidate-chromium-160-8",
+   "targets": "stock,rand,fixed,claimed,screen,rand"
   },
   {
-   "part": "c160-plain",
-   "engine": "chromium:gates-candidate-chromium-160-6",
-   "targets": "chromium-plain-windows-s1"
+   "part": "c160-4",
+   "engine": "chromium:gates-candidate-chromium-160-8",
+   "targets": "stock,rand,fixed,claimed,screen,rand"
   },
   {
-   "part": "b159-app1",
+   "part": "c160-5",
+   "engine": "chromium:gates-candidate-chromium-160-8",
+   "targets": "stock,rand,fixed,claimed,screen,rand"
+  },
+  {
+   "part": "b159-1",
    "engine": "chromium:v159.0.8154.34-aliasmode.1",
-   "targets": "chromium-app-windows-s1"
+   "targets": "stock,rand,fixed,rand"
+  },
+  {
+   "part": "b159-2",
+   "engine": "chromium:v159.0.8154.34-aliasmode.1",
+   "targets": "stock,rand,fixed,rand"
   }
  ]
 }

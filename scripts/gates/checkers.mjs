@@ -336,90 +336,51 @@ function openStock(name, dir, url, proxy) {
 }
 
 
-// ---------- public fingerprint checkers (2026-12-10 test task; no gates) ----------
-// One browser launch per target, the four checker pages one after another in it, OS-level input only.
-// Per page: the copied text (<site>.txt) and screenshots while paging down (<site>-N.jpg).
-const SITES = readJson(join(HERE, "checkers.json")).sites.filter((s) => !opts.sites || opts.sites.split(",").includes(s.id));
-const CROSS = HOST_OS === "linux" ? "windows" : HOST_OS === "windows" ? "macos" : "windows";
-const ALL_TARGETS = ["stock-chrome", "stock-firefox",
-  `chromium-app-${HOST_OS}-s1`, `chromium-app-${HOST_OS}-s2`, `chromium-app-${CROSS}-s1`, `chromium-plain-${HOST_OS}-s1`,
-  // r2 gates (throwaway): Firefox app-mode personas of every OS on any host.
-  ...["linux", "windows", "macos"].flatMap((o) => [`firefox-app-${o}-s1`, `firefox-app-${o}-s2`])];
-const SEEDS = { s1: 104729, s2: 23757 };
-async function blankServer() {
-  const server = createHttpServer((req, res) => { res.setHeader("content-type", "text/html"); res.end("<title>New Tab</title>"); });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return { url: `http://127.0.0.1:${server.address().port}/blank`, close: () => server.close() };
-}
-async function session(E, target, tz, start) {
-  const shots = join(OUT, target);
-  mkdirSync(shots, { recursive: true });
-  const dir = join(WORK, `${target}-${Date.now()}`);
-  let browser;
-  if (target.startsWith("stock-")) browser = openStock(target.slice(6), dir, start, undefined);
-  else {
-    const [engine, mode, os, seed] = target.split("-");
-    const profile = buildProfile(engine, os, `chk-${engine}-${os}-${seed}`, SEEDS[seed], tz);
-    writeFileSync(join(shots, "profile.json"), JSON.stringify(profile, null, 1));
-    browser = openOurs(E, engine, mode, profile, dir, start);
-  }
-  const t0 = Date.now();
-  let win = "none", gone = false;
-  browser.exited?.then(() => { gone = true; });
-  while (!gone && Date.now() - t0 < 120_000 && (win = input("activate")) === "none") await sleep(2000);
-  const out = {};
-  if (win === "none") { log(`${target}: no browser window ${browser.error().slice(-400)}`); await browser.stop(); return { error: "no window" }; }
-  await sleep(4000);
-  for (const site of SITES) {
-    input("activate");
-    input("open", site.url);
-    await sleep((site.wait ?? 20) * 1000);
-    for (const step of (target.includes("firefox") && site.steps_firefox) || site.steps || []) {
-      if (step.click) { const [x, y, w, h] = input("geometry").split(" ").map(Number); input("click", Math.round(x + w * step.click[0]), Math.round(y + h * step.click[1])); }
-      if (step.type) { input("type", step.type); await sleep(500); }
-      if (step.key) for (let i = 0; i < (step.repeat ?? 1); i++) { input("key", step.key); await sleep(400); }
-      if (step.wait) await sleep(step.wait * 1000);
-    }
-    const file = join(shots, `${site.id}.txt`);
-    const page = await readPage(site, file, site.ready ?? ".", site.max_wait ?? 60, Date.now());
-    if (site.settle) { await sleep(site.settle * 1000); input("copytext", file, ...(site.copy_at ?? [])); }
-    input("key", "ctrl+Home"); await sleep(800);
-    input("shot", join(shots, `${site.id}-0.jpg`));
-    for (let i = 1; i <= (site.pages ?? 5); i++) { input("key", "Next"); await sleep(900); input("shot", join(shots, `${site.id}-${i}.jpg`)); }
-    const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-    out[site.id] = { ready: page.ready, chars: text.length };
-    log(`${target}: ${site.id}: ready ${page.ready}, ${text.length} chars`);
-  }
-  await browser.stop();
-  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 }); } catch (e) { log(`${target}: profile not removed (${e.code})`); }
-  return out;
-}
-async function readPage(site, file, ready, maxWait, started) {
-  let text = "";
-  for (;;) {
-    input("copytext", file, ...(site.copy_at ?? []));
-    text = existsSync(file) ? readFileSync(file, "utf8") : "";
-    if (new RegExp(ready, "ms").test(text)) return { text, ready: true };
-    if (Date.now() - started > maxWait * 1000) return { text, ready: false };
-    await sleep(5000);
-  }
-}
-const targets = (opts.targets ? opts.targets.split(",") : ALL_TARGETS).filter((t) => ALL_TARGETS.includes(t));
-const needOurs = targets.some((t) => !t.startsWith("stock-"));
-const E = needOurs ? await engines() : { versions: {} };
+
+// ---------- one checker, many visits (throwaway): a new browser profile per visit, variants in shuffled blocks ----------
+const visits = Number(opts.visits ?? 16), deadline = Date.now() + 38 * 60_000;
+const E = await engines();
 const info = await (await fetch("https://ipinfo.io/json", { signal: AbortSignal.timeout(30_000) })).json();
 const tz = info.timezone ?? "UTC";
-globalThis.CHK_TZ = tz;
-const start = await blankServer();
-const summary = { date: new Date().toISOString(), os, host: `${process.platform} ${process.arch}`, hostGpu: await readHostGpu(), engines: E.versions,
-  stock: { chrome: stockVersion("chrome"), firefox: stockVersion("firefox") }, timezone: tz, ipOrg: info.org, ipCountry: info.country, targets: {} };
-log(`engines ${JSON.stringify(E.versions)}, stock ${JSON.stringify(summary.stock)}, zone ${tz}, targets ${targets.join(",")}`);
-for (const target of targets) {
-  try { summary.targets[target] = await session(E, target, tz, start.url); } catch (e) { summary.targets[target] = { error: String(e).slice(0, 300) }; log(`${target}: ${e}`); }
-  writeFileSync(join(OUT, `summary${opts.targets ? `-${Date.now()}` : ""}.json`), JSON.stringify(summary, null, 1));
+log(`engines ${JSON.stringify(E.versions)} stock ${stockVersion("chrome")} zone ${tz} gpu ${JSON.stringify(await readHostGpu()).slice(0, 200)}`);
+const variants = (opts.targets ?? "stock,rand,fixed,claimed,screen").split(",");
+const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+const blank = createHttpServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<title>New Tab</title>"); });
+await new Promise((r) => blank.listen(0, "127.0.0.1", r));
+const start = `http://127.0.0.1:${blank.address().port}/blank`;
+const rows = [];
+let queue = [];
+for (let n = 1; n <= visits && Date.now() < deadline; n++) {
+  if (!queue.length) queue = shuffle(variants);
+  const variant = queue.shift(), dir = join(WORK, `v${n}`);
+  const seed = variant === "fixed" ? 104729 : 1 + Math.floor(Math.random() * 2 ** 31);
+  process.env.CHK_SOFT = variant === "claimed" ? "0" : "1";
+  let browser;
+  if (variant === "stock") browser = openStock("chrome", dir, start, undefined);
+  else {
+    const profile = buildProfile("chromium", "windows", `chk-${n}-${seed}`, seed, tz);
+    if (variant === "screen") Object.assign(profile, { screenWidth: 1024, screenHeight: 768 });
+    browser = openOurs(E, "chromium", "plain", profile, dir, start);
+  }
+  const t0 = Date.now(); let win = "none";
+  while (Date.now() - t0 < 60_000 && (win = input("activate")) === "none") await sleep(1500);
+  if (win === "none") { log(`VISIT ${n} ${variant} seed ${seed} no window ${browser.error().slice(-200)}`); await browser.stop(); continue; }
+  await sleep(2500);
+  input("activate"); input("open", "https://iphey.com/"); await sleep(25_000);
+  const file = join(OUT, `v${n}-${variant}.txt`);
+  let text = "", verdict = "none";
+  for (let i = 0; i < 12; i++) {
+    input("copytext", file); text = existsSync(file) ? readFileSync(file, "utf8") : "";
+    verdict = /Detected an? [^\n]*/.exec(text)?.[0].trim() ?? (/No suspicious signals/.test(text) ? "clean" : "none");
+    if (verdict !== "none") break;
+    await sleep(4000);
+  }
+  const mx = /MX Score\s+(\d+)/.exec(text)?.[1], word = /^(Trustworthy|Suspicious|Unreliable)\s*$/m.exec(text)?.[1];
+  const get = (k) => new RegExp(`^${k}\\s*\\n([^\\n]+)`, "m").exec(text)?.[1].trim();
+  const row = { n, variant, seed, verdict, word, mx, screen: get("Resolution"), gpu: get("GPU")?.slice(0, 60), cores: get("Hardware Concurrency"), mem: get("Device Memory"), canvas: get("Canvas")?.slice(9, 25), audio: get("Audio"), webgl: get("WebGL") };
+  rows.push(row); log(`VISIT ${JSON.stringify(row)}`);
+  writeFileSync(join(OUT, "visits.json"), JSON.stringify(rows, null, 1));
+  await browser.stop();
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 700 }); } catch {}
 }
-start.close();
-stopDisplay();
-rmSync(WORK, { recursive: true, force: true });
-log(`done: ${OUT}`);
-process.exit(0);
+log("done"); process.exit(0);

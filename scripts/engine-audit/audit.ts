@@ -79,7 +79,7 @@ export async function open(specFile: string, dir: string, url: string): Promise<
     const l = launcher(store, spec, join(dir, "profiles"));
     // As the app launches it: a persona of this computer's OS on a computer that draws in software shows
     // that renderer and a text bucket, without noise. --switch software-host=off tests a claimed GPU there.
-    const software = HOST_OS !== "macos" && spec.profile.platformOs === HOST_OS
+    const software = process.env.CHK_SOFT !== "0" && HOST_OS !== "macos" && spec.profile.platformOs === HOST_OS
       && await softwareRendering("chromium", spec.chromium, HOST_OS) === true;
     const args = l.buildArgs(spec.profile, PORTS.end, l.userDataDir(id), [], undefined, false, false, spec.webRtcIp, false, undefined, software);
     const env = software && HOST_OS === "linux"
