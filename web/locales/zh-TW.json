@@ -220,6 +220,8 @@
   "Anything chosen above overrides that field on every imported record, including provider exports that already carry a group.": "上方選擇的內容會覆寫每筆匯入記錄的對應欄位，包括原本已帶有群組的服務商匯出檔。",
   "No.": "編號",
   "Group": "群組",
+  "Notes": "備註",
+  "Note: {note}": "備註：{note}",
   "Tags": "標籤",
   "Proxy": "代理",
   "Action": "操作",

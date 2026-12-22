@@ -90,6 +90,7 @@ export interface CloudBrowserProfile {
   group: string;
   platform: string;
   tags: string[];
+  notes?: string;
   /** This device's number for the profile, as in its window title. Absent until the profile is stored here. */
   serial?: number;
   /** "host:port" from the locally cached decrypted profile — never user/pass.
@@ -655,6 +656,7 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
             group: profile.group,
             platform: profile.platform,
             tags: [...profile.tags],
+            ...(profile.notes ? { notes: profile.notes } : {}),
             // Cloud lists the last changed profile first, so its order changes with every open and close.
             ...(cached ? { serial: cached.serial } : {}),
             proxy: cached?.proxy ? proxyHostPort(cached.proxy) : null,

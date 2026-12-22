@@ -115,7 +115,7 @@ test("dashboard contains long roster labels inside the window", () => {
   expect(app).toContain('title={p.proxyError || p.proxy || t("No proxy")}');
   // Fixed layout plus per-column clipping keeps a long value inside its cell.
   expect(styles).toContain("table-layout: fixed");
-  expect(styles).toContain("td.col-no, td.col-name, td.col-group, td.col-tags, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }");
+  expect(styles).toContain("td.col-no, td.col-name, td.col-group, td.col-tags, td.col-notes, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }");
 });
 
 test("Account settings offers fenced Cloud sign-out and clears account state", () => {
@@ -566,7 +566,7 @@ test("the roster is sortable, pageable and its columns are selectable", () => {
   expect(app).toContain('aria-label={t("Choose visible columns")}');
   expect(app).toContain('aria-label={t("Rows per page")}');
   expect(app).toContain("const PAGE_SIZES = [25, 50, 100, 200];");
-  expect(app).toContain('const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags"];');
+  expect(app).toContain('const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags", "notes"];');
   // Layout preferences are a convenience; disabled storage must not break the roster.
   expect(app).toContain("catch { return new Set(DEFAULT_HIDDEN_COLUMNS); }");
   expect(app).toContain("catch { /* private mode / disabled storage */ }");

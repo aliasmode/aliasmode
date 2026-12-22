@@ -327,8 +327,9 @@ async function launchOwner(input) {
   await waitForProfileUnlocked(input.userDataDir);
   try {
     return await runtime.firefox.launchPersistentContext(input.userDataDir, firefoxLaunchOptions(input));
-  } catch {
-    throw typed("operation_failed");
+  } catch (error) {
+    const lines = String(error?.message ?? error).split("\n").map((line) => line.trim()).filter((line) => line && !line.includes("<launching>"));
+    throw Object.assign(typed("operation_failed"), { reason: [lines[0], ...lines.slice(1).slice(-4)].join("\n") });
   }
 }
 
@@ -572,15 +573,20 @@ async function run() {
   });
   const address = new URL(input.owner.endpoint);
   try {
-    await new Promise((resolve, reject) => {
+    const listen = (port) => new Promise((resolve, reject) => {
       server.once("error", reject);
-      server.listen(Number(address.port), address.hostname, resolve);
+      server.listen(port, address.hostname, () => { server.off("error", reject); resolve(); });
     });
+    await listen(Number(address.port)).catch((error) => {
+      if (error?.code !== "EADDRINUSE" && error?.code !== "EACCES") throw error;
+      return listen(0);
+    });
+    address.port = String(server.address().port);
   } catch (error) {
     await context.close().catch(() => {});
     throw error;
   }
-  const ready = { version: VERSION, ok: true, result: { endpoint: input.owner.endpoint, pid: process.pid, browserPid, generation: input.owner.generation } };
+  const ready = { version: VERSION, ok: true, result: { endpoint: address.href, pid: process.pid, browserPid, generation: input.owner.generation } };
   process.stdout.write(`${JSON.stringify(ready)}\n`);
   browser?.once?.("disconnected", () => { if (!closing) void shutdown(); });
   context.once?.("close", () => { if (!closing) void shutdown(); });
@@ -591,6 +597,8 @@ if (process.argv.some((argument) => argument.startsWith("--aliasmode-firefox-own
     await run();
   } catch (error) {
     const code = ERROR_MESSAGES[error?.code] ? error.code : "operation_failed";
+    // The app logs stderr's last lines when the worker ends. Without this, a failed start has no reason there.
+    console.error(error?.reason ?? String(error?.stack ?? error).split("\n").slice(0, 3).join("\n"));
     process.stdout.write(`${JSON.stringify({ version: VERSION, ok: false, error: { code, message: ERROR_MESSAGES[code] } })}\n`);
     process.exitCode = 1;
   }

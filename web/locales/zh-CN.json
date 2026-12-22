@@ -220,6 +220,8 @@
   "Anything chosen above overrides that field on every imported record, including provider exports that already carry a group.": "上方所选内容将覆盖每条导入记录的该字段，包括已自带分组的服务商导出。",
   "No.": "编号",
   "Group": "分组",
+  "Notes": "备注",
+  "Note: {note}": "备注：{note}",
   "Tags": "标签",
   "Proxy": "代理",
   "Action": "操作",

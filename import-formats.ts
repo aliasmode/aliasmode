@@ -76,6 +76,7 @@ const OS_ALIASES = [
   "fingerprintnavigatorplatform", "os",
 ];
 const TAG_ALIASES = ["tags", "tag", "labels", "profiletags"];
+const NOTE_ALIASES = ["notes", "note", "remark", "remarks"];
 const EXTENSION_ALIASES = ["extensions", "extensionids", "browserextensions", "profileextensions"];
 
 function normalizedKey(value: string): string {
@@ -290,6 +291,8 @@ function normalizeRecord(
   const tags = find(index, TAG_ALIASES);
   const tagText = list(tags.value);
   if (tags.present && tagText !== undefined) output.tags = tagText;
+  const notes = scalar(find(index, NOTE_ALIASES).value);
+  if (notes !== undefined) output.notes = notes;
   const extensions = find(index, EXTENSION_ALIASES);
   const extensionText = list(extensions.value);
   if (extensions.present && extensionText !== undefined) output.extensions = extensionText;

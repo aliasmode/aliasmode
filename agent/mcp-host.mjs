@@ -179,6 +179,7 @@ const ALIAS_TOOLS = [
             blockMedia: { type: "boolean", description: "Block images to save proxy traffic (Firefox profiles also stop video autoplay). Takes effect at next open." },
             extensions: { type: "array", items: { type: "string" } },
             tags: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+            notes: { type: "string", description: "The user's note on the profile, or an empty string to remove it" },
           },
           additionalProperties: false,
         },

@@ -908,7 +908,7 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 }
 /* Only the text columns clip: applying this to every cell makes Chrome paint a
    stray ellipsis next to the checkbox cell. */
-td.col-no, td.col-name, td.col-group, td.col-tags, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }
+td.col-no, td.col-name, td.col-group, td.col-tags, td.col-notes, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }
 .profile-table tbody tr { transition: background .1s ease; }
 .profile-table tbody tr:hover td { background: var(--surface-sunken); }
 .profile-table tbody tr.selected td { background: var(--accent-soft); }
@@ -930,6 +930,9 @@ td.col-no .no-text.custom { color: var(--accent-2-ink); }
 
 .name-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .name-cell .n { color: var(--ink); font-weight: 550; font-size: var(--t-base); letter-spacing: -0.005em; overflow: hidden; text-overflow: ellipsis; }
+/* The note itself is the tooltip; a click opens it in Edit. */
+.note-mark { margin-left: 5px; padding: 0; border: 0; background: none; color: var(--faint); vertical-align: -2px; cursor: pointer; }
+.note-mark:hover:not(:disabled) { color: var(--ink); }
 .name-cell .sub { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 11px; font-family: var(--mono); letter-spacing: -0.01em; }
 /* The engine is a mark beside the id; its name is the tooltip. */
 .name-cell .sub .engine { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font); letter-spacing: 0; }
@@ -1289,6 +1292,7 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
   font: 12px/1.6 var(--mono);
   transition: border-color .13s var(--ease), box-shadow .13s var(--ease);
 }
+.fld textarea.notes { min-height: 56px; font: inherit; }
 .fld input:hover:not(:disabled), .fld select:hover, .fld textarea:hover { border-color: var(--line-strong); }
 .fld input:focus, .fld select:focus, .fld textarea:focus { border-color: var(--accent); box-shadow: var(--sh-field), var(--ring); }
 .fld input.ro { color: var(--muted); background: var(--surface-sunken); cursor: default; }

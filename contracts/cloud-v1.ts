@@ -288,6 +288,8 @@ export interface PortableProfileV1 {
     timezoneManual?: true;
     /** Save proxy traffic: block images and video autoplay. Older clients ignore it. */
     blockMedia?: true;
+    /** The user's own text. Absent keeps the note Cloud has; an empty string removes it. */
+    notes?: string;
     locale?: string;
     /** The user typed the language; it stays when the proxy changes. Older clients ignore it. */
     localeManual?: true;
@@ -383,6 +385,8 @@ export interface CloudProfileSummary {
   group: string;
   platform: string;
   tags: string[];
+  /** Absent when the profile has no note. */
+  notes?: string;
   version: number;
   trashedAt: number | null;
   trashedBy: string | null;

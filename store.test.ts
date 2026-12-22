@@ -4,7 +4,8 @@ import { mkdtempSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProfileStore } from "./store.ts";
-import { parseExport } from "./parse.ts";
+import { buildNewProfile } from "./create.ts";
+import { parseExport, serializeAdsTxt } from "./parse.ts";
 import type { Profile } from "./types.ts";
 
 const SAMPLE = `id=k1d0cd11
@@ -711,5 +712,20 @@ test("store persists cloudVersion in roster fields and clears displayScale and i
   expect(reloaded.displayScale).toBeUndefined();
   expect(reloaded.identity).toBeUndefined();
   expect(store.listRosterFields().get(base.id)?.cloudVersion).toBe(5);
+  store.close();
+});
+
+test("a note is stored, kept by other edits and removed by an empty one", () => {
+  const store = new ProfileStore(":memory:");
+  const made = buildNewProfile({ name: "Noted", notes: " Warm up\nuntil Friday " }, () => false);
+  store.upsertProfile(made);
+  expect(store.getProfile(made.id)!.notes).toBe("Warm up\nuntil Friday");
+  // The text export has one line per field.
+  expect(serializeAdsTxt([store.getProfile(made.id)!])).toContain("\nnotes=Warm up until Friday\n");
+  store.upsertProfile({ ...store.getProfile(made.id)!, name: "Renamed" });
+  expect(store.getProfile(made.id)).toMatchObject({ name: "Renamed", notes: "Warm up\nuntil Friday" });
+  store.upsertProfile({ ...store.getProfile(made.id)!, notes: "" });
+  // Kept as an empty string, so the next Cloud save removes the note there too.
+  expect(store.getProfile(made.id)!.notes).toBe("");
   store.close();
 });

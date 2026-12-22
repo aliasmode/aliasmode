@@ -60,6 +60,7 @@ export interface UiProfile {
   platform: string;
   /** Free-form custom tags. */
   tags: string[];
+  notes?: string;
   proxy: string | null;
   proxyError?: string;
   timezone: string;
@@ -856,6 +857,7 @@ export interface NewProfileInput {
   cores?: string;
   /** Save proxy traffic: no images, no autoplay. */
   blockMedia?: boolean;
+  notes?: string;
   username?: string;
   password?: string;
   email?: string;
@@ -942,6 +944,7 @@ export interface EditProfile {
   extensions: string[];
   /** Comma-separated custom tags. */
   tags: string;
+  notes?: string;
   /** Operator-chosen "custom NO."; "" falls back to the store serial. Local mode only. */
   customNo?: string;
   /** Stored timezone; blank uses the browser default. */
