@@ -23,6 +23,7 @@ const within = (promise, ms) => {
 };
 const implOf = (object) => object._connection.toImpl(object);
 const webUrl = (url) => /^(https?|file):/i.test(url);
+const ownPage = (url) => /^(about|chrome|chrome-search|chrome-untrusted|moz-extension|chrome-extension):/i.test(url ?? "");
 
 /** Runs in the page's isolated world. */
 function installRecorder(injected) {
@@ -395,8 +396,9 @@ export class SyncPlayer {
       if (wait > 0) await sleep(wait);
       try { await within(this.step(item.event), STEP_MS); }
       catch (error) {
-        // A pointer position or scroll that did not fit costs nothing. A lost click or key does.
-        if (item.event.k !== "move" && item.event.k !== "scroll" && item.event.k !== "wheel" && item.event.k !== "up" && !this.stopped) {
+        // A pointer position or scroll that did not fit costs nothing. A lost click or key does,
+        // except on a browser's own page, like New Tab: that is not the same in every browser.
+        if (item.event.k !== "move" && item.event.k !== "scroll" && item.event.k !== "wheel" && item.event.k !== "up" && !ownPage(item.event.url) && !this.stopped) {
           this.missed++;
           this.behind = true;
           this.report({ missed: this.missed, action: item.event.k, reason: String(error?.message ?? error).split("\n")[0].slice(0, 200) });
