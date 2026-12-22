@@ -171,7 +171,21 @@ diff --git a/lib/server/browserContext.js b/lib/server/browserContext.js
 diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
 --- a/lib/server/chromium/crPage.js
 +++ b/lib/server/chromium/crPage.js
-@@ -408,7 +408,9 @@ class FrameSession {
+@@ -107,8 +107,12 @@
+   _sessionForFrame(frame) {
+     while (!this._sessions.has(frame._id)) {
+       const parent = frame.parentFrame();
+-      if (!parent)
++      if (!parent) {
++        // The main frame's id can differ from its target's id: see _followMainFrame.
++        if (frame === this._page.frameManager.mainFrame())
++          return this._mainFrameSession;
+         throw new Error(`Frame has been detached.`);
++      }
+       frame = parent;
+     }
+     return this._sessions.get(frame._id);
+@@ -408,7 +412,9 @@
      if (!this._page.isStorageStatePage) {
        if (this._crPage._browserContext.needsPlaywrightBinding())
          promises.push(this.exposePlaywrightBinding());
@@ -182,6 +196,32 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
          promises.push(this._client.send("Emulation.setFocusEmulationEnabled", { enabled: true }));
        const options = this._crPage._browserContext._options;
        if (options.bypassCSP)
+@@ -532,7 +538,25 @@
+     }
+     this._page.frameManager.frameDetached(frameId);
+   }
++  // Chromium can open a page that it loaded in advance (a shortcut on the New Tab page, for example).
++  // The tab then shows another main frame with a new id and sends no navigation event. The first sign
++  // is a script context of a frame nobody announced. Everything about the old frame is gone by then.
++  _followMainFrame(frameId) {
++    const manager = this._page.frameManager;
++    manager.removeChildFramesRecursively(manager.mainFrame());
++    manager.frameAttached(frameId, null);
++    this._client.send("Page.getFrameTree").then(({ frameTree }) => {
++      if (manager.mainFrame()._id !== frameTree.frame.id)
++        return;
++      this._onFrameNavigated(frameTree.frame, false);
++      this._client._sendMayFail("Page.createIsolatedWorld", { frameId, grantUniveralAccess: true, worldName: this._crPage.utilityWorldName });
++      this._client._sendMayFail("Page.setLifecycleEventsEnabled", { enabled: true });
++    }).catch(() => {
++    });
++  }
+   _onExecutionContextCreated(contextPayload) {
++    if (this._isMainFrame() && contextPayload.auxData?.isDefault && !this._page.frameManager.frame(contextPayload.auxData.frameId))
++      this._followMainFrame(contextPayload.auxData.frameId);
+     const frame = contextPayload.auxData ? this._page.frameManager.frame(contextPayload.auxData.frameId) : null;
+     if (!frame || this._eventBelongsToStaleFrame(frame._id))
+       return;
 diff --git a/lib/server/chromium/crBrowser.js b/lib/server/chromium/crBrowser.js
 --- a/lib/server/chromium/crBrowser.js
 +++ b/lib/server/chromium/crBrowser.js
