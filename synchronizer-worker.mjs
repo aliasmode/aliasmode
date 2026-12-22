@@ -338,6 +338,10 @@ function place(address) {
   try { const url = new URL(address); return url.origin + url.pathname; } catch { return address; }
 }
 
+function originOf(address) {
+  try { return new URL(address).origin; } catch { return address; }
+}
+
 /** Repeats recorded actions in one other profile. */
 export class SyncPlayer {
   constructor(context, report = () => {}) {
@@ -459,9 +463,13 @@ export class SyncPlayer {
     const before = this.places.get(page);
     if (before?.main === main) return page;
     if (before) {
-      const stayed = () => place(page.url()) === before.own && place(page.url()) !== main;
-      for (const end = Date.now() + (this.behind ? 0 : FIND_MS); Date.now() < end && stayed();) await sleep(50);
-      if (stayed() && webUrl(event.url)) page = await this.open(page, event);
+      // The same click can lead to an address of this profile's own, like its account page, but on the same site.
+      const elsewhere = () => {
+        const own = place(page.url());
+        return own !== main && (own === before.own || originOf(own) !== originOf(main));
+      };
+      for (const end = Date.now() + (this.behind ? 0 : FIND_MS); Date.now() < end && elsewhere();) await sleep(50);
+      if (elsewhere() && webUrl(event.url)) page = await this.open(page, event);
     }
     this.behind = false;
     this.places.set(page, { main, own: place(page.url()) });
