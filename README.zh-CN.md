@@ -6,6 +6,8 @@ English version: [English](README.md)
 
 > **状态：** 面向 Windows、macOS 和 Linux 的公开测试版。从 [aliasmode.com/download](https://aliasmode.com/download/) 下载当前版本。
 
+**社区：** 加入 [Telegram 中文群 @aliasmodeZH](https://t.me/aliasmodeZH)，提问交流并获取新版本消息。其他语言：[English](https://t.me/aliasmode) · [Русский](https://t.me/aliasmodeRU)
+
 ## 快速了解
 
 - **AliasMode 是开源的吗？** 是的，从引擎到应用全部开源。本仓库是完整的桌面应用——仪表板、本地运行时、Local API 和 MCP 服务器——采用 Apache-2.0 许可。AliasMode Firefox 指纹引擎包含全部指纹补丁，采用 MPL-2.0 许可，位于 [aliasmode/aliasmode-firefox](https://github.com/aliasmode/aliasmode-firefox)。AliasMode Cloud 是可选的托管同步服务。
