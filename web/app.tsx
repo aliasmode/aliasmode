@@ -10,7 +10,7 @@ import "./agent.css";
 import "./support.css";
 import "./community.css";
 import { AgentHost } from "./agent.tsx";
-import { TelegramPrompt, useTelegramPrompt } from "./community.tsx";
+import { TelegramPrompt, telegramGroup, useTelegramPrompt } from "./community.tsx";
 import { HeartIcon, SupportPanel, SupportPromptCard, SupporterBadge, DEFAULT_SUPPORT_CENTS, isActiveSupporter, supportBonusCents, supporterOf, tiersOf, useSupportPrompt, useSupportStatus, type SupportSource } from "./support.tsx";
 import { ProxiesPage, proxyProblemCount, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
 import type { ProxyHealth, SavedProxyView } from "../proxy-tools-types.ts";
@@ -1760,7 +1760,8 @@ function App() {
   const [supportSource, setSupportSource] = useState<SupportSource | null>(null);
   const supportPrompt = useSupportPrompt({ eligible: isCloudMode && support.state?.available === true, supporter: isActiveSupporter(supporter) });
   // The invitation to the Telegram group, once the workspace is on screen.
-  const telegramPrompt = useTelegramPrompt(!!appMode && workspaceReady && !restartRequired && loaded);
+  const telegram = telegramGroup(language);
+  const telegramPrompt = useTelegramPrompt(!!appMode && workspaceReady && !restartRequired && loaded, telegram.key);
   const openCountedProfile = async (id: string) => {
     const result = await openProfile(id);
     if (result?.ok !== false) supportPrompt.note({ kind: "open" });
@@ -4664,7 +4665,7 @@ function App() {
                 <Icon name="help" className="sm" />{t("Get support")}
               </a>
               {PROJECT_LINKS.map((link) => (
-                <a key={link.label} className="pop-item" role="menuitem" href={link.href} target="_blank" rel="noreferrer" aria-label={t("AliasMode on {name}", { name: link.label })}>
+                <a key={link.label} className="pop-item" role="menuitem" href={link.label === "Telegram" ? telegram.href : link.href} target="_blank" rel="noreferrer" aria-label={t("AliasMode on {name}", { name: link.label })}>
                   <svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path d={link.path} /></svg>{link.label}
                 </a>
               ))}
@@ -4912,7 +4913,7 @@ function App() {
         balanceCents={storeSnapshot?.wallet.balanceCents ?? null} onClose={() => setSupportSource(null)}
         onReload={async () => { await Promise.all([support.reload(), cloudStore.reload()]); }}
         onUseCloud={() => { setSupportSource(null); requestModeSwitch("cloud"); }} />}
-      {telegramPrompt.visible && <TelegramPrompt href={PROJECT_LINKS[1].href} markPath={PROJECT_LINKS[1].path} onJoin={telegramPrompt.join} onDismiss={telegramPrompt.dismiss} />}
+      {telegramPrompt.visible && <TelegramPrompt href={telegram.href} markPath={PROJECT_LINKS[1].path} onJoin={telegramPrompt.join} onDismiss={telegramPrompt.dismiss} />}
       {/* Never on the Agent page, where the credit notice lives. */}
       {supportPrompt.visible && !supportSource && view !== "agent" && !telegramPrompt.visible && <SupportPromptCard bonusCents={supportBonusCents(tiersOf(support.state), DEFAULT_SUPPORT_CENTS)}
         onSupport={() => { supportPrompt.hide(); setSupportSource("prompt-card"); }} onSnooze={supportPrompt.snooze} />}

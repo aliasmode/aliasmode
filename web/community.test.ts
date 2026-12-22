@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  TELEGRAM_PROMPT_GAP_MS, TELEGRAM_PROMPT_SHOWS, dismissTelegramPrompt, joinTelegramPrompt, parseTelegramPromptState, telegramPromptDue,
+  TELEGRAM_PROMPT_GAP_MS, TELEGRAM_PROMPT_SHOWS, dismissTelegramPrompt, joinTelegramPrompt, parseTelegramPromptState, telegramGroup, telegramPromptDue,
 } from "./community.tsx";
 import { prefCookie, readPrefCookie } from "./shell-prefs.ts";
 
@@ -36,4 +36,12 @@ test("the saved answer survives a round trip through the cookie, and bad data st
   for (const bad of ["", "{", "[]", "7", JSON.stringify({ joined: "yes", dismissals: -2, nextAt: "soon" })]) {
     expect(parseTelegramPromptState(bad)).toEqual({ joined: false, dismissals: 0, nextAt: 0 });
   }
+});
+
+test("each app language gets its own group and its own saved answer", () => {
+  expect(telegramGroup("zh-CN").href).toBe("https://t.me/aliasmodeZH");
+  expect(telegramGroup("zh-TW")).toEqual(telegramGroup("zh-CN"));
+  expect(telegramGroup("ru-RU").href).toBe("https://t.me/aliasmodeRU");
+  expect(telegramGroup("en-US")).toEqual({ href: "https://t.me/aliasmode", key: "aliasmode.community.telegram" });
+  expect(new Set(["en-US", "zh-CN", "ru-RU"].map((language) => telegramGroup(language).key)).size).toBe(3);
 });
