@@ -191,6 +191,7 @@ async function engines() {
     const src = rest.join(":");
     if (!["chromium", "firefox"].includes(engine) || !src) throw new Error(`bad engine build "${item}"`);
     const exe = await resolveBuild(engine, src);
+    if (engine === "chromium") (out.builds ??= []).push({ name: src, exe });
     if (engine === "chromium") out.chromium = exe; else out.firefox = { path: exe, sha256: await sha256File(exe) };
     out.versions[engine] = `${src} (${(await sha256File(exe)).slice(0, 12)})`;
   }
@@ -610,6 +611,25 @@ async function preflight(server, proxy) {
   const ok = seen.visibility === "visible" && seen.focus === true && copied;
   return { status: ok ? "pass" : "fail", ...seen, copied, ...(ok ? {} : { reason: `host invalid: page saw visibility ${seen.visibility}, focus ${seen.focus}; copy ${copied ? "worked" : "failed"}` }) };
 }
+/** Two engine builds (throwaway): stock and each build visit each site many times on the same IPs, in shuffled blocks. */
+async function series(E, sites, server, proxies) {
+  const names = ["stock", ...E.builds.map((b) => b.name)], end = Date.now() + 112 * 60_000, visits = [];
+  const queues = proxies.map(() => []);
+  for (let i = 0; Date.now() < end; i++) {
+    const at = i % proxies.length, proxy = proxies[at];
+    if (!queues[at].length) { const block = [...names.keys()]; for (let j = block.length - 1; j > 0; j--) { const k = randomBytes(1)[0] % (j + 1); [block[j], block[k]] = [block[k], block[j]]; } queues[at] = block; }
+    const pick = queues[at].shift();
+    for (const site of sites) {
+      const r = await visit(pick ? { ...E, chromium: E.builds[pick - 1].exe } : E, pick ? "ours-chromium" : "stock-chrome", site, proxy, server);
+      visits.push({ site: site.id, who: names[pick], ip: proxy.id, status: r.status, at: new Date().toISOString() });
+      log(`SERIES ${site.id} ${names[pick]} ${proxy.id} ${r.status}`);
+      writeFileSync(join(OUT, "series.json"), JSON.stringify(visits, null, 1));
+    }
+  }
+  for (const p of proxies) p.close();
+  server.close();
+  return { status: "info", ip: proxies.map((p) => p.id).join(","), timezone: proxies[0].timezone, visits, blockers: [] };
+}
 async function gateC(E) {
   const raw = proxyUrl(opts.proxy);
   if (!raw) return { status: "skipped", reason: "no proxy (--proxy)" };
@@ -619,6 +639,7 @@ async function gateC(E) {
   const server = await probeServer();
   const host = await preflight(server, proxy);
   if (host.status !== "pass") { proxy.close(); server.close(); return { status: "fail", reason: host.reason, ip: proxy.id }; }
+  if ((E.builds?.length ?? 0) > 1) return series(E, sites, server, [proxy, ...(spareRaw ? [await startForwarder(spareRaw)] : [])]);
   const targets = [...(E.chromium ? ["stock-chrome", "ours-chromium"] : []), ...(E.firefox ? ["stock-firefox", "ours-firefox"] : [])];
   if (!targets.length) targets.push("stock-chrome", "stock-firefox");
   const results = {}, blockers = [];
