@@ -231,6 +231,7 @@ const COLUMNS = [
   { key: "group", label: "Group", sort: true, width: 168 },
   { key: "platform", label: "Platform", sort: true, width: 128 },
   { key: "tags", label: "Tags", sort: false, width: 140 },
+  { key: "notes", label: "Notes", sort: false, width: 200 },
   { key: "proxy", label: "Proxy", sort: true, width: 160 },
   /* Edit, 2FA, Bring to front and a fixed "…" menu sit beside Open/Close — no hover reveal. */
   { key: "action", label: "Action", sort: false, width: 208 },
@@ -284,8 +285,9 @@ function readRailForced(): boolean {
 const HIDDEN_COLUMNS_KEY = "aliasmode.roster.hiddenColumns";
 const PAGE_SIZE_KEY = "aliasmode.roster.pageSize";
 
-/** Tags are off until an operator asks for them — most rosters do not use them. */
-const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags"];
+/** Off until an operator asks for them: most rosters use no tags, and a note also shows as an icon beside the name. */
+const NOTES_COLUMN_KNOWN = "knows:notes";
+const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags", "notes"];
 
 /** Roster layout preferences are a convenience: a hostile/empty store must not break the view. */
 function readHiddenColumns(): Set<ColumnKey> {
@@ -294,7 +296,10 @@ function readHiddenColumns(): Set<ColumnKey> {
     if (stored === null) return new Set(DEFAULT_HIDDEN_COLUMNS);
     const raw = JSON.parse(stored);
     const known = new Set(COLUMNS.map((column) => column.key as string));
-    return new Set((Array.isArray(raw) ? raw : []).filter((key) => known.has(key)) as ColumnKey[]);
+    const hidden = new Set((Array.isArray(raw) ? raw : []).filter((key) => known.has(key)) as ColumnKey[]);
+    // A choice saved before the Notes column existed does not name it.
+    if (Array.isArray(raw) && !raw.includes(NOTES_COLUMN_KNOWN)) hidden.add("notes");
+    return hidden;
   } catch { return new Set(DEFAULT_HIDDEN_COLUMNS); }
 }
 
@@ -422,6 +427,7 @@ const ICONS = {
   play: <path d="M7 4.5l12 7.5-12 7.5z" />,
   power: <><path d="M12 3v9" /><path d="M6.5 6.5a8 8 0 1011 0" /></>,
   trash: <><path d="M4 7h16M10 7V5a1 1 0 011-1h2a1 1 0 011 1v2" /><path d="M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12" /></>,
+  note: <><path d="M5 4h14v10l-6 6H5z" /><path d="M13 20v-6h6M8.5 8.5h7M8.5 12H12" /></>,
   edit: <><path d="M4 20h4L20 8a2.8 2.8 0 10-4-4L4 16z" /><path d="M14 6l4 4" /></>,
   move: <><path d="M4 20h13a3 3 0 003-3v-6a2 2 0 00-2-2h-7.5a2 2 0 01-1.6-.8L7.6 5.8A2 2 0 006 5H4a2 2 0 00-2 2v11a2 2 0 002 2z" /><path d="M9 14h6M13 11.5l2.5 2.5L13 16.5" /></>,
   raise: <><rect x="8" y="3" width="13" height="13" rx="2" /><path d="M16 16v3a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2h3" /></>,
@@ -1361,7 +1367,7 @@ async function storeDesktopCloudCredentials(
 const BLANK_FORM = {
   name: "", engine: "chromium" as "chromium" | "firefox", chromiumRuntime: "" as "" | "aliasmode", group: "", platform: "", proxyType: "http", host: "", port: "", user: "", pass: "",
   screen: "", platformOs: "", customNo: "", username: "", password: "", email: "", emailPassword: "", twofa: "",
-  timezone: "", locale: "", cores: "", blockMedia: "",
+  timezone: "", locale: "", cores: "", blockMedia: "", notes: "",
 };
 
 const BLANK_COOKIE_FORM = { name: "", value: "", domain: "", path: "/" };
@@ -2938,7 +2944,8 @@ function App() {
           !p.id.toLowerCase().includes(needle) &&
           !p.name.toLowerCase().includes(needle) &&
           !no.includes(needle) &&
-          !(p.tags ?? []).some((tag) => tag.toLowerCase().includes(needle))
+          !(p.tags ?? []).some((tag) => tag.toLowerCase().includes(needle)) &&
+          !(p.notes ?? "").toLowerCase().includes(needle)
         ) return false;
       }
       return true;
@@ -2984,7 +2991,7 @@ function App() {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      writeSetting(HIDDEN_COLUMNS_KEY, JSON.stringify([...next]));
+      writeSetting(HIDDEN_COLUMNS_KEY, JSON.stringify([...next, NOTES_COLUMN_KNOWN]));
       return next;
     });
   const applyPageSize = (size: number) => { setPageSize(size); writeSetting(PAGE_SIZE_KEY, String(size)); };
@@ -3630,6 +3637,7 @@ function App() {
         ...(form.locale.trim() ? { locale: form.locale.trim() } : {}),
         ...(form.cores.trim() ? { cores: form.cores.trim() } : {}),
         ...(form.blockMedia === "1" ? { blockMedia: true } : {}),
+        ...(form.notes.trim() ? { notes: form.notes.trim() } : {}),
         ...(isCloudMode ? {} : { customNo: form.customNo }),
         username: form.username,
         password: form.password,
@@ -3700,7 +3708,7 @@ function App() {
           proxyError: p.proxyError ?? "",
           username: p.username, password: p.password,
           email: p.email, emailPassword: p.emailPassword, twofa: p.twofa,
-          resolution: p.resolution, tags: p.tags,
+          resolution: p.resolution, tags: p.tags, notes: p.notes ?? "",
           customNo: p.customNo ?? "",
           platformOs: p.platformOs ?? "",
           timezone: p.timezone,
@@ -3916,7 +3924,7 @@ function App() {
         proxy: editForm.proxy ?? "", proxyType: editForm.proxyType ?? "http",
         username: editForm.username ?? "", password: editForm.password ?? "",
         email: editForm.email ?? "", emailPassword: editForm.emailPassword ?? "", twofa: editForm.twofa ?? "",
-        tags: editForm.tags ?? "", blockMedia: editForm.blockMedia === "1", ...fingerprintEdits,
+        tags: editForm.tags ?? "", notes: editForm.notes ?? "", blockMedia: editForm.blockMedia === "1", ...fingerprintEdits,
         ...(!isCloudMode ? { customNo: editForm.customNo ?? "" } : {}),
         ...(!sameExtensionSelection(editExts, editInitialExts) ? { extensions: editExts } : {}),
       }, isCloudMode && !editLive ? editExpectedVersion ?? undefined : undefined);
@@ -5175,7 +5183,7 @@ function App() {
                   {columnVisible("name") && (
                     <td className="col-name" title={`${p.name}\n${p.id}`}>
                       <span className="name-cell">
-                        <span className="n">{p.name}<FingerprintBadge p={p} /></span>
+                        <span className="n">{p.name}{p.notes && <button type="button" className="note-mark" title={p.notes} aria-label={t("Note: {note}", { note: p.notes })} disabled={!canEditRow} onClick={() => openEdit(p.id)}><Icon name="note" className="sm" /></button>}<FingerprintBadge p={p} /></span>
                         <span className="sub">
                           <span className="engine" title={p.engine === "firefox" ? t("Native Firefox profile · Playwright, MCP, and Firefox add-ons") : `${browserLabel(p.engine, p.chromiumRuntime)} · ${t("CDP, PDF, and Chrome extensions")}`}>
                             <svg className="engine-mark" viewBox="0 0 24 24" role="img" aria-label={browserLabel(p.engine, p.chromiumRuntime)}><path d={ENGINE_MARKS[p.engine]} /></svg>
@@ -5229,6 +5237,9 @@ function App() {
                     <td className="col-tags" title={p.tags?.length ? p.tags.join(", ") : t("No tags")}>
                       {p.tags?.length ? p.tags.map((t) => <span key={t} className="chip">{t}</span>) : <span className="muted">—</span>}
                     </td>
+                  )}
+                  {columnVisible("notes") && (
+                    <td className="col-notes" title={p.notes}>{p.notes || <span className="muted">—</span>}</td>
                   )}
                   {columnVisible("proxy") && (
                     <td className="col-proxy" title={p.proxyError || p.proxy || t("No proxy")}>
@@ -6307,6 +6318,10 @@ function App() {
                   <span>{t("Save proxy traffic: block images")}</span>
                 </label>
               )}
+              <label className="fld">
+                <span>{t("Notes")}</span>
+                <textarea className="notes" rows={2} value={form.notes} disabled={creating} onChange={(e) => setF("notes", e.target.value)} />
+              </label>
             </div>
             <div className="modal-foot">
               <button type="button" className="tlink" onClick={() => { closeCreate(); openBatchProxies(); }}>
@@ -6410,6 +6425,10 @@ function App() {
                   <label className="fld">
                     <span>{t("Tags")} <span className="muted">{t("(comma-separated)")}</span></span>
                     <input value={editForm.tags ?? ""} placeholder="warmup, us, priority" onChange={(e) => setEF("tags", e.target.value)} />
+                  </label>
+                  <label className="fld">
+                    <span>{t("Notes")}</span>
+                    <textarea className="notes" rows={2} value={editForm.notes ?? ""} onChange={(e) => setEF("notes", e.target.value)} />
                   </label>
                   <RunOnOpenField profileId={editId} />
                   <div className="proxy-paste-row">

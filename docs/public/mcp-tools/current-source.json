@@ -330,6 +330,10 @@
                     }
                   }
                 ]
+              },
+              "notes": {
+                "type": "string",
+                "description": "The user's note on the profile, or an empty string to remove it"
               }
             },
             "additionalProperties": false

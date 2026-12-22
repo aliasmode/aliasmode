@@ -524,6 +524,7 @@ export function recordToProfile(
     fingerprintSeed: parseSeed(rec.seed) ?? deterministicSeed(id),
     extensions: splitList(rec.extensions),
     tags: splitList(rec.tags),
+    ...(rec.notes?.trim() ? { notes: rec.notes.trim() } : {}),
     ...(fpExpected ? { fpExpected } : {}),
     cookies,
     seeded: false,
@@ -798,6 +799,7 @@ function profileFields(p: ProfileExport): Record<string, string> {
     platform_os: platform || "",
     extensions: (p.extensions ?? []).join(","),
     tags: (p.tags ?? []).join(","),
+    notes: p.notes ?? "",
     engine: p.engine ?? "chromium",
     firefox_config: p.firefox ? JSON.stringify(p.firefox) : "",
     // Named for every Chromium profile: an import that names none gets the computer's default browser.
@@ -831,7 +833,7 @@ const FIREFOX_EXPORT_KEYS = ["engine", "firefox_config"] as const;
 export const XLSX_COLUMNS = [
   "id", "acc_id", "group", "platform", "name", "username", "password",
   "email", "emailpassword", "fakey", "cookie", "proxytype", "proxy", "ua", "resolution",
-  ...RESTORED_KEYS, ...FP_BLOCK_KEYS, "session", "session_source",
+  ...RESTORED_KEYS, "notes", ...FP_BLOCK_KEYS, "session", "session_source",
 ] as const;
 const FIREFOX_XLSX_COLUMNS = [...XLSX_COLUMNS, ...FIREFOX_EXPORT_KEYS] as const;
 
@@ -841,7 +843,9 @@ export function serializeAdsTxt(profiles: ProfileExport[]): string {
     const f = profileFields(p);
     const keys: readonly string[] = p.engine === "firefox" ? [...TXT_KEYS, ...FIREFOX_EXPORT_KEYS]
       : [...TXT_KEYS, "chromium_runtime", ...(p.hardware ? ["hardware_cores"] : []), ...(p.identity ? ["identity"] : [])];
-    return [...keys.map((k) => `${k}=${f[k]}`), "******************"].join("\n");
+    // One line per field, so a note of several lines becomes one.
+    const notes = f.notes ? [`notes=${f.notes.replace(/\s*\r?\n\s*/g, " ")}`] : [];
+    return [...keys.map((k) => `${k}=${f[k]}`), ...notes, "******************"].join("\n");
   });
   return blocks.join("\n") + (blocks.length ? "\n" : "");
 }

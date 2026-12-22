@@ -83,6 +83,7 @@ type SafeProfile = {
   group: string;
   platform: string;
   tags: string[];
+  notes?: string;
   /** "host:port" only, never the user or password. */
   proxy?: string | null;
   running: boolean;
@@ -464,7 +465,7 @@ export class AgentControlSession {
       set.proxy = proxy ? proxyLegacyString(proxy) : "";
       if (proxy) set.proxyType = proxy.type;
     }
-    const stringFields = ["name", "group", "platform", "username", "password", "email", "emailPassword", "twofa", "proxy", "proxyType", "resolution"];
+    const stringFields = ["name", "group", "platform", "username", "password", "email", "emailPassword", "twofa", "proxy", "proxyType", "resolution", "notes"];
     if (!Object.keys(set).length) throw agentError("invalid_request", "set must contain an editable field");
     for (const [field, value] of Object.entries(set)) {
       const valid = stringFields.includes(field) ? typeof value === "string"
@@ -531,6 +532,7 @@ export class AgentControlSession {
           group: profile.group,
           platform: profile.platform ?? "",
           tags: profile.tags,
+          ...(profile.notes ? { notes: profile.notes } : {}),
           proxy: profile.proxy,
           expectedVersion: profile.version,
           permission: profile.permission,
@@ -562,6 +564,7 @@ export class AgentControlSession {
         group: profile.group,
         platform: profile.platform ?? "",
         tags: profile.tags ?? [],
+        ...(profile.notes ? { notes: profile.notes } : {}),
         proxy: profile.proxy ? proxyHostPort(profile.proxy) : null,
         running: !!launch,
         ...(launch ? { ...(isFirefoxEngine(launch) ? firefoxPublicFields() : { debugPort: launch.debugPort }), headless: launch.headless } : {}),

@@ -220,6 +220,8 @@
   "Anything chosen above overrides that field on every imported record, including provider exports that already carry a group.": "Всё, что выбрано выше, заменяет это поле в каждой импортируемой записи, включая экспорт из других сервисов, где группа уже указана.",
   "No.": "№",
   "Group": "Группа",
+  "Notes": "Заметки",
+  "Note: {note}": "Заметка: {note}",
   "Tags": "Теги",
   "Proxy": "Прокси",
   "Action": "Действие",
