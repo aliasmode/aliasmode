@@ -9,7 +9,7 @@ export const SERVICE_TEXTS = [
   "AliasMode users pay 40% less than the public price.",
   "Cold outreach campaigns on X, LinkedIn and Telegram from many accounts at once.",
   "30% Lifetime discount for all Aliasmode users",
-  "Buy servers to run Aliasmode at so your browser automations can be running when your computer is asleep.",
+  "Servers to run AliasMode on, so your browser automations keep running when your computer is asleep.",
   "SMS verification services for account activations and verifications.",
   "One of the most trusted and reputable account marketplaces on the internet.",
   "Static residential proxies. Give each profile its own IP.",
