@@ -1159,10 +1159,11 @@ async function searchProvider(chromium, payload) {
       }
       if (!duck) throw new Error("Chromium did not save DuckDuckGo");
 
-      // Chrome 146 identifies an engine by `modelIndex`; Chromium 155 renamed it to `id`.
+      // Chrome 146 identifies an engine by a number, `modelIndex`. Chromium 155 renamed it to `id`,
+      // and since Chromium 159 that is text, like "db:3".
       const modelIndex = (engine) => {
         const index = Number.isInteger(engine.modelIndex) ? engine.modelIndex : engine.id;
-        if (!Number.isInteger(index) || index < 0) {
+        if (!(Number.isInteger(index) && index >= 0) && !(typeof index === "string" && index)) {
           throw new Error("Chromium search engine model index was unavailable");
         }
         return index;
