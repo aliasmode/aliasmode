@@ -70,6 +70,7 @@ import { readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { validAgentAuthorization } from "./agent-control.ts";
 import { ScriptError, prefetchPythonFor, type ScriptLibrary, type ScriptSupervisor } from "./scripts.ts";
 import type { Scheduler } from "./scheduler.ts";
+import { type Synchronizer, SynchronizerError } from "./synchronizer.ts";
 import { AgentError, type AgentRunner } from "./agent-runner.ts";
 import type { PythonRuntime } from "./python-runtime.ts";
 import { runtimeDownloads } from "./runtime-download.ts";
@@ -638,6 +639,7 @@ export interface UiRuntimeOptions {
   scripts?: { library: ScriptLibrary; runner: ScriptSupervisor; scheduler?: Scheduler; nonce: string; python?: PythonRuntime };
   /** The in-app AI agent; desktop only, authorized like scripts. */
   agent?: AgentRunner;
+  synchronizer?: Synchronizer;
   appConfig?: AppConfigStore;
   paths?: StatePaths;
   storage?: StorageRuntimeContext;
@@ -2701,6 +2703,25 @@ export async function handleUiRequest(
       return noStoreJson({ ok: true, ...result });
     } catch {
       return noStoreJson({ error: "Tab unavailable" }, 409);
+    }
+  }
+
+  if (pathname === "/ui/api/synchronizer" && options.synchronizer) {
+    const { synchronizer } = options;
+    if (req.method === "GET") return noStoreJson({ ok: true, sync: synchronizer.status() });
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    if (req.method === "DELETE") {
+      await synchronizer.stop();
+      return noStoreJson({ ok: true, sync: null });
+    }
+    if (req.method === "POST") {
+      const body = await req.json().catch(() => null);
+      if (!isSafeProfileId(body?.leader) || !Array.isArray(body.followers) || !body.followers.every(isSafeProfileId)) {
+        return noStoreJson({ ok: false, error: "Choose the profiles to synchronize." }, 400);
+      }
+      try { return noStoreJson({ ok: true, sync: await synchronizer.start(body.leader, body.followers) }); }
+      catch (error) { return noStoreJson({ ok: false, error: msg(error) }, error instanceof SynchronizerError ? 409 : 500); }
     }
   }
 

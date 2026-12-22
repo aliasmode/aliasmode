@@ -402,7 +402,7 @@
   "Signed in for this run; desktop credential storage is unavailable.": "Вход выполнен только до закрытия приложения: хранилище учетных данных недоступно.",
   "Enter your email, then select Forgot password.": "Введите email, затем нажмите «Забыли пароль?».",
   "If {email} has an account, a password reset link is on its way. Check spam too.": "Если для {email} есть аккаунт, ссылка для сброса пароля уже отправлена. Проверьте и папку «Спам».",
-  "Closing\u2026": "Закрытие…",
+  "Closing…": "Закрытие…",
   "Click to cancel": "Нажмите, чтобы отменить",
   "Cancel opening {profile}": "Отменить открытие профиля {profile}",
   "Opening…": "Открытие…",
@@ -1545,5 +1545,14 @@
   "Servers to run AliasMode on, so your browser automations keep running when your computer is asleep.": "Купите сервер для Aliasmode, чтобы автоматизация в браузере работала, пока ваш компьютер спит.",
   "SMS verification services for account activations and verifications.": "Сервисы СМС-подтверждения для активации и верификации аккаунтов.",
   "One of the most trusted and reputable account marketplaces on the internet.": "Один из самых надёжных и уважаемых маркетплейсов аккаунтов в интернете.",
-  "Static residential proxies. Give each profile its own IP.": "Статические резидентные прокси. Свой IP для каждого профиля."
+  "Static residential proxies. Give each profile its own IP.": "Статические резидентные прокси. Свой IP для каждого профиля.",
+  "Synchronize": "Синхронизировать",
+  "Synchronize profiles": "Синхронизация профилей",
+  "Do something in one profile, and the others repeat it": "Действуйте в одном профиле, а остальные повторят",
+  "Work in the main profile. The other profiles repeat your clicks, typing, scrolling and pages.": "Работайте в главном профиле. Остальные профили повторят клики, ввод текста, прокрутку и переходы по страницам.",
+  "Main profile": "Главный профиль",
+  "The other profiles first open the page that the main profile shows.": "Сначала остальные профили откроют страницу, которая открыта в главном профиле.",
+  "{name} leads. Profiles that repeat it: {count}": "Главный: {name}. Повторяют профилей: {count}",
+  "Actions not repeated: {count}": "Не удалось повторить действий: {count}",
+  "Start": "Начать"
 }

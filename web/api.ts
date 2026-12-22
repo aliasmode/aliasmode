@@ -626,6 +626,19 @@ export async function restartProfile(id: string): Promise<any> {
   const opened = await openProfile(id);
   return opened?.ok === false || opened?.warning ? opened : closed;
 }
+export interface SyncState { leader: string; followers: { id: string; missed: number; reason?: string }[] }
+
+async function synchronizer(method: "GET" | "POST" | "DELETE", body?: unknown): Promise<SyncState | null> {
+  const path = "/ui/api/synchronizer";
+  const r = await fetch(path, method === "GET" ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const value = await apiJson(r, path);
+  if (!value.ok) throw new Error(value.error);
+  return value.sync ?? null;
+}
+export const fetchSync = () => synchronizer("GET");
+export const startSync = (leader: string, followers: string[]) => synchronizer("POST", { leader, followers });
+export const stopSync = () => synchronizer("DELETE");
+
 export const raiseProfile = (id: string) => post(`/ui/api/profiles/${encodeURIComponent(id)}/raise`);
 /** Delete a profile's cookies, logins and history and give it a new fingerprint. An open profile opens again. */
 export async function newProfileIdentity(id: string): Promise<any> {

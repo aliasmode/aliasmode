@@ -370,6 +370,7 @@ async function run() {
   const hasPages = trackFirefoxPages(context);
   saveFirefoxDownloads(context);
   let official;
+  let sync;
   let closed = false;
   let closing = false;
   let queue = Promise.resolve();
@@ -491,6 +492,10 @@ async function run() {
       }
     }
     if (name === "close") return null;
+    if (name === "synchronize") {
+      sync ??= (await import("./synchronizer-worker.mjs")).createSyncOwner(context);
+      return sync.handle(payload);
+    }
     if (name === "status") return {
       generation: input.owner.generation,
       directory: input.userDataDir,
@@ -553,10 +558,12 @@ async function run() {
         const requestValue = await readRequest(request);
         // status only reads memory. Behind a capture (up to minutes) it timed out, and a running
         // browser read as gone. Every other operation runs one at a time.
-        const runOperation = requestValue.operation === "status"
+        // The synchronizer's requests wait for the user's next action and must not hold up the rest.
+        const direct = requestValue.operation === "status" || requestValue.operation === "synchronize";
+        const runOperation = direct
           ? operation(requestValue.operation, requestValue.payload)
           : queue.then(() => operation(requestValue.operation, requestValue.payload));
-        if (requestValue.operation !== "status") queue = runOperation.catch(() => {});
+        if (!direct) queue = runOperation.catch(() => {});
         const result = await runOperation;
         if (requestValue.operation === "close") {
           await stopContext();

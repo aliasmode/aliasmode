@@ -807,6 +807,8 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 .toolbar:not(.active) .btn { height: 24px; padding: 0 6px; margin-left: -6px; color: var(--accent-ink); background: none; border-color: transparent; font-weight: 550; }
 .toolbar:not(.active) .btn:hover:not(:disabled) { background: var(--accent-soft); }
 .toolbar:not(.active) .btn:disabled { color: var(--muted); opacity: 1; }
+.toolbar.syncbar { padding-top: 6px; padding-bottom: 6px; background: var(--accent-soft); border-bottom-color: var(--accent-line); font-size: 13px; }
+.toolbar.syncbar .btn { height: 28px; padding: 0 10px; margin-left: 0; font-weight: 500; }
 .toolbar .selcount {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-right: 2px; padding: 0 4px 0 0;
   color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap;
