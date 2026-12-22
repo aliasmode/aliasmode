@@ -194,6 +194,23 @@ test("desktop shutdown stops script workers before browser capture and store clo
   expect(events).toEqual(["server", "scripts", "browser", "store"]);
 });
 
+test("desktop shutdown ends opens in progress before it waits for requests", async () => {
+  const events: string[] = [];
+  const gate = admission();
+  const stats = gate.stats.bind(gate);
+  let opening = true;
+  gate.stats = () => ({ ...stats(), inFlight: opening ? 1 : 0 });
+  const runtime = new ManagedDesktopRuntime({
+    server: { stop: async () => { events.push("server"); } },
+    admission: gate,
+    store: { listLaunches: () => [], close: () => { events.push("store"); } },
+    launcher: { stop: async () => true },
+    cancelOpens: () => { events.push("cancel"); opening = false; },
+  });
+  await runtime.shutdown();
+  expect(events).toEqual(["cancel", "server", "store"]);
+});
+
 test("desktop shutdown attempts both listener stops when one fails", async () => {
   const events: string[] = [];
   const runtime = new ManagedDesktopRuntime({

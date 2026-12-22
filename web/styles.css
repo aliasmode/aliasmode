@@ -935,15 +935,16 @@ td.col-no .no-text.custom { color: var(--accent-2-ink); }
 .name-cell .sub .engine { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font); letter-spacing: 0; }
 .engine-mark { display: block; width: 11px; height: 11px; flex: 0 0 auto; fill: currentColor; }
 .name-cell .sub .live { display: inline-flex; align-items: center; gap: 5px; color: var(--success-ink); font-family: var(--font); font-weight: 550; }
-/* States that need a click (restart to apply, cookies at next start) get their own line, so
-   they stay readable in every language and never widen the row's actions. */
-.name-cell .status { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+/* States that need a click (restart to apply, cookies at next start) stand on the id's line, one
+   line high, so a row never grows and moves the rows below it. A long translation clips; its tooltip says all. */
 .status-chip {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
-  padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-xs);
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0;
+  padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-xs);
   background: var(--surface-sunken); color: var(--muted);
-  font-family: var(--font); font-size: 11px; font-weight: 550; line-height: 1.35; text-align: left; white-space: normal; min-width: 0; cursor: pointer;
+  font-family: var(--font); font-size: 11px; font-weight: 550; line-height: 15px; letter-spacing: 0; white-space: nowrap; cursor: pointer;
 }
+.status-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.name-cell .sub .live, .name-cell .sub .engine { flex: none; }
 .status-chip .icon { flex: none; }
 .status-chip:hover:not(:disabled) { color: var(--ink); }
 .status-chip.warn { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }

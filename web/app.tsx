@@ -2812,11 +2812,13 @@ function App() {
     );
   }, [groupExtensionDefaults, groupDefaultName]);
 
+  const rowsMoving = Object.values(busy).some((action) => action.kind !== "working");
   useEffect(() => {
     if (!appMode || !workspaceReady || restartRequired) return;
-    const t = setInterval(pollRoster, REFRESH_MS);
+    // Faster while a profile opens or closes, so its row shows the new state at once.
+    const t = setInterval(pollRoster, rowsMoving ? 1000 : REFRESH_MS);
     return () => clearInterval(t);
-  }, [appMode?.mode, restartRequired, workspaceReady]);
+  }, [appMode?.mode, restartRequired, workspaceReady, rowsMoving]);
 
   // Both browsers delete saved site data when the profiles drive is almost full.
   useEffect(() => {
@@ -5180,7 +5182,8 @@ function App() {
                             {/* Only the optional third-party runtime needs its name spelled out. */}
                             {p.engine === "chromium" && !p.chromiumRuntime && "CloakBrowser"}
                           </span>
-                          {p.id}
+                          {/* A label that needs a click takes the id's place (the id stays in the tooltip), so the row keeps its height. */}
+                          {!(p.restartPending || p.pendingCookieCount) && p.id}
                           {p.running && <span className="live"><StatusDot running />{t("running")}</span>}
                           {p.lockedBy && (
                             <span className="lockedby" title={t("in use by {name}", { name: p.lockedBy })}>
@@ -5194,29 +5197,25 @@ function App() {
                               <Icon name="warning" className="sm" />{t("not saved to Cloud yet")}
                             </span>
                           )}
+                          {p.restartPending && (
+                            <button
+                              type="button"
+                              className="status-chip warn tip"
+                              data-tip={t("Saved proxy or fingerprint changes apply when this browser restarts. Click to restart it now.")}
+                              aria-label={t("Restart {profile} so the saved changes apply", { profile: p.name })}
+                              disabled={!!busy[p.id]}
+                              onClick={() => act(p.id, restartProfile)}
+                            ><Icon name="refresh" className="sm" /><span>{t("Applies at next start")}</span></button>
+                          )}
+                          {!!p.pendingCookieCount && (
+                            <button
+                              type="button"
+                              className="status-chip tip"
+                              data-tip={t("The browser sets these cookies the next time it starts. Click to see or remove them.")}
+                              onClick={() => void openPendingCookies(p)}
+                            ><Icon name="cookie" className="sm" /><span>{t("{count} cookie(s) at next start", { count: String(p.pendingCookieCount) })}</span></button>
+                          )}
                         </span>
-                        {(p.restartPending || !!p.pendingCookieCount) && (
-                          <span className="status">
-                            {p.restartPending && (
-                              <button
-                                type="button"
-                                className="status-chip warn tip"
-                                data-tip={t("Saved proxy or fingerprint changes apply when this browser restarts. Click to restart it now.")}
-                                aria-label={t("Restart {profile} so the saved changes apply", { profile: p.name })}
-                                disabled={!!busy[p.id]}
-                                onClick={() => act(p.id, restartProfile)}
-                              ><Icon name="refresh" className="sm" />{t("Applies at next start")}</button>
-                            )}
-                            {!!p.pendingCookieCount && (
-                              <button
-                                type="button"
-                                className="status-chip tip"
-                                data-tip={t("The browser sets these cookies the next time it starts. Click to see or remove them.")}
-                                onClick={() => void openPendingCookies(p)}
-                              ><Icon name="cookie" className="sm" />{t("{count} cookie(s) at next start", { count: String(p.pendingCookieCount) })}</button>
-                            )}
-                          </span>
-                        )}
                       </span>
                     </td>
                   )}

@@ -1754,6 +1754,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "Microphone Array (Realtek(R) Audio)",
     ],
     "mediaDevices:micros": 1,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-3",
+      "hw-4",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "Chicony USB2.0 Camera",
+      "Integrated Camera",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
     ],
@@ -1794,6 +1804,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "MacBook Air Microphone",
     ],
     "mediaDevices:micros": 1,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-3",
+      "hw-4",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "C922 Pro Stream Webcam",
+      "OBSBOT Tiny 2",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
     ],
@@ -2772,6 +2792,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "Monitor of Built-in Audio Digital Stereo (HDMI)",
     ],
     "mediaDevices:micros": 3,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-4",
+      "hw-5",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "USB2.0 HD UVC WebCam: USB2.0 HD (13d3:56a2)",
+      "HP TrueVision HD Camera: HP TrueV (0408:5365)",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
       "hw-3",
@@ -3488,6 +3518,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "Microphone (Realtek(R) Audio)",
     ],
     "mediaDevices:micros": 1,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-3",
+      "hw-4",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "Logitech HD Webcam C270",
+      "Integrated Camera",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
     ],
@@ -3530,6 +3570,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "Studio Display Microphone",
     ],
     "mediaDevices:micros": 2,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-5",
+      "hw-6",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "OBSBOT Tiny 2",
+      "HD Pro Webcam C920",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
       "hw-3",
@@ -4516,6 +4566,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "Monitor of GA104 High Definition Audio Controller Digital Stereo (HDMI)",
     ],
     "mediaDevices:micros": 5,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-4",
+      "hw-5",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "USB2.0 HD UVC WebCam: USB2.0 HD (13d3:56a2)",
+      "Logitech BRIO (046d:085e)",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
       "hw-2",
@@ -5230,6 +5290,16 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "Microphone (2- High Definition Audio Device)",
     ],
     "mediaDevices:micros": 1,
+    "mediaDevices:spareMicrophoneGroups": [],
+    "mediaDevices:spareMicrophoneLabels": [],
+    "mediaDevices:spareWebcamGroups": [
+      "hw-3",
+      "hw-4",
+    ],
+    "mediaDevices:spareWebcamLabels": [
+      "c922 Pro Stream Webcam",
+      "HD Pro Webcam C920",
+    ],
     "mediaDevices:speakerGroups": [
       "hw-1",
     ],

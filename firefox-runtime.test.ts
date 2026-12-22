@@ -4,6 +4,7 @@ import {
   callFirefoxOwner,
   firefoxEndpoint,
   firefoxOwnerReady,
+  readReady,
   forgetFirefoxOwner,
   reserveFirefoxOwner,
   type FirefoxOwner,
@@ -127,6 +128,35 @@ test("Firefox owner preserves pre-readiness worker error codes", () => {
     }
   })();
   expect(error).toMatchObject({ name: "FirefoxOwnerError", code: "runtime_unavailable", message: "Firefox owner failed before ready" });
+});
+
+test("a cancelled Firefox start ends its worker instead of waiting for it", async () => {
+  const start = () => {
+    let kills = 0;
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill: () => { kills++; return true; } });
+    return { child: child as any, kills: () => kills };
+  };
+  const waiting = start();
+  const cancel = new AbortController();
+  const ready = readReady(waiting.child, 60_000, cancel.signal);
+  expect(waiting.kills()).toBe(0);
+  cancel.abort();
+  await expect(ready).rejects.toThrow("Firefox start was cancelled");
+  expect(waiting.kills()).toBe(1);
+
+  const late = start();
+  await expect(readReady(late.child, undefined, cancel.signal)).rejects.toThrow("Firefox start was cancelled");
+  expect(late.kills()).toBe(1);
+
+  // A browser that was ready before the cancel stays: the launcher closes it cleanly.
+  const started = start();
+  const later = new AbortController();
+  const owner = readReady(started.child, undefined, later.signal);
+  const result = { endpoint: "http://127.0.0.1:1234/", generation: "generation-1", pid: 12, browserPid: 34 };
+  started.child.stdout.emit("data", `${JSON.stringify({ version: 1, ok: true, result })}\n`);
+  await owner;
+  later.abort();
+  expect(started.kills()).toBe(0);
 });
 
 test("Firefox owner endpoints are opaque and route worker operations privately", async () => {

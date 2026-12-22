@@ -796,8 +796,9 @@ test("a running row with saved proxy or fingerprint changes offers a restart", (
   expect(app).toContain('{t("Applies at next start")}');
   expect(app).toContain("onClick={() => act(p.id, restartProfile)}");
   expect(app).toContain("if (r.restartRequired) flash(");
-  // The restart is the status chip on its own line in the name cell, so the row actions keep their width.
+  // The restart is a one-line status chip in place of the profile ID, so the row keeps its height and its actions their width.
   expect(app).toContain('className="status-chip warn tip"');
+  expect(styles).toMatch(/\.status-chip > span \{ overflow: hidden; text-overflow: ellipsis; \}/);
   expect(app).not.toContain('{t("Restart now")}');
 });
 

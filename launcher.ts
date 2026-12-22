@@ -326,11 +326,15 @@ export class OpenCancel {
   cancelledAt = 0;
   private reject!: (error: LaunchCancelled) => void;
   private readonly signal = new Promise<never>((_, reject) => { this.reject = reject; });
+  /** Aborts when a cancelled browser had its time to start and close cleanly, and must be ended instead. */
+  readonly overdue = new AbortController();
   constructor() { this.signal.catch(() => {}); }
   get cancelled(): boolean { return this.cancelledAt > 0; }
   cancel(): void {
-    this.cancelledAt ||= Date.now();
+    if (this.cancelled) return;
+    this.cancelledAt = Date.now();
     this.reject(new LaunchCancelled());
+    setTimeout(() => this.overdue.abort(), CANCELLED_START_GRACE_MS).unref?.();
   }
   check(): void { if (this.cancelled) throw new LaunchCancelled(); }
   /** `work` runs on after a cancel; its late result is ignored. */
@@ -1990,6 +1994,11 @@ export class Launcher {
     return promise;
   }
 
+  /** End every start in progress, for an app that quits. */
+  cancelStarts(): void {
+    for (const cancel of this.startCancels.values()) cancel.cancel();
+  }
+
   /** End a start in progress; stop() then finds nothing left to wait for. */
   cancelStart(profileId: string): void {
     this.startCancels.get(profileId)?.cancel();
@@ -2875,6 +2884,7 @@ export class Launcher {
         timeoutMs: this.cdpReadyTimeoutMs,
       }, {
         reservation,
+        signal: cancel.overdue.signal,
         onSpawn: (spawned) => {
           launch.firefoxOwner = { ...owner, ...spawned };
           this.store.recordLaunch(launch);
@@ -2887,6 +2897,7 @@ export class Launcher {
           this.store.recordLaunch(launch);
         },
       }).catch((error) => {
+        cancel.check();
         // Firefox itself did not start or answer: say so, not "preflight".
         this.log(`start ${profileId}: Firefox did not start (${error instanceof Error ? error.message : error})`);
         throw new BrowserLaunchError(error instanceof FirefoxOwnerError && error.code === "timeout" ? "cdp_readiness" : "process_spawn");
@@ -4975,7 +4986,7 @@ export class Launcher {
         // Keep polling until the bounded readiness deadline.
       }
       // A cancelled browser gets a short time to answer, so it can close cleanly instead of being killed.
-      if (cancel?.cancelled && Date.now() - cancel.cancelledAt > CANCELLED_START_GRACE_MS) cancel.check();
+      if (cancel?.overdue.signal.aborted) cancel.check();
       // Checked AFTER the probe so a healthy browser always wins over a stale or
       // pessimistic spawner diagnostic; only an unreachable CDP fails on it. This turns
       // a mute timeout into an immediate safe launch category.

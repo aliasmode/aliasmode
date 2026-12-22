@@ -4087,7 +4087,7 @@ test("failed Cloud sign-out drain keeps the current account usable", async () =>
   state.store.close();
 });
 
-test("Cloud drain waits for an already admitted open", async () => {
+test("Cloud drain ends an open in progress", async () => {
   const state = setup();
   let resolveOpen!: (value: OpenProfileResponse) => void;
   const gate = new Promise<OpenProfileResponse>((resolve) => { resolveOpen = resolve; });
@@ -4101,7 +4101,7 @@ test("Cloud drain waits for an already admitted open", async () => {
     payload: payload(),
     activeOpens: [],
   });
-  expect((await opening).ok).toBe(true);
+  expect(await opening).toMatchObject({ ok: false, cancelled: true });
   expect(await draining).toBe(true);
   expect(state.queue.listOpens("account1")).toEqual([]);
   expect(state.store.getLaunch("profile1")).toBeNull();

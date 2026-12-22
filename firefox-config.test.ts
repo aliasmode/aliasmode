@@ -33,6 +33,16 @@ function expectEngineTypes(config: Record<string, JsonValue>) {
       expect((values as string[]).length).toBe(config[`mediaDevices:${count}`] as number);
     }
   }
+  // Spare devices: two more cameras, and a microphone only for a profile without one.
+  for (const [list, count] of [["Webcam", 2], ["Microphone", config["mediaDevices:micros"] ? 0 : 1]] as const) {
+    for (const suffix of ["Labels", "Groups"]) {
+      const values = config[`mediaDevices:spare${list}${suffix}`];
+      expect(isStrings(values)).toBe(true);
+      expect(values).toHaveLength(count);
+    }
+  }
+  const cameras = [...config["mediaDevices:webcamLabels"] as string[], ...config["mediaDevices:spareWebcamLabels"] as string[]];
+  expect(new Set(cameras).size).toBe(cameras.length);
   for (const voice of (config.voices ?? []) as Record<string, JsonValue>[]) {
     expect(Object.keys(voice).sort()).toEqual(["isDefault", "isLocalService", "lang", "name", "voiceUri"]);
     for (const key of ["lang", "name", "voiceUri"]) expect(voice[key]).toBeString();

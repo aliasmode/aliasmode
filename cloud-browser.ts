@@ -1313,14 +1313,22 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
 
   async close(profileId: string): Promise<CloudBrowserCloseResult> {
     // Closing a profile that still opens ends that open. A later open starts a new one.
-    const cancel = this.openCancels.get(profileId);
-    if (cancel) {
-      cancel.cancel();
-      this.options.launcher.cancelStart?.(profileId);
-      this.openCancels.delete(profileId);
-      this.opening.delete(profileId);
-    }
+    if (this.cancelOpen(profileId)) this.opening.delete(profileId);
     return this.closeOnce(profileId, true);
+  }
+
+  private cancelOpen(profileId: string): boolean {
+    const cancel = this.openCancels.get(profileId);
+    if (!cancel) return false;
+    cancel.cancel();
+    this.options.launcher.cancelStart?.(profileId);
+    this.openCancels.delete(profileId);
+    return true;
+  }
+
+  /** End every open in progress, for a sign-out or an app that quits. */
+  cancelOpens(): void {
+    for (const profileId of [...this.openCancels.keys()]) this.cancelOpen(profileId);
   }
 
   /** Without `stopOnCaptureFailure`, a failed final capture leaves the browser open for the caller. */
@@ -2564,6 +2572,7 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
     let released = false;
     try {
       await this.stopPendingRetry();
+      this.cancelOpens();
       await Promise.allSettled([...this.opening.values()]);
       const queue = this.options.queue();
       const accountId = this.options.accountId();
