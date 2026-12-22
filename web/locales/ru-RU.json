@@ -1555,5 +1555,6 @@
   "{name} leads. Profiles that repeat it: {count}": "Главный: {name}. Повторяют профилей: {count}",
   "Actions not repeated: {count}": "Не удалось повторить действий: {count}",
   "Start": "Начать",
-  "Arrange windows": "Разместить окна рядом"
+  "Arrange windows": "Разместить окна рядом",
+  "Arrange windows side by side": "Разместить окна рядом друг с другом"
 }

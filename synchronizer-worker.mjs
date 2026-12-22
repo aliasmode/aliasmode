@@ -363,6 +363,13 @@ export class SyncPlayer {
     this.context.on("dialog", onDialog);
     this.offs.push(() => this.context.off("page", onPage), () => this.context.off("dialog", onDialog));
     for (const page of context.pages()) this.prepare(page);
+    this.keepActive(true);
+  }
+
+  /** A Firefox window behind others sleeps and would act only when it shows again. Older engines do not know this. */
+  keepActive(enabled) {
+    if (this.context.browser()?.browserType().name() === "chromium") return;
+    void implOf(this.context)._browser?.session?.send("Browser.setKeepActive", { enabled })?.catch(() => {});
   }
 
   prepare(page) {
@@ -634,6 +641,7 @@ export class SyncPlayer {
   async stop() {
     this.stopped = true;
     this.queue.length = 0;
+    this.keepActive(false);
     for (const off of this.offs.splice(0)) off();
   }
 }

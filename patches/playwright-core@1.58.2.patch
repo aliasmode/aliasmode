@@ -185,7 +185,26 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
        frame = parent;
      }
      return this._sessions.get(frame._id);
-@@ -408,7 +412,9 @@
+@@ -325,6 +329,9 @@
+   _isMainFrame() {
+     return this._targetId === this._crPage._targetId;
+   }
++  _rootFrame() {
++    return this._isMainFrame() ? this._page.frameManager.mainFrame() : this._page.frameManager.frame(this._targetId);
++  }
+   _addRendererListeners() {
+     this._eventListeners.push(...[
+       import_eventsHelper.eventsHelper.addEventListener(this._client, "Log.entryAdded", (event) => this._onLogEntryAdded(event)),
+@@ -376,7 +383,7 @@
+         this._bufferedAttachedToTargetEvents = void 0;
+         for (const event of attachedToTargetEvents)
+           this._onAttachedToTarget(event);
+-        const localFrames = this._isMainFrame() ? this._page.frames() : [this._page.frameManager.frame(this._targetId)];
++        const localFrames = this._isMainFrame() ? this._page.frames() : [this._rootFrame()];
+         for (const frame of localFrames) {
+           this._client._sendMayFail("Page.createIsolatedWorld", {
+             frameId: frame._id,
+@@ -408,7 +415,9 @@
      if (!this._page.isStorageStatePage) {
        if (this._crPage._browserContext.needsPlaywrightBinding())
          promises.push(this.exposePlaywrightBinding());
@@ -196,7 +215,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
          promises.push(this._client.send("Emulation.setFocusEmulationEnabled", { enabled: true }));
        const options = this._crPage._browserContext._options;
        if (options.bypassCSP)
-@@ -532,7 +538,25 @@
+@@ -532,7 +541,25 @@
      }
      this._page.frameManager.frameDetached(frameId);
    }
@@ -222,6 +241,33 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
      const frame = contextPayload.auxData ? this._page.frameManager.frame(contextPayload.auxData.frameId) : null;
      if (!frame || this._eventBelongsToStaleFrame(frame._id))
        return;
+@@ -599,7 +626,7 @@
+     else
+       worker.workerScriptLoaded();
+     session._sendMayFail("Runtime.enable");
+-    this._crPage._networkManager.addSession(session, this._page.frameManager.frame(this._targetId) ?? void 0).catch(() => {
++    this._crPage._networkManager.addSession(session, this._rootFrame() ?? void 0).catch(() => {
+     });
+     session._sendMayFail("Runtime.runIfWaitingForDebugger");
+     session._sendMayFail("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+@@ -653,7 +680,7 @@
+     }
+   }
+   _onDialog(event) {
+-    if (!this._page.frameManager.frame(this._targetId))
++    if (!this._rootFrame())
+       return;
+     this._page.browserContext.dialogManager.dialogDidOpen(new dialog.Dialog(
+       this._page,
+@@ -879,7 +906,7 @@
+     return { x: x + position.x, y: y + position.y, width, height };
+   }
+   async _framePosition() {
+-    const frame = this._page.frameManager.frame(this._targetId);
++    const frame = this._rootFrame();
+     if (!frame)
+       return null;
+     if (frame === this._page.mainFrame())
 diff --git a/lib/server/chromium/crBrowser.js b/lib/server/chromium/crBrowser.js
 --- a/lib/server/chromium/crBrowser.js
 +++ b/lib/server/chromium/crBrowser.js

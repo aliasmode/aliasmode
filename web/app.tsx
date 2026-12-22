@@ -803,6 +803,7 @@ async function arrangeWindows() {
 function SyncDialog({ profiles, onClose, onStarted }: { profiles: UiProfile[]; onClose: () => void; onStarted: (sync: SyncState | null) => void }) {
   const { t } = useTranslation();
   const [leader, setLeader] = useState(profiles[0]?.id ?? "");
+  const [arrange, setArrange] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const start = async () => {
@@ -810,6 +811,7 @@ function SyncDialog({ profiles, onClose, onStarted }: { profiles: UiProfile[]; o
     try {
       onStarted(await startSync(leader, profiles.map((profile) => profile.id)));
       onClose();
+      if (arrange) await arrangeWindows().catch(() => {});
       void bringToFront(leader).catch(() => {});
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); setBusy(false); }
   };
@@ -823,6 +825,10 @@ function SyncDialog({ profiles, onClose, onStarted }: { profiles: UiProfile[]; o
             <select className="select" value={leader} disabled={busy} onChange={(event) => setLeader(event.target.value)}>
               {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name || profile.id}</option>)}
             </select>
+          </label>
+          <label className="extchk">
+            <input type="checkbox" checked={arrange} disabled={busy} onChange={(event) => setArrange(event.target.checked)} />
+            <span>{t("Arrange windows side by side")}</span>
           </label>
           <p className="hint">{t("The other profiles first open the page that the main profile shows.")}</p>
           {error && <div className="modal-err" role="alert">{error}</div>}

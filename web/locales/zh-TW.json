@@ -1555,5 +1555,6 @@
   "{name} leads. Profiles that repeat it: {count}": "主設定檔：{name}。跟隨的設定檔：{count} 個",
   "Actions not repeated: {count}": "未能重複的操作：{count} 個",
   "Start": "開始",
-  "Arrange windows": "排列視窗"
+  "Arrange windows": "排列視窗",
+  "Arrange windows side by side": "並排排列視窗"
 }

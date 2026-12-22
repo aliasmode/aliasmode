@@ -1555,5 +1555,6 @@
   "{name} leads. Profiles that repeat it: {count}": "主环境：{name}。跟随的环境：{count} 个",
   "Actions not repeated: {count}": "未能重复的操作：{count} 个",
   "Start": "开始",
-  "Arrange windows": "排列窗口"
+  "Arrange windows": "排列窗口",
+  "Arrange windows side by side": "并排排列窗口"
 }
