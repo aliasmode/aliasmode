@@ -55,7 +55,7 @@ test("dashboard shows curated desktop update notes and live progress", () => {
   expect(app).toContain("desktopUpdateCheckStarted.current = true");
   expect(app).toContain("AliasMode checks for updates when it starts.");
   expect(app).toContain('className="update-highlights"');
-  expect(app).toContain('<summary>What’s new in {version}</summary>');
+  expect(app).toContain('<summary>{t("What’s new in {version}", { version })}</summary>');
   expect(app).toContain('<progress max={100} value={percent ?? undefined}');
   expect(app).toContain("Preparing update…");
   expect(app).toContain("Downloading update…");
@@ -111,8 +111,8 @@ test("dashboard contains long roster labels inside the window", () => {
   // Every truncatable cell carries its full value as a title, so hovering shows
   // what the ellipsis hid.
   expect(app).toContain('title={`${p.name}\\n${p.id}`}');
-  expect(app).toContain('title={p.tags?.length ? p.tags.join(", ") : "No tags"}');
-  expect(app).toContain('title={p.proxyError || p.proxy || "no proxy"}');
+  expect(app).toContain('title={p.tags?.length ? p.tags.join(", ") : t("No tags")}');
+  expect(app).toContain('title={p.proxyError || p.proxy || t("No proxy")}');
   // Fixed layout plus per-column clipping keeps a long value inside its cell.
   expect(styles).toContain("table-layout: fixed");
   expect(styles).toContain("td.col-no, td.col-name, td.col-group, td.col-tags, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }");
@@ -722,7 +722,7 @@ test("export progress banner renders counts, the build phase, and disables compe
   expect(app).toContain('const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);');
   expect(app).toContain('exportProgress.completed >= exportProgress.total');
   expect(app).toContain('"Building export file…"');
-  expect(app).toContain("`Preparing export: ${exportProgress.completed.toLocaleString()} / ${exportProgress.total.toLocaleString()} profiles`");
+  expect(app).toContain('t("Preparing export: {completed} / {total} profiles", { completed: exportProgress.completed.toLocaleString(), total: exportProgress.total.toLocaleString() })');
   expect(app).toContain('disabled={!selected.size || !!exportProgress}'); // export menu + file-update dialog
   // Export formats live in the selection bar's More menu and stay disabled while an export runs.
   expect(app).toContain('disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("csv"); }}');
@@ -733,7 +733,7 @@ test("header controls stay reachable and dismissable", () => {
   expect(app).toContain('document.addEventListener("mousedown", onDown);');
   expect(app).toContain('if (event.key === "Escape") onClose.current();');
   expect(app).toContain('aria-label={t("Refresh profiles")}');
-  expect(app).toContain('aria-label="Automation node freshness"');
+  expect(app).toContain('aria-label={t("Automation node freshness")}');
   expect(app).toContain('aria-label={t("Open Account and Settings")}');
 });
 
@@ -870,9 +870,9 @@ test("the roster keeps only the columns that matter and stays compact", () => {
 
 test("every row action sits beside Open in the Action cell — nothing hides on hover", () => {
   expect(app).toContain('<span className="rowactions">');
-  expect(app).toContain('aria-label={`Open ${p.name}`}');
-  expect(app).toContain('aria-label={`Close ${p.name}`}');
-  expect(app).toContain('aria-label={`Edit ${p.name}`}');
+  expect(app).toContain('aria-label={t("Open {name}", { name: p.name })}');
+  expect(app).toContain('aria-label={t("Close {name}", { name: p.name })}');
+  expect(app).toContain('aria-label={t("Edit {name}", { name: p.name })}');
   expect(app).toContain('aria-label={t("Copy current 2FA code")}');
   // The hover-revealed overlay is gone: it overlapped the profile name.
   expect(app).not.toContain("rowquick");
@@ -923,7 +923,7 @@ test("import offers one source at a time and counts what was pasted", () => {
   expect(app).toContain('t("1 record detected — each one starts with its own id= line.")');
   expect(app).toContain('t("{count} records detected — each one starts with its own id= line.", { count: pastedRecordCount })');
   // Chosen files are individually removable rather than a comma-joined string.
-  expect(app).toContain('aria-label={`Remove ${file.name}`}');
+  expect(app).toContain('aria-label={t("Remove {name}", { name: file.name })}');
   expect(app).toContain(">{t(\"Clear all\")}</button>");
   expect(styles).toContain(".filechip");
   expect(styles).toContain(".segmented");

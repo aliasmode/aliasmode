@@ -529,12 +529,13 @@ function displayNo(profile: UiProfile, fallbackIndex: number): { value: string; 
  * against — "unknown" must not look like "verified".
  */
 function FingerprintBadge({ p }: { p: UiProfile }) {
+  const { t } = useTranslation();
   const v = p.fpVerdict;
   if (!v) return null;
   if (v.verdict === "match") {
     return (
-      <span className="fpbadge ok" title={`Fingerprint verified against the import${p.fpCapturedAt ? ` — measured ${p.fpCapturedAt}` : ""}`}>
-        verified
+      <span className="fpbadge ok" title={`${t("Fingerprint verified against the import")}${p.fpCapturedAt ? ` — ${p.fpCapturedAt}` : ""}`}>
+        {t("verified")}
       </span>
     );
   }
@@ -542,28 +543,30 @@ function FingerprintBadge({ p }: { p: UiProfile }) {
     .map((d) => `${d.field}: ${d.expected || "(none)"} → ${d.observed || "(none)"}`)
     .join("; ");
   return (
-    <span className="fpbadge warn" title={`This browser no longer matches the imported fingerprint — ${detail}`}>
-      identity changed
+    <span className="fpbadge warn" title={`${t("This browser no longer matches the imported fingerprint")} — ${detail}`}>
+      {t("identity changed")}
     </span>
   );
 }
 
 function StatusDot({ running }: { running: boolean }) {
-  return <span className={`dot ${running ? "on" : ""}`} title={running ? "running" : "stopped"} />;
+  const { t } = useTranslation();
+  return <span className={`dot ${running ? "on" : ""}`} title={running ? t("running") : t("stopped")} />;
 }
 
 function HealthSources({ sources }: { sources: HealthSource[] }) {
-  if (sources.length === 0) return <div className="health-sources none">No health nodes</div>;
+  const { t } = useTranslation();
+  if (sources.length === 0) return <div className="health-sources none">{t("No health nodes")}</div>;
   return (
-    <div className="health-sources" aria-label="Automation node freshness">
+    <div className="health-sources" aria-label={t("Automation node freshness")}>
       {sources.map((source) => (
         <span
           key={source.sourceId}
           className={`health-source${source.stale ? " stale" : ""}`}
-          title={`Last snapshot ${new Date(source.lastSnapshotAt).toLocaleString()}`}
+          title={t("Last snapshot {time}", { time: new Date(source.lastSnapshotAt).toLocaleString() })}
         >
           <Icon name="activity" className="sm" />
-          {source.sourceId} · {source.stale ? "stale" : "fresh"} · {new Date(source.lastSnapshotAt).toLocaleTimeString()}
+          {source.sourceId} · {source.stale ? t("stale") : t("fresh")} · {new Date(source.lastSnapshotAt).toLocaleTimeString()}
         </span>
       ))}
     </div>
@@ -695,7 +698,7 @@ function GroupPicker({ value, onChange, groups, allowCreate = true }: { value: s
   if (creating) {
     return (
       <div className="grouppick">
-        <input autoFocus placeholder="new group name" value={value} onChange={(e) => onChange(e.target.value)} />
+        <input autoFocus placeholder={t("new group name")} value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" className="btn gp-back tip" data-tip={t("Pick an existing group")} title={t("Pick an existing group")} onClick={() => { setCreating(false); onChange(""); }}><Icon name="chevronLeft" /></button>
       </div>
     );
@@ -748,24 +751,25 @@ function ModeSwitchConfirmation({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const toLocal = mode === "local";
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal mode-confirm" role="dialog" aria-modal="true" aria-labelledby="mode-confirm-title" onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head" id="mode-confirm-title">Switch to {toLocal ? "Local" : "Cloud"}?</div>
+        <div className="modal-head" id="mode-confirm-title">{toLocal ? t("Switch to Local?") : t("Switch to Cloud?")}</div>
         <div className="modal-body">
           <p>
             {toLocal
-              ? "Cloud profiles will not appear until you switch back. Local mode does not contact AliasMode Cloud."
-              : "Your Local profiles stay on this computer. AliasMode does not upload them to Cloud automatically."}
+              ? t("Cloud profiles will not appear until you switch back. Local mode does not contact AliasMode Cloud.")
+              : t("Your Local profiles stay on this computer. AliasMode does not upload them to Cloud automatically.")}
           </p>
-          <p className="hint">AliasMode saves and closes active browsers, then restarts automatically.</p>
+          <p className="hint">{t("AliasMode saves and closes active browsers, then restarts automatically.")}</p>
           {error && <div className="modal-err" role="alert">{error}</div>}
         </div>
         <div className="modal-foot">
-          <button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>{t("Cancel")}</button>
           <button className="btn primary" type="button" disabled={busy} onClick={onConfirm}>
-            {busy ? "Switching…" : `Switch to ${toLocal ? "Local" : "Cloud"}`}
+            {busy ? t("Switching…") : toLocal ? t("Switch to Local") : t("Switch to Cloud")}
           </button>
         </div>
       </div>
@@ -790,6 +794,7 @@ async function copyPlainText(value: string): Promise<void> {
 }
 
 function CopyField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -810,8 +815,8 @@ function CopyField({ label, value, onChange }: { label: string; value: string; o
         <button
           type="button"
           className={`inline-action tip${copied ? " ok" : ""}`}
-          data-tip={copied ? "Copied" : `Copy ${label.toLowerCase()}`}
-          aria-label={`Copy ${label}`}
+          data-tip={copied ? t("Copied") : t("Copy {name}", { name: label })}
+          aria-label={t("Copy {name}", { name: label })}
           onClick={copy}
         >
           <Icon name={copied ? "check" : "copy"} className="sm" />
@@ -1047,7 +1052,7 @@ function FingerprintSettings({
           <input value={browserLabel(engine, chromiumRuntime)} readOnly tabIndex={-1} className="ro" />
         </label>
         <label className="fld">
-          <span>Screen</span>
+          <span>{t("Screen")}</span>
           <input value={screen} disabled={disabled} placeholder={t("Automatic · e.g. 1920x1080")} onChange={(event) => onScreenChange(event.target.value)} />
         </label>
         <label className="fld">
@@ -1251,10 +1256,11 @@ async function bringToFront(id: string) {
 }
 
 function UpdateHighlights({ version, highlights }: { version: string; highlights: string[] }) {
+  const { t } = useTranslation();
   if (highlights.length === 0) return null;
   return (
     <details className="update-highlights">
-      <summary>What’s new in {version}</summary>
+      <summary>{t("What’s new in {version}", { version })}</summary>
       <ul>{highlights.map((highlight) => <li key={highlight}>{highlight}</li>)}</ul>
     </details>
   );
@@ -1286,7 +1292,7 @@ function DesktopUpdateProgressView({ progress }: { progress: DesktopUpdateProgre
   return (
     <div className="update-progress" role="status">
       <span>{size ? `${label} ${size}` : label}</span>
-      <progress max={100} value={percent ?? undefined} aria-label="Update progress" />
+      <progress max={100} value={percent ?? undefined} aria-label={t("Update progress")} />
     </div>
   );
 }
@@ -1466,7 +1472,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
       <>
         <div className="proxy-check-result working" role="status">
           <Icon name="check" className="sm" />
-          <span><strong>{t("Proxy is working.")}</strong>{exit && <> {exit}.</>}{result.rotating && <> Rotating exit IPs detected.</>}</span>
+          <span><strong>{t("Proxy is working.")}</strong>{exit && <> {exit}.</>}{result.rotating && <> {t("Rotating exit IPs detected.")}</>}</span>
         </div>
         <ProxyProviderOffer placement="profile-dialog" />
       </>
@@ -1477,7 +1483,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
       <>
         <div className="proxy-check-result unstable" role="status">
           <Icon name="warning" className="sm" />
-          <span><strong>{t("Proxy checks were mixed.")}</strong> {result.successes} of {result.attempts} succeeded.</span>
+          <span><strong>{t("Proxy checks were mixed.")}</strong> {t("{successes} of {attempts} succeeded.", { successes: result.successes, attempts: result.attempts })}</span>
         </div>
         <ProxyProviderOffer placement="profile-dialog-check-failed" replacement />
       </>
@@ -4443,7 +4449,7 @@ function App() {
       {!isCloudMode && dragging && (
         <div className="dropzone">
           <Icon name="fileImport" />
-          <span>Drop TXT, CSV, JSON, or XLSX profile exports to import</span>
+          <span>{t("Drop TXT, CSV, JSON, or XLSX profile exports to import")}</span>
         </div>
       )}
 
@@ -4713,11 +4719,11 @@ function App() {
         {view === "profiles" && <>
           {(sidebarCollapsed || railForced) && <select
             className="select group-filter"
-            aria-label={isCloudMode ? "Folder filter" : "Group filter"}
+            aria-label={isCloudMode ? t("Folder filter") : t("Group filter")}
             value={group}
             onChange={(e) => selectFolder(e.target.value)}
           >
-            <option value="all">All {isCloudMode ? "folders" : "groups"}</option>
+            <option value="all">{isCloudMode ? t("All folders") : t("All groups")}</option>
             {existingGroups.map((g) => <option key={g} value={g}>{g}</option>)}
           </select>}
           <div className="searchfield">
@@ -4800,8 +4806,8 @@ function App() {
           >
             <span className="avatar"><Icon name="user" /></span>
             <span className="who">
-              <b>{isCloudMode ? cloudAuth?.user?.email ?? "Cloud account" : "Local workspace"}</b>
-              <span>{isCloudMode ? cloudAuth?.workspace?.role ?? "member" : "No account"}</span>
+              <b>{isCloudMode ? cloudAuth?.user?.email ?? t("Cloud account") : t("Local workspace")}</b>
+              <span>{isCloudMode ? t(cloudAuth?.workspace?.role ?? "member") : t("No account")}</span>
             </span>
             {supporter?.tier && <SupporterBadge tier={supporter.tier} className="account-badge" />}
             <Icon name="chevronRight" className="sm" />
@@ -4827,8 +4833,8 @@ function App() {
         <div className="notice" role="status">
           <Icon name="export" className="sm" />
           {exportProgress.completed >= exportProgress.total
-            ? "Building export file…"
-            : `Preparing export: ${exportProgress.completed.toLocaleString()} / ${exportProgress.total.toLocaleString()} profiles`}
+            ? t("Building export file…")
+            : t("Preparing export: {completed} / {total} profiles", { completed: exportProgress.completed.toLocaleString(), total: exportProgress.total.toLocaleString() })}
         </div>
       )}
       {diskSpace?.low && diskSpace.freeBytes !== null && !diskWarningDismissed && (
@@ -4951,7 +4957,7 @@ function App() {
               <select
                 className="select move-group"
                 aria-label={t("Move to group")}
-                title={moveTarget || "Choose group"}
+                title={moveTarget || t("Choose group")}
                 disabled={!selected.size || !selectedMovable}
                 value={moveTarget}
                 onChange={(e) => (e.target.value === "__new__" ? setNewMode(true) : setMoveTarget(e.target.value))}
@@ -5000,7 +5006,7 @@ function App() {
                 ><Icon name="cookie" className="sm" />{t("Add cookies")}</button>
                 {!isCloudMode && selectedMobileCount > 0 && (
                   <button className="pop-item" role="menuitem" onClick={() => { setExportOpen(false); convertSelectedMobile(); }}>
-                    <Icon name="laptop" className="sm" />Convert mobile ({selectedMobileCount})
+                    <Icon name="laptop" className="sm" />{t("Convert mobile ({count})", { count: selectedMobileCount })}
                   </button>
                 )}
                 {/* Export and file edits work in Cloud; mobile conversion remains Local-only. */}
@@ -5100,11 +5106,11 @@ function App() {
                 return (
                 <tr key={p.id} className={`${p.running ? "running" : ""}${selected.has(p.id) ? " selected" : ""}`}>
                   <td className="chk">
-                    <input type="checkbox" aria-label={`Select ${p.name}`} checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
+                    <input type="checkbox" aria-label={t("Select {name}", { name: p.name })} checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
                   </td>
                   {columnVisible("no") && (
                     <td className="col-no">
-                      <span className={`no-text${no.custom ? " custom" : ""}`} title={`${no.custom ? t("Custom NO.") : "Serial"} ${no.value}`}>{no.value}</span>
+                      <span className={`no-text${no.custom ? " custom" : ""}`} title={`${no.custom ? t("Custom NO.") : t("Serial")} ${no.value}`}>{no.value}</span>
                     </td>
                   )}
                   {columnVisible("name") && (
@@ -5112,15 +5118,15 @@ function App() {
                       <span className="name-cell">
                         <span className="n">{p.name}<FingerprintBadge p={p} /></span>
                         <span className="sub">
-                          <span className="engine" title={p.engine === "firefox" ? "Native Firefox profile · Playwright, MCP, and Firefox add-ons" : `${browserLabel(p.engine, p.chromiumRuntime)} · CDP, PDF, and Chrome extensions`}>
+                          <span className="engine" title={p.engine === "firefox" ? t("Native Firefox profile · Playwright, MCP, and Firefox add-ons") : `${browserLabel(p.engine, p.chromiumRuntime)} · ${t("CDP, PDF, and Chrome extensions")}`}>
                             <svg className="engine-mark" viewBox="0 0 24 24" role="img" aria-label={browserLabel(p.engine, p.chromiumRuntime)}><path d={ENGINE_MARKS[p.engine]} /></svg>
                             {/* Only the optional third-party runtime needs its name spelled out. */}
                             {p.engine === "chromium" && !p.chromiumRuntime && "CloakBrowser"}
                           </span>
                           {p.id}
-                          {p.running && <span className="live"><StatusDot running />running</span>}
+                          {p.running && <span className="live"><StatusDot running />{t("running")}</span>}
                           {p.lockedBy && (
-                            <span className="lockedby" title={`in use by ${p.lockedBy}`}>
+                            <span className="lockedby" title={t("in use by {name}", { name: p.lockedBy })}>
                               <Icon name="lock" className="sm" />{p.lockedBy}
                             </span>
                           )}
@@ -5164,14 +5170,14 @@ function App() {
                   )}
                   {columnVisible("platform") && <td className="col-platform"><PlatformPill platform={p.platform} /></td>}
                   {columnVisible("tags") && (
-                    <td className="col-tags" title={p.tags?.length ? p.tags.join(", ") : "No tags"}>
+                    <td className="col-tags" title={p.tags?.length ? p.tags.join(", ") : t("No tags")}>
                       {p.tags?.length ? p.tags.map((t) => <span key={t} className="chip">{t}</span>) : <span className="muted">—</span>}
                     </td>
                   )}
                   {columnVisible("proxy") && (
-                    <td className="col-proxy" title={p.proxyError || p.proxy || "no proxy"}>
+                    <td className="col-proxy" title={p.proxyError || p.proxy || t("No proxy")}>
                       {p.proxyError
-                        ? <span className="proxy-cell bad"><Icon name="warning" className="sm" />invalid — edit</span>
+                        ? <span className="proxy-cell bad"><Icon name="warning" className="sm" />{t("invalid — edit")}</span>
                         : p.proxy
                           ? <>{proxyHealth[p.id] && <button type="button" className={`proxy-flag ${proxyHealth[p.id]!.status}`}
                             title={t("This proxy failed its last check. Open the proxy list.")} onClick={(event) => { event.stopPropagation(); showProxyProblems(); }}>
@@ -5185,7 +5191,7 @@ function App() {
                         {!isCloudMode && p.has2fa && (
                           <button
                             className={`iconbtn twofa tip${twoFaFlash?.id === p.id ? " flash" : ""}`}
-                            data-tip={twoFaFlash?.id === p.id ? `Copied ${twoFaFlash.code}` : "Copy current 2FA code"}
+                            data-tip={twoFaFlash?.id === p.id ? t("Copied {code}", { code: twoFaFlash.code }) : t("Copy current 2FA code")}
                             aria-label={t("Copy current 2FA code")}
                             onClick={() => copy2fa(p.id)}
                           >
@@ -5193,7 +5199,7 @@ function App() {
                           </button>
                         )}
                         {canEditRow && (
-                          <button className="iconbtn tip" data-tip={t("Edit profile")} aria-label={`Edit ${p.name}`} onClick={() => openEdit(p.id)}>
+                          <button className="iconbtn tip" data-tip={t("Edit profile")} aria-label={t("Edit {name}", { name: p.name })} onClick={() => openEdit(p.id)}>
                             <Icon name="edit" className="sm" />
                           </button>
                         )}
@@ -5255,30 +5261,30 @@ function App() {
                         )}
                         {p.running ? (
                           <>
-                            <button className="btn sm solid-danger" aria-label={`Close ${p.name}`} disabled={busy[p.id]} onClick={() => act(p.id, closeProfile)}>
+                            <button className="btn sm solid-danger" aria-label={t("Close {name}", { name: p.name })} disabled={busy[p.id]} onClick={() => act(p.id, closeProfile)}>
                               <Icon name="power" className="sm" />{t("Close")}
                             </button>
                           </>
                         ) : p.mobilePersona ? (
                           !p.lockedBy && (!isCloudMode || p.permission === "edit") ? (
                             <button className="btn sm warn" disabled={busy[p.id]} title={t("Convert this mobile persona to a desktop device")} onClick={() => openEdit(p.id)}>
-                              <Icon name="laptop" className="sm" />Convert
+                              <Icon name="laptop" className="sm" />{t("Convert")}
                             </button>
                           ) : null
                         ) : p.parkedSession && p.permission === "edit" ? (
                           <>
                             <button
                               className="btn sm warn tip"
-                              data-tip={`Saved on this device ${new Date(p.parkedSession.savedAt).toLocaleString()}`}
-                              aria-label={`Restore the saved session of ${p.name}`}
+                              data-tip={t("Saved on this device {time}", { time: new Date(p.parkedSession.savedAt).toLocaleString() })}
+                              aria-label={t("Restore the saved session of {name}", { name: p.name })}
                               disabled={busy[p.id]}
                               onClick={() => restoreSession(p)}
                             >
-                              <Icon name="refresh" className="sm" />Restore session
+                              <Icon name="refresh" className="sm" />{t("Restore session")}
                             </button>
                             <button
                               className="btn sm primary"
-                              aria-label={`Open ${p.name}`}
+                              aria-label={t("Open {name}", { name: p.name })}
                               disabled={busy[p.id]}
                               onClick={() => act(p.id, openCountedProfile)}
                             >
@@ -5288,8 +5294,8 @@ function App() {
                         ) : (
                           <button
                             className="btn sm primary"
-                            aria-label={`Open ${p.name}`}
-                            title={p.lockedBy ? `Open — session writer: ${p.lockedBy}; this browser will not save its session back` : undefined}
+                            aria-label={t("Open {name}", { name: p.name })}
+                            title={p.lockedBy ? t("Open — session writer: {name}; this browser will not save its session back", { name: p.lockedBy }) : undefined}
                             disabled={busy[p.id]}
                             onClick={() => act(p.id, openCountedProfile)}
                           >
@@ -5334,7 +5340,7 @@ function App() {
 
         {showDiag && diag && (
           <div className="diagpanel">
-            <div className="when">Last diagnose: {diagWhen}</div>
+            <div className="when">{t("Last diagnose: {time}", { time: diagWhen ?? "" })}</div>
             {diag.analysis.verdicts.map((v, i) => (
               <div className="v" key={i}>{v}</div>
             ))}
@@ -5346,7 +5352,7 @@ function App() {
           <span className="stat"><StatusDot running={runningCount > 0} /><b>{runningCount}</b> {t("running")}</span>
           {diag && (
             <span className="diag" onClick={() => setShowDiag((s) => !s)}>
-              Diagnose · last {diagWhen}
+              {t("Diagnose · last {time}", { time: diagWhen ?? "" })}
               <Icon name={showDiag ? "chevronDown" : "chevronRight"} className="sm" />
             </span>
           )}
@@ -6285,7 +6291,7 @@ function App() {
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="edit-profile-title" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head" id="edit-profile-title">
               <Icon name="edit" />{t("Edit profile")}<span className="mono muted">{editId}</span>
-              <button type="button" className="modal-close" aria-label="Close" onClick={closeEdit}><Icon name="close" className="sm" /></button>
+              <button type="button" className="modal-close" aria-label={t("Close")} onClick={closeEdit}><Icon name="close" className="sm" /></button>
             </div>
             <div className="modal-body">
               {editErr && <div className="modal-err"><Icon name="alert" className="sm" />{editErr}</div>}
@@ -6293,7 +6299,7 @@ function App() {
                 <p className="hint" role="status">{t("Loading profile…")}</p>
               ) : (
                 <>
-                  {editForm.proxyError && <div className="modal-err"><Icon name="alert" className="sm" />Stored proxy quarantined: {editForm.proxyError}. Replace it below or clear the field.</div>}
+                  {editForm.proxyError && <div className="modal-err"><Icon name="alert" className="sm" />{t("Stored proxy quarantined: {error}. Replace it below or clear the field.", { error: editForm.proxyError })}</div>}
                   {(editLive || (!isCloudMode && editRunning)) && (
                     <p className="hint" role="status">
                       {editLive
@@ -6305,14 +6311,14 @@ function App() {
                     <div className="persona-warning">
                       <strong><Icon name="warning" className="sm" />{t("Imported mobile persona cannot open safely")}</strong>
                       <span>
-                        Older AliasMode opened it as a desktop browser anyway: Android became Windows; iPhone/iPad became macOS. That looked usable, but it was not coherent mobile emulation.
+                        {t("Older AliasMode opened it as a desktop browser anyway: Android became Windows; iPhone/iPad became macOS. That looked usable, but it was not coherent mobile emulation.")}
                       </span>
                       <span>
-                        Convert it once to {editMobile.platform === "macos" ? "macOS" : "Windows"} desktop. Cookies, login/session, proxy, timezone, credentials and fingerprint seed stay intact
-                        {editMobile.screenChanged ? `; the mobile-sized screen becomes ${editMobile.resolution}` : t("; the existing desktop-sized screen stays intact")}.
+                        {t("Convert it once to {system} desktop. Cookies, login/session, proxy, timezone, credentials and fingerprint seed stay intact", { system: editMobile.platform === "macos" ? "macOS" : "Windows" })}
+                        {editMobile.screenChanged ? t("; the mobile-sized screen becomes {screen}", { screen: editMobile.resolution }) : t("; the existing desktop-sized screen stays intact")}.
                       </span>
                       <button className="btn persona-convert" disabled={editSaving} onClick={convertEditedMobile}>
-                        {editSaving ? t("Converting…") : `Convert to ${editMobile.platform === "macos" ? "macOS" : "Windows"} desktop`}
+                        {editSaving ? t("Converting…") : t("Convert to {system} desktop", { system: editMobile.platform === "macos" ? "macOS" : "Windows" })}
                       </button>
                     </div>
                   )}
@@ -6431,7 +6437,7 @@ function App() {
                       onClick={checkEditedProxy}
                     >
                       <Icon name="activity" className="sm" />
-                      {editProxyCheck.checking ? "Checking…" : t("Check proxy")}
+                      {editProxyCheck.checking ? t("Checking…") : t("Check proxy")}
                     </button>
                     {editHasProxy && (
                       <button type="button" className="btn ghost" disabled={editSaving || timezoneBusy} onClick={clearEditProxy}>
@@ -6491,7 +6497,7 @@ function App() {
                         <span className="authcode">{editTotp.code.slice(0, 3)} {editTotp.code.slice(3)}</span>
                         <span className="authsecs" title={t("seconds until it refreshes")}>{editTotp.secs}s</span>
                         <button className="btn xs" onClick={() => navigator.clipboard?.writeText(editTotp.code)}>
-                          <Icon name="copy" className="sm" />Copy
+                          <Icon name="copy" className="sm" />{t("Copy")}
                         </button>
                       </div>
                     )}
@@ -6567,7 +6573,7 @@ function App() {
         <div className="modal-backdrop">
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <Icon name="fileImport" />Import profiles
+              <Icon name="fileImport" />{t("Import profiles")}
               <button type="button" className="modal-close" aria-label={t("Close")} onClick={closeBulk}><Icon name="close" className="sm" /></button>
             </div>
             <div className="modal-body">
@@ -6629,7 +6635,7 @@ function App() {
                           <span className="fname">{file.name}</span>
                           <button
                             type="button"
-                            aria-label={`Remove ${file.name}`}
+                            aria-label={t("Remove {name}", { name: file.name })}
                             onClick={() => setBulkFiles((files) => files.filter((candidate) => candidate !== file))}
                           ><Icon name="close" className="sm" /></button>
                         </span>
@@ -6680,7 +6686,7 @@ function App() {
                 {t("Anything chosen above overrides that field on every imported record, including provider exports that already carry a group.")}
               </p>
               <p className="formnote">
-                {t("An AliasMode export also carries")} <code>seed</code>{t("(seed)")}、<code>timezone</code>{t("(timezone)")}{t(" and ")}{" "}
+                {t("An AliasMode export also carries")} <code>seed</code> {t("(seed)")}, <code>timezone</code>{t("(timezone)")}{t(" and ")}{" "}
                 <code>platform_os</code>{t("(operating system)")}{t(", which recreate the exact browser fingerprint. Its")}{" "}
                 <code>fp_*</code> {t("columns are a")} <b>{t("record")}</b>{" "}
                 {t("of the fingerprint that was measured, not settings — they are checked after the browser opens, never applied to it.")}
@@ -6902,7 +6908,7 @@ function App() {
               {updateErr && <div className="modal-err"><Icon name="alert" className="sm" />{updateErr}</div>}
               {updateResult && <div className="modal-ok"><Icon name="check" className="sm" />{updateResult}</div>}
               <ol className="steps">
-                <li><b>{t("Export")}</b> {t("the profiles you want to change — that gives you a file with each profile's")} — that gives you a file with each profile's <code>id</code> {t("(how rows are matched).")}</li>
+                <li><b>{t("Export")}</b> {t("the profiles you want to change — that gives you a file with each profile's")} <code>id</code> {t("(how rows are matched).")}</li>
                 <li><b>{t("Edit")}</b> {t("the columns you want (name, username, password, 2FA, proxy…). Keep the")} <code>id</code> {t("column; delete any column you don't want to touch.")}</li>
                 {!isCloudMode && <li>{t("Add a")} <code>custom_no</code> {t("column to renumber profiles in bulk — that number shows in the roster and in the launched browser's window title.")}</li>}
                 <li><b>{t("Re-upload")}</b> {t("the edited file below. IDs in the file determine which profiles change, not the current selection. Cookies & fingerprints are preserved — editing a")} <code>cookie</code> or <code>ua</code> {t("column has no effect.")}</li>
@@ -6933,7 +6939,7 @@ function App() {
               >
                 <Icon name="export" />
                 <b>{t("Drag & drop the edited file, or click to choose")}</b>
-                <div className="sub">CSV, <code>.txt</code> or Excel <code>.xlsx</code> with an <code>id</code> column</div>
+                <div className="sub">{t("CSV, .txt or Excel .xlsx with an id column")}</div>
               </div>
               <input
                 ref={updateFileRef}
@@ -6945,7 +6951,7 @@ function App() {
               {updateFile && <div className="bulkfiles"><Icon name="file" className="sm" />{t("Selected:")} <b>{updateFile.name}</b></div>}
             </div>
             <div className="modal-foot">
-              <button className="btn ghost" onClick={() => setShowUpdate(false)}>Close</button>
+              <button className="btn ghost" onClick={() => setShowUpdate(false)}>{t("Close")}</button>
               <button className="btn primary" disabled={updateBusy || !updateFile} onClick={submitUpdate}>{updateBusy ? t("Updating…") : t("Update profiles")}</button>
             </div>
           </div>
