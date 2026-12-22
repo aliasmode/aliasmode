@@ -22,8 +22,9 @@ const within = (promise, ms) => {
     .finally(() => clearTimeout(timer));
 };
 const implOf = (object) => object._connection.toImpl(object);
-const webUrl = (url) => /^(https?|file):/i.test(url);
-const ownPage = (url) => /^(about|chrome|chrome-search|chrome-untrusted|moz-extension|chrome-extension):/i.test(url ?? "");
+// A browser's own page. With DuckDuckGo as the search engine, Chromium shows New Tab from its address.
+const ownPage = (url) => /^(about:(?!blank|srcdoc)|chrome|moz-extension:|https:\/\/duckduckgo\.com\/chrome_newtab)/i.test(url ?? "");
+const webUrl = (url) => /^(https?|file):/i.test(url) && !ownPage(url);
 
 /** Runs in the page's isolated world. */
 function installRecorder(injected) {
