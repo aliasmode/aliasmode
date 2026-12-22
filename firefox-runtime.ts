@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, randomInt, createHash } from "node:crypto";
 import { closeSync, createReadStream, openSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -148,18 +148,24 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
+// Firefox takes the reserved port seconds later. A port the system picks (Windows and macOS: 49152 and
+// up, Linux: 32768 and up) can go to any new connection in between: on Windows, starting a Chromium
+// profile at the same time took it almost every time. No system hands out ports in this range.
+const OWNER_PORTS = { from: 21_000, count: 11_000 };
+
 async function freeLoopbackPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  if (!address || typeof address === "string" || !Number.isSafeInteger(address.port)) {
-    throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner port is unavailable");
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const port = OWNER_PORTS.from + randomInt(OWNER_PORTS.count);
+    const server = createServer();
+    const free = await new Promise<boolean>((resolve) => {
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    return port;
   }
-  return address.port;
+  throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner port is unavailable");
 }
 
 export async function reserveFirefoxOwner(): Promise<FirefoxReservation> {
