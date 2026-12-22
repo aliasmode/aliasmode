@@ -5,7 +5,7 @@ name: Checkers
 # (bun scripts/gates/lab.mjs open checkers-windows.enc <dir>).
 on:
   push:
-    branches: [gates/c160-checkers]
+    branches: [gates/c160-checkers6]
 
 permissions:
   contents: read

@@ -1,25 +1,30 @@
 {
- "_notes": "Run spec for .github/workflows/checkers.yml (throwaway branch gates/c160-checkers). parts = matrix rows.",
+ "_notes": "Throwaway: Chromium 160 test build 6 against stock Chrome and released 159, software-host mode as the app launches it.",
  "parts": [
   {
-   "part": "c160-a",
+   "part": "stock",
    "engine": "chromium:gates-candidate-chromium-160-6",
-   "targets": "stock-chrome,chromium-app-windows-s1"
+   "targets": "stock-chrome"
   },
   {
-   "part": "c160-b",
+   "part": "c160-app1",
    "engine": "chromium:gates-candidate-chromium-160-6",
-   "targets": "chromium-app-windows-s2,chromium-plain-windows-s1"
-  },
-  {
-   "part": "b159-a",
-   "engine": "chromium:v159.0.8154.34-aliasmode.1",
    "targets": "chromium-app-windows-s1"
   },
   {
-   "part": "b159-b",
+   "part": "c160-app2",
+   "engine": "chromium:gates-candidate-chromium-160-6",
+   "targets": "chromium-app-windows-s2"
+  },
+  {
+   "part": "c160-plain",
+   "engine": "chromium:gates-candidate-chromium-160-6",
+   "targets": "chromium-plain-windows-s1"
+  },
+  {
+   "part": "b159-app1",
    "engine": "chromium:v159.0.8154.34-aliasmode.1",
-   "targets": "chromium-app-windows-s2,chromium-plain-windows-s1"
+   "targets": "chromium-app-windows-s1"
   }
  ]
 }

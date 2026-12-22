@@ -61,6 +61,7 @@ function launcher(store: ProfileStore, spec: Spec, dataRoot: string, autofill?: 
   return new Launcher({
     store, ...(autofill ? { autofill } : {}), dataRoot, chromiumRuntimeRoot: spec.runtimes, portRange: PORTS,
     ensureAliasmodeChromium: async () => spec.chromium,
+    softwareRendering,
     ...(spec.firefox ? { firefoxBinaryPath: spec.firefox.path, expectedFirefoxBinarySha256: spec.firefox.sha256 } : {}),
     baseArgs: spec.baseArgs, chromiumSandboxBlocked: () => false, ensureSearchProvider: ensureDuckDuckGoDefault,
     gracefulStopMs: 1000, teardownTimeoutMs: 1500, log: (line: string) => { if (/rejected|fail/i.test(line)) process.stderr.write(`launcher: ${line}\n`); },
