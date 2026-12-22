@@ -1615,9 +1615,10 @@ export class Launcher {
       const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profile.id));
       // Windows drops trailing spaces from switch values, so the engine adds the space itself.
       args.push(`--aliasmode-window-label=${buildWindowLabel(profile.name, displayNo).trimEnd()}`);
-      // The engine draws the profile number on the Windows taskbar button of each window; an
-      // engine without the switch ignores it.
-      if (displayNo != null) args.push(`--aliasmode-window-badge=${displayNo}`);
+      // The engine draws the badge on the browser's taskbar, Dock and window icons; an engine
+      // without the switch ignores it.
+      const badge = profileBadge(profile.name, displayNo);
+      if (badge) args.push(`--aliasmode-window-badge=${badge}`);
     }
     args.push(`--force-webrtc-ip-handling-policy=${webRtcPolicy(profile)}`);
     // The engine sends no WebRTC packet behind the proxy, and shows a page the proxy's exit IP as
@@ -2862,10 +2863,10 @@ export class Launcher {
         ? { server: `http://127.0.0.1:${launch.relayPort}` }
         : profile.proxy ? { server: `${profile.proxy.type}://${profile.proxy.host}:${profile.proxy.port}` } : undefined;
       // The engine shows the label in the native window title and adds the " — " separator itself,
-      // so no page script edits document.title. It draws the badge, the profile number, on the
-      // window's icon, as AliasMode Chromium does with --aliasmode-window-badge.
+      // so no page script edits document.title. It draws the badge on the browser's icon, as
+      // AliasMode Chromium does with --aliasmode-window-badge.
       const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profileId));
-      const windowLabel = { text: buildWindowLabel(profile.name, displayNo).replace(/ \u2014 $/, ""), badge: displayNo ?? undefined };
+      const windowLabel = { text: buildWindowLabel(profile.name, displayNo).replace(/ \u2014 $/, ""), badge: profileBadge(profile.name, displayNo) };
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,
@@ -6039,6 +6040,21 @@ export function profileDisplayNo(customNo: string | undefined, serial: number | 
   const custom = (customNo ?? "").trim();
   if (custom) return custom;
   return serial != null ? String(serial) : null;
+}
+
+/**
+ * The text on a profile's browser icons, at most three characters so that it stays readable at
+ * taskbar size: a short number as it is, else the last three digits of its last number, else the
+ * initials of the number the operator typed or of the profile's name.
+ */
+export function profileBadge(name: string, displayNo: string | null): string | undefined {
+  const text = (displayNo ?? name).trim();
+  if (displayNo != null && [...text].length <= 3) return text || undefined;
+  const digits = text.match(/\d+/g)?.at(-1);
+  if (digits) return digits.slice(-3);
+  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const initials = words.length > 1 ? words.slice(0, 2).map((word) => [...word][0]).join("") : [...(words[0] ?? "")].slice(0, 2).join("");
+  return initials.toUpperCase() || undefined;
 }
 
 /** The window-title prefix that identifies a profile: `<name> · #<no> — `. */

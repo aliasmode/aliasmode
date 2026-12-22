@@ -14,6 +14,7 @@ import {
   LaunchCancelled, BrowserLaunchError,
   Launcher as ProductionLauncher,
   buildWindowLabel,
+  profileBadge,
   profileDisplayNo,
   collectLinuxProcessTree,
   createInFlightSnapshotReader,
@@ -4911,6 +4912,17 @@ test("profileDisplayNo prefers the operator's custom NO. over the store serial",
   expect(profileDisplayNo("", null)).toBe(null); // neither is known
 });
 
+test("profileBadge names a profile in at most three characters", () => {
+  expect(["7", "42", "318"].map((no) => profileBadge("sophie", no))).toEqual(["7", "42", "318"]);
+  expect(profileBadge("sophie", "907341")).toBe("341"); // a long number: its last digits, which differ between neighbours
+  expect(profileBadge("sophie", "A7")).toBe("A7"); // a short identifier as typed
+  expect(profileBadge("sophie", "shop-1204")).toBe("204");
+  expect(profileBadge("sophie", "Ventas USA")).toBe("VU");
+  expect(profileBadge("sophie", "marketing")).toBe("MA");
+  expect(profileBadge("Sophie Miller", null)).toBe("SM"); // no number known: the name
+  expect(profileBadge("", null)).toBeUndefined();
+});
+
 test("buildWindowLabel carries a custom NO. into the window title", () => {
   expect(buildWindowLabel("sophie", "907341")).toBe("sophie · #907341 — ");
   expect(buildWindowLabel("sophie", "")).toBe("sophie — "); // empty is not a number
@@ -5606,7 +5618,7 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
   ]);
 });
 
-test("only Chromium 155 gets a window label and taskbar badge, through launch switches", async () => {
+test("only Chromium 155 gets a window label and icon badge, through launch switches", async () => {
   const launch = async (hostPlatform: NodeJS.Platform, engine: "aliasmode" | "cloakbrowser") => {
     const store = new ProfileStore(":memory:");
     const chromium155 = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), name: "sophie" };
