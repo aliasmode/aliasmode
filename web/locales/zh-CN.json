@@ -1554,5 +1554,6 @@
   "The other profiles first open the page that the main profile shows.": "其他环境会先打开主环境当前显示的页面。",
   "{name} leads. Profiles that repeat it: {count}": "主环境：{name}。跟随的环境：{count} 个",
   "Actions not repeated: {count}": "未能重复的操作：{count} 个",
-  "Start": "开始"
+  "Start": "开始",
+  "Arrange windows": "排列窗口"
 }

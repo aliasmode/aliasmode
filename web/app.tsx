@@ -112,6 +112,7 @@ import {
   fetchSync,
   startSync,
   stopSync,
+  arrangeSync,
   type SyncState,
   checkFingerprint,
   restoreParkedSession,
@@ -789,6 +790,14 @@ function ModeSwitchConfirmation({
       </div>
     </div>
   );
+}
+
+// On Windows the app places the windows itself, Firefox included and at any display scale.
+async function arrangeWindows() {
+  const invoke = /Windows/.test(navigator.userAgent) ? desktopInvoke() : undefined;
+  if (invoke) return void await invoke("tile_windows", { pids: await arrangeSync({ native: true }) });
+  const { availWidth, availHeight, availLeft = 0, availTop = 0 } = window.screen as Screen & { availLeft?: number; availTop?: number };
+  await arrangeSync({ area: { left: availLeft, top: availTop, width: availWidth, height: availHeight } });
 }
 
 function SyncDialog({ profiles, onClose, onStarted }: { profiles: UiProfile[]; onClose: () => void; onStarted: (sync: SyncState | null) => void }) {
@@ -5061,6 +5070,7 @@ function App() {
               {t("Actions not repeated: {count}", { count: syncMissed.reduce((sum, item) => sum + item.missed, 0) })}
             </span>}
             <span className="spacer" />
+            <button type="button" className="btn" onClick={() => void arrangeWindows().catch((error) => setActionErr(String(error)))}>{t("Arrange windows")}</button>
             <button type="button" className="btn" onClick={() => void bringToFront(sync.leader)}>{t("Bring to front")}</button>
             <button type="button" className="btn solid-danger" onClick={() => { setSync(null); void stopSync().catch((error) => setActionErr(String(error))); }}>{t("Stop")}</button>
           </div>

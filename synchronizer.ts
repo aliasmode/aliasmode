@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { playwrightWorkerEnvironment, resolvePlaywrightRuntime } from "./playwright-runtime.ts";
 import type { LaunchInfo } from "./types.ts";
+import { placeWindow, tileWindows, type ScreenArea } from "./window-fit.ts";
 
 export interface SyncState {
   leader: string;
@@ -80,6 +81,25 @@ export class Synchronizer {
         reject(new SynchronizerError(reason));
       })();
     });
+  }
+
+  /** The browser processes, main profile first: on Windows the desktop app places their windows. */
+  windows(): number[] {
+    if (!this.state) return [];
+    return [this.state.leader, ...this.state.followers.map((item) => item.id)].flatMap((id) => {
+      const launch = this.options.launch(id);
+      const pid = launch?.firefoxOwner?.browserPid || launch?.pid;
+      return pid ? [pid] : [];
+    });
+  }
+
+  /** Places the Chromium windows. Firefox cannot place its own window. */
+  async arrange(area: ScreenArea): Promise<void> {
+    if (!this.state) return;
+    const launches = [this.state.leader, ...this.state.followers.map((item) => item.id)]
+      .map((id) => this.options.launch(id)).filter((launch) => launch && launch.engine !== "firefox");
+    const tiles = tileWindows(launches.length, area);
+    await Promise.all(launches.map((launch, index) => placeWindow(launch!.ws, tiles[index]!)));
   }
 
   async stop(): Promise<void> {

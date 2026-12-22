@@ -2706,6 +2706,16 @@ export async function handleUiRequest(
     }
   }
 
+  if (pathname === "/ui/api/synchronizer/arrange" && options.synchronizer && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    const body = await req.json().catch(() => null);
+    if (body?.native) return noStoreJson({ ok: true, pids: options.synchronizer.windows() });
+    const area = body?.area;
+    if (![area?.left, area?.top, area?.width, area?.height].every(Number.isFinite) || area.width <= 0 || area.height <= 0) return noStoreJson({ ok: false, error: "Invalid screen" }, 400);
+    try { await options.synchronizer.arrange(area); return noStoreJson({ ok: true }); }
+    catch (error) { return noStoreJson({ ok: false, error: msg(error) }, 500); }
+  }
   if (pathname === "/ui/api/synchronizer" && options.synchronizer) {
     const { synchronizer } = options;
     if (req.method === "GET") return noStoreJson({ ok: true, sync: synchronizer.status() });

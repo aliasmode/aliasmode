@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const FIND_MS = 5_000;
+const FIND_MS = 3_000;
 const STEP_MS = 15_000;
 /** A page change this soon after a click or key comes from it: the other profiles get there on their own. */
 const CAUSED_MS = 4_000;
@@ -241,7 +241,7 @@ export class SyncRecorder {
     const onNavigated = async (frame) => {
       if (frame !== page.mainFrame() || !webUrl(frame.url())) return;
       const now = Date.now();
-      const redirect = now - info.navAt < CAUSED_MS;
+      const redirect = now - info.navAt < 1_500;
       const first = isNew && !info.opened;
       info.navAt = now;
       info.opened = true;
@@ -250,6 +250,7 @@ export class SyncRecorder {
       if (page.isClosed()) return;
       if (first) this.emit({ k: "goto", page: id, url: frame.url(), first: true });
       else if (!redirect && now - info.inputAt >= CAUSED_MS) this.emit({ k: "goto", page: id, url: frame.url() });
+      else this.emit({ k: "at", page: id, url: frame.url() });
     };
     const onClose = () => { this.ids.delete(page); this.info.delete(id); this.emit({ k: "close", page: id }); };
     page.on("frameattached", onFrame);
@@ -386,6 +387,7 @@ export class SyncPlayer {
         // A pointer position or scroll that did not fit costs nothing. A lost click or key does.
         if (item.event.k !== "move" && item.event.k !== "scroll" && item.event.k !== "wheel" && item.event.k !== "up" && !this.stopped) {
           this.missed++;
+          this.behind = true;
           this.report({ missed: this.missed, action: item.event.k, reason: String(error?.message ?? error).split("\n")[0].slice(0, 200) });
         }
       }
@@ -405,7 +407,7 @@ export class SyncPlayer {
   async step(event) {
     if (event.k === "key" || event.k === "text") {
       // The field was not found here. What is typed next must not land somewhere else.
-      if (this.lost && !event.el) throw new Error("the same field is not on this page");
+      if (this.lost && !event.el) return;
       this.lost = !!event.el;
     } else if (event.k === "down") this.lost = true;
     await this.act(event);
@@ -416,6 +418,7 @@ export class SyncPlayer {
     if (event.k === "start") {
       const page = await this.pageFor(event);
       if (webUrl(event.url) && page.url() !== event.url) await page.goto(event.url, { waitUntil: "commit" });
+      this.places.set(page, { main: place(event.url), own: place(page.url()) });
       return;
     }
     if (event.k === "open") {
@@ -440,20 +443,28 @@ export class SyncPlayer {
     if (event.k === "goto") {
       if (event.first && webUrl(page.url())) return;
       await page.goto(event.url, { waitUntil: "commit" });
+      this.behind = false;
+      this.places.set(page, { main: place(event.url), own: place(page.url()) });
       return;
     }
     if (event.k === "front") { await page.bringToFront(); return; }
     await this.settle(page, event);
+    if (event.k === "at") return;
     await this.input(page, event);
   }
 
-  /** The main profile is on another page than at the last action: let this one get there too. */
+  /** The main profile moved to another page. The same click gets this one there too, or it opens the page. */
   async settle(page, event) {
+    const main = place(event.url);
     const before = this.places.get(page);
-    if (before && before.main !== place(event.url)) {
-      for (const end = Date.now() + FIND_MS; Date.now() < end && place(page.url()) === before.own && place(page.url()) !== place(event.url);) await sleep(50);
+    if (before?.main === main) return;
+    if (before) {
+      const stayed = () => place(page.url()) === before.own && place(page.url()) !== main;
+      for (const end = Date.now() + (this.behind ? 0 : FIND_MS); Date.now() < end && stayed();) await sleep(50);
+      if (stayed() && webUrl(event.url)) await page.goto(event.url, { waitUntil: "commit" });
     }
-    this.places.set(page, { main: place(event.url), own: place(page.url()) });
+    this.behind = false;
+    this.places.set(page, { main, own: place(page.url()) });
   }
 
   async input(page, event) {
@@ -752,7 +763,7 @@ async function main() {
   const all = (event) => { for (const follower of followers.values()) follower.play(event); };
   leader = await leaderOf(chromium, request.leader, (event) => {
     if (event.k === "close" && active === event.page) active = undefined;
-    const acts = event.page && !["open", "close", "goto"].includes(event.k);
+    const acts = event.page && !["open", "close", "goto", "at"].includes(event.k);
     if (acts && active !== event.page) {
       const changed = active !== undefined;
       active = event.page;

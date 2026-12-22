@@ -637,6 +637,12 @@ async function synchronizer(method: "GET" | "POST" | "DELETE", body?: unknown): 
 }
 export const fetchSync = () => synchronizer("GET");
 export const startSync = (leader: string, followers: string[]) => synchronizer("POST", { leader, followers });
+export async function arrangeSync(body: { native: true } | { area: { left: number; top: number; width: number; height: number } }): Promise<number[]> {
+  const path = "/ui/api/synchronizer/arrange";
+  const value = await apiJson(await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), path);
+  if (!value.ok) throw new Error(value.error);
+  return value.pids ?? [];
+}
 export const stopSync = () => synchronizer("DELETE");
 
 export const raiseProfile = (id: string) => post(`/ui/api/profiles/${encodeURIComponent(id)}/raise`);

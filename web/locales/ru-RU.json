@@ -1554,5 +1554,6 @@
   "The other profiles first open the page that the main profile shows.": "Сначала остальные профили откроют страницу, которая открыта в главном профиле.",
   "{name} leads. Profiles that repeat it: {count}": "Главный: {name}. Повторяют профилей: {count}",
   "Actions not repeated: {count}": "Не удалось повторить действий: {count}",
-  "Start": "Начать"
+  "Start": "Начать",
+  "Arrange windows": "Разместить окна рядом"
 }

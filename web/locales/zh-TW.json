@@ -1554,5 +1554,6 @@
   "The other profiles first open the page that the main profile shows.": "其他設定檔會先開啟主設定檔目前顯示的頁面。",
   "{name} leads. Profiles that repeat it: {count}": "主設定檔：{name}。跟隨的設定檔：{count} 個",
   "Actions not repeated: {count}": "未能重複的操作：{count} 個",
-  "Start": "開始"
+  "Start": "開始",
+  "Arrange windows": "排列視窗"
 }
