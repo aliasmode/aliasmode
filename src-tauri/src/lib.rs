@@ -289,7 +289,7 @@ fn raise_window(pid: u32) {
             SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
         };
         struct Search {
-            pid: u32,
+            pids: Vec<u32>,
             found: Option<HWND>,
         }
         // Windows lists top-level windows front to back, so the first match is the one last used.
@@ -299,13 +299,19 @@ fn raise_window(pid: u32) {
             let mut owner = 0;
             unsafe { GetWindowThreadProcessId(window, Some(&mut owner as *mut u32)) };
             let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok();
-            if owner == search.pid && unsafe { IsWindowVisible(window) }.as_bool() && !owned {
+            if search.pids.contains(&owner)
+                && unsafe { IsWindowVisible(window) }.as_bool()
+                && !owned
+            {
                 search.found = Some(window);
                 return false.into();
             }
             true.into()
         }
-        let mut search = Search { pid, found: None };
+        let mut search = Search {
+            pids: with_children(pid),
+            found: None,
+        };
         // SAFETY: the callback reads `search` only during this call.
         let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
         if let Some(window) = search.found {
@@ -320,6 +326,36 @@ fn raise_window(pid: u32) {
     }
     #[cfg(not(windows))]
     let _ = pid;
+}
+
+/// The process and its direct children: Firefox starts through a launcher, and the child owns the window.
+#[cfg(windows)]
+fn with_children(pid: u32) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut pids = vec![pid];
+    // SAFETY: the snapshot is closed below, and the entry carries its size as the API asks.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ParentProcessID == pid {
+                pids.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    pids
 }
 
 /// Places the front window of each process beside and below the others on the app's screen.
@@ -340,14 +376,14 @@ fn tile_windows(window: tauri::WebviewWindow, pids: Vec<u32>) {
         // Windows lists top-level windows front to back, so the first match is the one last used.
         unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> BOOL {
             // SAFETY: `data` points at the list below for the whole EnumWindows call.
-            let found = unsafe { &mut *(data.0 as *mut Vec<(u32, Option<HWND>)>) };
+            let found = unsafe { &mut *(data.0 as *mut Vec<(Vec<u32>, Option<HWND>)>) };
             let mut owner = 0;
             unsafe { GetWindowThreadProcessId(window, Some(&mut owner as *mut u32)) };
             let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok();
             if unsafe { IsWindowVisible(window) }.as_bool() && !owned {
                 if let Some(slot) = found
                     .iter_mut()
-                    .find(|item| item.0 == owner && item.1.is_none())
+                    .find(|item| item.0.contains(&owner) && item.1.is_none())
                 {
                     slot.1 = Some(window);
                 }
@@ -366,7 +402,10 @@ fn tile_windows(window: tauri::WebviewWindow, pids: Vec<u32>) {
                 return;
             }
         }
-        let mut found: Vec<(u32, Option<HWND>)> = pids.into_iter().map(|pid| (pid, None)).collect();
+        let mut found: Vec<(Vec<u32>, Option<HWND>)> = pids
+            .into_iter()
+            .map(|pid| (with_children(pid), None))
+            .collect();
         // SAFETY: the callback uses `found` only during this call.
         let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut found as *mut _ as isize)) };
         let windows: Vec<HWND> = found.into_iter().filter_map(|item| item.1).collect();

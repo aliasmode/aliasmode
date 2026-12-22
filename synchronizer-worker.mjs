@@ -416,8 +416,8 @@ export class SyncPlayer {
 
   async act(event) {
     if (event.k === "start") {
-      const page = await this.pageFor(event);
-      if (webUrl(event.url) && page.url() !== event.url) await page.goto(event.url, { waitUntil: "commit" });
+      let page = await this.pageFor(event);
+      if (webUrl(event.url) && page.url() !== event.url) page = await this.open(page, event);
       this.places.set(page, { main: place(event.url), own: place(page.url()) });
       return;
     }
@@ -439,16 +439,16 @@ export class SyncPlayer {
       if (page && this.context.pages().length > 1) await page.close();
       return;
     }
-    const page = await this.pageFor(event);
+    let page = await this.pageFor(event);
     if (event.k === "goto") {
       if (event.first && webUrl(page.url())) return;
-      await page.goto(event.url, { waitUntil: "commit" });
+      page = await this.open(page, event);
       this.behind = false;
       this.places.set(page, { main: place(event.url), own: place(page.url()) });
       return;
     }
     if (event.k === "front") { await page.bringToFront(); return; }
-    await this.settle(page, event);
+    page = await this.settle(page, event);
     if (event.k === "at") return;
     await this.input(page, event);
   }
@@ -457,14 +457,28 @@ export class SyncPlayer {
   async settle(page, event) {
     const main = place(event.url);
     const before = this.places.get(page);
-    if (before?.main === main) return;
+    if (before?.main === main) return page;
     if (before) {
       const stayed = () => place(page.url()) === before.own && place(page.url()) !== main;
       for (const end = Date.now() + (this.behind ? 0 : FIND_MS); Date.now() < end && stayed();) await sleep(50);
-      if (stayed() && webUrl(event.url)) await page.goto(event.url, { waitUntil: "commit" });
+      if (stayed() && webUrl(event.url)) page = await this.open(page, event);
     }
     this.behind = false;
     this.places.set(page, { main, own: place(page.url()) });
+    return page;
+  }
+
+  /** Opens the address in this tab. Some browser pages, like the Chrome Web Store, refuse that: then in a new tab. */
+  async open(page, event) {
+    try { await page.goto(event.url, { waitUntil: "commit" }); return page; }
+    catch (error) {
+      if (!/No frame with given id/.test(error?.message)) throw error;
+    }
+    const next = await this.context.newPage();
+    this.pages.set(event.page, next);
+    await next.goto(event.url, { waitUntil: "commit" });
+    await page.close().catch(() => {});
+    return next;
   }
 
   async input(page, event) {
