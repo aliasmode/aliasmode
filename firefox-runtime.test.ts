@@ -324,3 +324,8 @@ test("a Windows Firefox start waits for a closing instance's profile lock and fa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reserves a port that the system does not hand out by itself", async () => {
+  const ports = await Promise.all(Array.from({ length: 5 }, async () => Number(new URL((await reserveFirefoxOwner()).endpoint).port)));
+  for (const port of ports) expect(port >= 21_000 && port < 32_000).toBe(true);
+});
