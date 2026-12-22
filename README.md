@@ -6,6 +6,8 @@ Chinese version: [简体中文](README.zh-CN.md)
 
 > **Status:** public beta for Windows, macOS, and Linux. Download the current version from [aliasmode.com/download](https://aliasmode.com/download/).
 
+**Community:** ask questions and get release news on Telegram: [English](https://t.me/aliasmode) · [中文](https://t.me/aliasmodeZH) · [Русский](https://t.me/aliasmodeRU)
+
 ## Quick facts
 
 - **Is AliasMode open source?** Yes, from engine to app. This repository is the complete desktop application — dashboard, local runtime, Local API, and MCP server — under Apache-2.0. The AliasMode Firefox antidetect engine, with every fingerprint patch, is MPL-2.0 at [aliasmode/aliasmode-firefox](https://github.com/aliasmode/aliasmode-firefox). AliasMode Cloud is an optional hosted sync service.
