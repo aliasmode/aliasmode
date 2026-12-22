@@ -52,6 +52,8 @@ export interface ManagedDesktopRuntimeOptions {
   admission: LifecycleAdmissionController;
   store: ManagedStore;
   launcher: ManagedLauncher;
+  /** Ends profile opens in progress first, so quitting does not wait for them. */
+  cancelOpens?: () => void;
   remoteShutdown?: (remainingMs: number) => Promise<void>;
   stopInbox?: () => void | Promise<void>;
   wait?: (ms: number) => Promise<void>;
@@ -223,6 +225,7 @@ export class ManagedDesktopRuntime {
       admission,
       store,
       launcher,
+      cancelOpens,
       remoteShutdown,
       stopInbox = () => {},
       wait = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
@@ -232,6 +235,7 @@ export class ManagedDesktopRuntime {
     const deadline = Date.now() + shutdownTimeoutMs;
     let failure: unknown;
     try {
+      cancelOpens?.();
       await beforeDeadline(stopServers([
         server,
         ...(automationServer ? [automationServer] : []),

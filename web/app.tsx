@@ -233,8 +233,11 @@ const COLUMNS = [
   { key: "tags", label: "Tags", sort: false, width: 140 },
   { key: "proxy", label: "Proxy", sort: true, width: 160 },
   /* Edit, 2FA, Bring to front and a fixed "…" menu sit beside Open/Close — no hover reveal. */
-  { key: "action", label: "Action", sort: false, width: 190 },
+  { key: "action", label: "Action", sort: false, width: 208 },
 ] as const;
+
+/** "working" covers every row action other than an open or a close. */
+type RowAction = { kind: "opening" | "closing" | "working" };
 
 /** Width of the always-present select-all checkbox column. */
 const CHECKBOX_COLUMN_WIDTH = 44;
@@ -1614,7 +1617,20 @@ function App() {
   const [railForced, setRailForced] = useState(readRailForced);
   const [tableScrolled, setTableScrolled] = useState(false);
   const [theme, setTheme] = useState<ThemeChoice>(readTheme);
-  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  /** What each row is doing now. A close that starts during an open replaces it, so only the newest action ends the state. */
+  const [busy, setBusy] = useState<Record<string, RowAction>>({});
+  const rowActions = useRef(new Map<string, RowAction>());
+  const beginRow = (id: string, kind: RowAction["kind"]): RowAction => {
+    const action = { kind };
+    rowActions.current.set(id, action);
+    setBusy((b) => ({ ...b, [id]: action }));
+    return action;
+  };
+  const endRow = (id: string, action: RowAction) => {
+    if (rowActions.current.get(id) !== action) return;
+    rowActions.current.delete(id);
+    setBusy((b) => { const n = { ...b }; delete n[id]; return n; });
+  };
   const [runtimeDownloads, setRuntimeDownloads] = useState<RuntimeDownload[]>([]);
   // Two error slots so an auto-refresh can't silently wipe why an action failed:
   // actionErr is sticky (Open/Close/move/import), connErr tracks load() only.
@@ -2796,11 +2812,13 @@ function App() {
     );
   }, [groupExtensionDefaults, groupDefaultName]);
 
+  const rowsMoving = Object.values(busy).some((action) => action.kind !== "working");
   useEffect(() => {
     if (!appMode || !workspaceReady || restartRequired) return;
-    const t = setInterval(pollRoster, REFRESH_MS);
+    // Faster while a profile opens or closes, so its row shows the new state at once.
+    const t = setInterval(pollRoster, rowsMoving ? 1000 : REFRESH_MS);
     return () => clearInterval(t);
-  }, [appMode?.mode, restartRequired, workspaceReady]);
+  }, [appMode?.mode, restartRequired, workspaceReady, rowsMoving]);
 
   // Both browsers delete saved site data when the profiles drive is almost full.
   useEffect(() => {
@@ -2899,7 +2917,8 @@ function App() {
 
   const sortField = (p: UiProfile, key: SortKey): string | number => {
     switch (key) {
-      case "no": return Number(numbering.get(p.id)?.value ?? 0);
+      // A Cloud profile this device has not stored yet has no number of its own; it waits at the end.
+      case "no": return !p.customNo && isCloudMode && p.serial == null ? Infinity : Number(numbering.get(p.id)?.value ?? 0);
       case "name": return p.name.toLowerCase();
       case "group": return p.group.toLowerCase();
       case "platform": return p.platform.toLowerCase();
@@ -3128,29 +3147,63 @@ function App() {
     ? t("Browser closed, but its latest session could not be read. Cloud keeps the last saved copy, and this device saves the newer session to Cloud the next time you open the profile here.")
     : r.warning;
   const fingerprintPage = language.startsWith("ru") ? "ru" : language.startsWith("zh") ? "zh-cn" : "en";
-  const act = async (id: string, fn: (id: string) => Promise<any>) => {
+  const act = async (id: string, fn: (id: string) => Promise<any>, kind: RowAction["kind"] = "working") => {
     setActionErr(null);
-    setBusy((b) => ({ ...b, [id]: true }));
+    const action = beginRow(id, kind);
     try {
       const r = await fn(id);
       await load(); // refresh first; load() no longer clears action errors
+      if (r?.cancelled) return; // the user closed the profile while it was opening
       if (r && r.ok === false) setActionErr(r.error || "action failed");
       else if (r && r.warning) setActionErr(actionWarning(r));
     } catch (e) {
       await load().catch(() => {});
       setActionErr(String(e));
     } finally {
-      setBusy((b) => ({ ...b, [id]: false }));
+      endRow(id, action);
     }
   };
 
-  /** While a profile opens, its Open button shows the browser download it waits for. */
-  const openLabel = (profile: UiProfile) => {
-    if (!busy[profile.id]) return t("Open");
-    const waiting = profileDownloads(profile, runtimeDownloads);
-    return waiting.length > 0
-      ? t("Downloading browser… {percent}%", { percent: String(downloadPercent(waiting)) })
-      : t("Opening…");
+  /** The row's Open or Close button. It keeps one width in every state, so nothing beside it moves. */
+  const openCloseButton = (p: UiProfile) => {
+    const kind = busy[p.id]?.kind;
+    if (kind === "closing") {
+      return (
+        <button className="btn sm verb" disabled><Icon name="power" className="sm" />{t("Closing…")}</button>
+      );
+    }
+    if (p.running) {
+      // Close works during an open too: it ends that open.
+      return (
+        <button className="btn sm verb solid-danger" aria-label={t("Close {name}", { name: p.name })} disabled={kind === "working"} onClick={() => act(p.id, closeProfile, "closing")}>
+          <Icon name="power" className="sm" />{t("Close")}
+        </button>
+      );
+    }
+    if (kind === "opening") {
+      // Before the browser shows, a click cancels the open. A browser download shows its progress.
+      const waiting = profileDownloads(p, runtimeDownloads);
+      const percent = waiting.length > 0 ? String(downloadPercent(waiting)) : null;
+      return (
+        <button
+          className="btn sm verb tip"
+          data-tip={percent ? `${t("Downloading browser… {percent}%", { percent })} ${t("Click to cancel")}` : t("Click to cancel")}
+          aria-label={t("Cancel opening {profile}", { profile: p.name })}
+          onClick={() => act(p.id, closeProfile, "closing")}
+        ><Icon name={percent ? "import" : "close"} className="sm" />{percent ? `${percent}%` : t("Opening…")}</button>
+      );
+    }
+    return (
+      <button
+        className="btn sm verb primary"
+        aria-label={t("Open {name}", { name: p.name })}
+        title={p.lockedBy ? t("Open — session writer: {name}; this browser will not save its session back", { name: p.lockedBy }) : undefined}
+        disabled={kind === "working"}
+        onClick={() => act(p.id, openCountedProfile, "opening")}
+      >
+        <Icon name="play" className="sm" />{t("Open")}
+      </button>
+    );
   };
 
   /**
@@ -4021,27 +4074,33 @@ function App() {
   };
 
   // ---- Bulk open / close (bounded concurrency) ----
-  const bulkRun = async (op: (id: string) => Promise<any>, pick: (p: UiProfile) => boolean) => {
+  const bulkRun = async (op: (id: string) => Promise<any>, pick: (p: UiProfile) => boolean, kind: "opening" | "closing") => {
     const ids = [...selected].filter((id) => { const p = profiles.find((x) => x.id === id); return p && pick(p); });
     if (!ids.length) return;
     setActionErr(null);
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => (n[id] = true)); return n; });
+    const actions = new Map(ids.map((id) => [id, beginRow(id, kind)]));
     const issues: string[] = [];
+    const settled: Promise<void>[] = [];
     await runPool(ids, 4, async (id) => {
+      // Cancelled in the list before its turn came.
+      if (rowActions.current.get(id) !== actions.get(id)) return;
       try {
         const r = await op(id);
+        if (r?.cancelled) return;
         if (r?.ok === false) issues.push(`${id}: ${r.error || "action failed"}`);
         else if (r?.warning) issues.push(`${id}: ${actionWarning(r)}`);
       } catch (error) {
         issues.push(`${id}: ${String(error)}`);
+      } finally {
+        // Each row is ready again as soon as its own browser is, not when the whole batch ends.
+        settled.push(load().finally(() => endRow(id, actions.get(id)!)));
       }
     });
-    await load();
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => delete n[id]); return n; });
+    await Promise.all(settled);
     if (issues.length > 0) setActionErr(issues.join("; "));
   };
-  const openSelected = () => bulkRun(openCountedProfile, (p) => !p.running && !p.mobilePersona);
-  const closeSelected = () => bulkRun(closeProfile, (p) => p.running);
+  const openSelected = () => bulkRun(openCountedProfile, (p) => !p.running && !p.mobilePersona && !busy[p.id], "opening");
+  const closeSelected = () => bulkRun(closeProfile, (p) => p.running && busy[p.id]?.kind !== "closing", "closing");
   // Saves the preset's settings on each selected profile through the same editor as the Edit dialog.
   const applyPresetToSelected = async () => {
     const preset = presets.find((item) => item.name === bulkPreset);
@@ -4055,7 +4114,7 @@ function App() {
       confirmLabel: t("Apply"),
     })) return;
     setActionErr(null);
-    setBusy((b) => { const n = { ...b }; targets.forEach((p) => (n[p.id] = true)); return n; });
+    const actions = targets.map((p) => [p.id, beginRow(p.id, "working")] as const);
     const issues: string[] = [];
     let applied = 0;
     await runPool(targets, 4, async (p) => {
@@ -4072,7 +4131,7 @@ function App() {
       }
     });
     await load();
-    setBusy((b) => { const n = { ...b }; targets.forEach((p) => delete n[p.id]); return n; });
+    actions.forEach(([id, action]) => endRow(id, action));
     if (applied) flash(t("Preset applied to {count} profiles. Open browsers use it after they restart.", { count: applied }));
     if (issues.length) setActionErr(issues.join("; "));
   };
@@ -4086,7 +4145,7 @@ function App() {
       confirmLabel: t("Convert"),
     })) return;
     setActionErr(null);
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => (n[id] = true)); return n; });
+    const actions = ids.map((id) => [id, beginRow(id, "working")] as const);
     const failed: string[] = [];
     await runPool(ids, 4, async (id) => {
       try {
@@ -4097,7 +4156,7 @@ function App() {
       }
     });
     await load().catch(() => {});
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => delete n[id]); return n; });
+    actions.forEach(([id, action]) => endRow(id, action));
     if (failed.length) setActionErr(`${ids.length - failed.length} converted; ${failed.length} failed — ${failed.join("; ")}`);
     else flash(`Converted ${ids.length} mobile persona(s) to stable desktop personas`);
   };
@@ -4816,7 +4875,7 @@ function App() {
       </header>
 
       {(actionErr ?? connErr) && (
-        <div className="error">
+        <div className="error floating" role="alert">
           <Icon name="alert" />
           <span>{actionErr ?? connErr}</span>
           <button className="dismiss" aria-label={t("Dismiss error")} onClick={() => { setActionErr(null); setConnErr(null); }}>
@@ -5123,7 +5182,8 @@ function App() {
                             {/* Only the optional third-party runtime needs its name spelled out. */}
                             {p.engine === "chromium" && !p.chromiumRuntime && "CloakBrowser"}
                           </span>
-                          {p.id}
+                          {/* A label that needs a click takes the id's place (the id stays in the tooltip), so the row keeps its height. */}
+                          {!(p.restartPending || p.pendingCookieCount) && p.id}
                           {p.running && <span className="live"><StatusDot running />{t("running")}</span>}
                           {p.lockedBy && (
                             <span className="lockedby" title={t("in use by {name}", { name: p.lockedBy })}>
@@ -5137,29 +5197,25 @@ function App() {
                               <Icon name="warning" className="sm" />{t("not saved to Cloud yet")}
                             </span>
                           )}
+                          {p.restartPending && (
+                            <button
+                              type="button"
+                              className="status-chip warn tip"
+                              data-tip={t("Saved proxy or fingerprint changes apply when this browser restarts. Click to restart it now.")}
+                              aria-label={t("Restart {profile} so the saved changes apply", { profile: p.name })}
+                              disabled={!!busy[p.id]}
+                              onClick={() => act(p.id, restartProfile)}
+                            ><Icon name="refresh" className="sm" /><span>{t("Applies at next start")}</span></button>
+                          )}
+                          {!!p.pendingCookieCount && (
+                            <button
+                              type="button"
+                              className="status-chip tip"
+                              data-tip={t("The browser sets these cookies the next time it starts. Click to see or remove them.")}
+                              onClick={() => void openPendingCookies(p)}
+                            ><Icon name="cookie" className="sm" /><span>{t("{count} cookie(s) at next start", { count: String(p.pendingCookieCount) })}</span></button>
+                          )}
                         </span>
-                        {(p.restartPending || !!p.pendingCookieCount) && (
-                          <span className="status">
-                            {p.restartPending && (
-                              <button
-                                type="button"
-                                className="status-chip warn tip"
-                                data-tip={t("Saved proxy or fingerprint changes apply when this browser restarts. Click to restart it now.")}
-                                aria-label={t("Restart {profile} so the saved changes apply", { profile: p.name })}
-                                disabled={busy[p.id]}
-                                onClick={() => act(p.id, restartProfile)}
-                              ><Icon name="refresh" className="sm" />{t("Applies at next start")}</button>
-                            )}
-                            {!!p.pendingCookieCount && (
-                              <button
-                                type="button"
-                                className="status-chip tip"
-                                data-tip={t("The browser sets these cookies the next time it starts. Click to see or remove them.")}
-                                onClick={() => void openPendingCookies(p)}
-                              ><Icon name="cookie" className="sm" />{t("{count} cookie(s) at next start", { count: String(p.pendingCookieCount) })}</button>
-                            )}
-                          </span>
-                        )}
                       </span>
                     </td>
                   )}
@@ -5203,15 +5259,16 @@ function App() {
                             <Icon name="edit" className="sm" />
                           </button>
                         )}
-                        {p.running && (
+                        {/* A closed profile keeps this button's place, so opening it moves nothing in the row. */}
+                        {p.running ? (
                           <button
                             className="iconbtn tip"
                             data-tip={t("Bring to front")}
                             aria-label={t("Bring this browser window to the front")}
-                            disabled={busy[p.id]}
+                            disabled={!!busy[p.id]}
                             onClick={() => act(p.id, bringToFront)}
                           ><Icon name="raise" className="sm" /></button>
-                        )}
+                        ) : <span className="iconslot" aria-hidden="true" />}
                         {(canManageCloudFolders && isCloudMode || canEditRow || p.running) && (
                           <span className="menuwrap" ref={rowMenu?.id === p.id ? rowMenuRef : undefined}>
                             <button
@@ -5235,7 +5292,7 @@ function App() {
                                   className="pop-item danger"
                                   role="menuitem"
                                   aria-label={t("Start a new identity for {profile}", { profile: p.name })}
-                                  disabled={busy[p.id]}
+                                  disabled={!!busy[p.id]}
                                   onClick={() => startNewIdentity(p)}
                                 ><Icon name="refresh" className="sm" />{t("New identity")}</button>
                               )}
@@ -5252,22 +5309,16 @@ function App() {
                                   className="pop-item"
                                   role="menuitem"
                                   aria-label={t("Open the fingerprint test in {profile}", { profile: p.name })}
-                                  disabled={busy[p.id]}
+                                  disabled={!!busy[p.id]}
                                   onClick={() => act(p.id, (id) => checkFingerprint(id, fingerprintPage))}
                                 ><Icon name="fingerprint" className="sm" />{t("Check fingerprint")}</button>
                               )}
                             </span>}
                           </span>
                         )}
-                        {p.running ? (
-                          <>
-                            <button className="btn sm solid-danger" aria-label={t("Close {name}", { name: p.name })} disabled={busy[p.id]} onClick={() => act(p.id, closeProfile)}>
-                              <Icon name="power" className="sm" />{t("Close")}
-                            </button>
-                          </>
-                        ) : p.mobilePersona ? (
+                        {p.running ? openCloseButton(p) : p.mobilePersona ? (
                           !p.lockedBy && (!isCloudMode || p.permission === "edit") ? (
-                            <button className="btn sm warn" disabled={busy[p.id]} title={t("Convert this mobile persona to a desktop device")} onClick={() => openEdit(p.id)}>
+                            <button className="btn sm warn" disabled={!!busy[p.id]} title={t("Convert this mobile persona to a desktop device")} onClick={() => openEdit(p.id)}>
                               <Icon name="laptop" className="sm" />{t("Convert")}
                             </button>
                           ) : null
@@ -5277,30 +5328,15 @@ function App() {
                               className="btn sm warn tip"
                               data-tip={t("Saved on this device {time}", { time: new Date(p.parkedSession.savedAt).toLocaleString() })}
                               aria-label={t("Restore the saved session of {name}", { name: p.name })}
-                              disabled={busy[p.id]}
+                              disabled={!!busy[p.id]}
                               onClick={() => restoreSession(p)}
                             >
                               <Icon name="refresh" className="sm" />{t("Restore session")}
                             </button>
-                            <button
-                              className="btn sm primary"
-                              aria-label={t("Open {name}", { name: p.name })}
-                              disabled={busy[p.id]}
-                              onClick={() => act(p.id, openCountedProfile)}
-                            >
-                              <Icon name="play" className="sm" />{openLabel(p)}
-                            </button>
+                            {openCloseButton(p)}
                           </>
                         ) : (
-                          <button
-                            className="btn sm primary"
-                            aria-label={t("Open {name}", { name: p.name })}
-                            title={p.lockedBy ? t("Open — session writer: {name}; this browser will not save its session back", { name: p.lockedBy }) : undefined}
-                            disabled={busy[p.id]}
-                            onClick={() => act(p.id, openCountedProfile)}
-                          >
-                            <Icon name="play" className="sm" />{openLabel(p)}
-                          </button>
+                          openCloseButton(p)
                         )}
                       </span>
                     </td>

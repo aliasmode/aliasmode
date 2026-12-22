@@ -86,6 +86,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
         receivedFontconfig = args.fontconfigFile;
         startupPreferences = readFileSync(join(args.userDataDir, "user.js"), "utf8");
         ownerAlive = true;
+        expect(hooks?.signal?.aborted).toBe(false);
         await hooks?.onSpawn?.({ ...reservation, pid: 201, browserPid: 0 });
         browserAlive = true;
         reachable = true;

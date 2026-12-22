@@ -935,15 +935,16 @@ td.col-no .no-text.custom { color: var(--accent-2-ink); }
 .name-cell .sub .engine { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font); letter-spacing: 0; }
 .engine-mark { display: block; width: 11px; height: 11px; flex: 0 0 auto; fill: currentColor; }
 .name-cell .sub .live { display: inline-flex; align-items: center; gap: 5px; color: var(--success-ink); font-family: var(--font); font-weight: 550; }
-/* States that need a click (restart to apply, cookies at next start) get their own line, so
-   they stay readable in every language and never widen the row's actions. */
-.name-cell .status { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+/* States that need a click (restart to apply, cookies at next start) stand on the id's line, one
+   line high, so a row never grows and moves the rows below it. A long translation clips; its tooltip says all. */
 .status-chip {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
-  padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-xs);
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0;
+  padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-xs);
   background: var(--surface-sunken); color: var(--muted);
-  font-family: var(--font); font-size: 11px; font-weight: 550; line-height: 1.35; text-align: left; white-space: normal; min-width: 0; cursor: pointer;
+  font-family: var(--font); font-size: 11px; font-weight: 550; line-height: 15px; letter-spacing: 0; white-space: nowrap; cursor: pointer;
 }
+.status-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.name-cell .sub .live, .name-cell .sub .engine { flex: none; }
 .status-chip .icon { flex: none; }
 .status-chip:hover:not(:disabled) { color: var(--ink); }
 .status-chip.warn { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }
@@ -977,7 +978,7 @@ th.col-action, td.col-action {
   pointer-events: none;
   background: linear-gradient(to right, rgba(var(--shadow-rgb), 0), rgba(var(--shadow-rgb), .09));
 }
-/* Four icon buttons plus the verb must fit the column's declared 190px, or a small
+/* Four icon buttons plus the verb must fit the column's declared 208px, or a small
    window clips Open/Close at the pinned edge. */
 .profile-table tbody td.col-action { padding: 0 10px 0 4px; }
 .profile-table tbody td.col-action.menu-open { z-index: 5; }
@@ -993,6 +994,9 @@ th.col-action, td.col-action {
 }
 .rowactions .iconbtn .icon { width: 15px; height: 15px; }
 .rowactions .iconbtn:hover:not(:disabled) { color: var(--ink); background: var(--surface-active); border-color: transparent; }
+/* The empty place of a button that shows only while the browser is open. */
+.rowactions .iconslot { width: 24px; flex: none; }
+.rowactions .btn.verb { width: 92px; overflow: hidden; }
 .rowactions .btn { min-width: 66px; height: 26px; margin-left: 4px; padding: 0 8px; gap: 5px; justify-content: center; border-radius: var(--r-sm); }
 /* Open and Close are outlined at rest and fill on hover: the verb stays easy
    to hit without painting a solid block on every row. */
@@ -1092,6 +1096,13 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
   border-bottom: 1px solid; font-size: 12.5px;
 }
 .error { color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger-line); }
+/* Over the page, not above it: a message must not push the profile list down. */
+.error.floating {
+  position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%); z-index: 60;
+  width: max-content; max-width: min(720px, calc(100vw - 40px));
+  padding: 9px 10px 9px 14px; border: 1px solid var(--danger-line); border-radius: var(--r-lg);
+  box-shadow: var(--sh-pop); overflow-wrap: anywhere;
+}
 .error .icon { color: var(--danger); }
 .error .dismiss {
   display: inline-flex; align-items: center; justify-content: center;

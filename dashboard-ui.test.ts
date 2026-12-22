@@ -379,7 +379,7 @@ test("running profile rows expose Bring to front in Local and Cloud mode", () =>
   expect(app).toContain('onClick={() => act(p.id, bringToFront)}');
   // The running-row branch must stay mode-agnostic: raising a window is a local
   // action on a browser this machine already opened, in Cloud mode too.
-  const bringToFrontButton = app.slice(app.indexOf("{p.running && (\n                          <button\n                            className=\"iconbtn tip\"\n                            data-tip={t(\"Bring to front\")}"), app.indexOf('{(canManageCloudFolders && isCloudMode'));
+  const bringToFrontButton = app.slice(app.indexOf("{p.running ? (\n                          <button\n                            className=\"iconbtn tip\"\n                            data-tip={t(\"Bring to front\")}"), app.indexOf('{(canManageCloudFolders && isCloudMode'));
   expect(bringToFrontButton).toContain("Bring to front");
   expect(bringToFrontButton).not.toContain("isCloudMode");
 });
@@ -391,9 +391,7 @@ test("every editable row and the selection bar can add cookies; closed profiles 
   expect(app).toContain("onClick={() => openCookie([p])}");
   expect(app).toContain("openCookie(profiles.filter((profile) => selected.has(profile.id)))");
   // The row button is not limited to running browsers.
-  const runningBranch = app.slice(app.indexOf("{p.running ? ("), app.indexOf(") : p.mobilePersona ? ("));
-  expect(runningBranch).not.toContain("openCookie");
-  expect(app.indexOf("onClick={() => openCookie([p])}")).toBeLessThan(app.indexOf("{p.running ? ("));
+  expect(app.indexOf("onClick={() => openCookie([p])}")).toBeLessThan(app.indexOf("{p.running ? openCloseButton(p) : p.mobilePersona ? ("));
 
   expect(app).toContain('aria-labelledby="add-cookie-title"');
   expect(app).toContain('<span>{t("Paste cookies (JSON export or cookies.txt)")}</span>');
@@ -798,8 +796,9 @@ test("a running row with saved proxy or fingerprint changes offers a restart", (
   expect(app).toContain('{t("Applies at next start")}');
   expect(app).toContain("onClick={() => act(p.id, restartProfile)}");
   expect(app).toContain("if (r.restartRequired) flash(");
-  // The restart is the status chip on its own line in the name cell, so the row actions keep their width.
+  // The restart is a one-line status chip in place of the profile ID, so the row keeps its height and its actions their width.
   expect(app).toContain('className="status-chip warn tip"');
+  expect(styles).toMatch(/\.status-chip > span \{ overflow: hidden; text-overflow: ellipsis; \}/);
   expect(app).not.toContain('{t("Restart now")}');
 });
 
@@ -864,7 +863,7 @@ test("the roster keeps only the columns that matter and stays compact", () => {
     expect(app).not.toContain(`key: "${key}"`);
   }
   expect(app).toContain('{ key: "proxy", label: "Proxy", sort: true, width: 160 }');
-  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 190 }');
+  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 208 }');
   expect(app).not.toContain("healthFilter");
 });
 
@@ -878,6 +877,24 @@ test("every row action sits beside Open in the Action cell — nothing hides on 
   expect(app).not.toContain("rowquick");
   expect(styles).not.toContain(".rowquick");
   expect(styles).toContain(".rowactions { display: inline-flex; align-items: center; justify-content: flex-end;");
+});
+
+test("a row's buttons keep their places while its browser opens and closes", () => {
+  // Closed: an empty place stands where Bring to front shows; Open and Close have one width.
+  expect(app).toContain(') : <span className="iconslot" aria-hidden="true" />}');
+  expect(styles).toContain(".rowactions .iconslot { width: 24px; flex: none; }");
+  expect(styles).toContain(".rowactions .btn.verb { width: 92px; overflow: hidden; }");
+  // A message floats over the page instead of pushing the list down.
+  expect(app).toContain('<div className="error floating" role="alert">');
+  expect(styles).toMatch(/\.error\.floating \{\s+position: fixed;/);
+});
+
+test("a row shows what it does now: a close is not 'Opening…', and Close works during an open", () => {
+  const button = app.slice(app.indexOf("const openCloseButton = "), app.indexOf('title={p.lockedBy ? t("Open — session writer'));
+  expect(button.indexOf('t("Closing…")')).toBeLessThan(button.indexOf("if (p.running)"));
+  expect(button).toContain('disabled={kind === "working"} onClick={() => act(p.id, closeProfile, "closing")}');
+  // In a batch each row is ready again when its own browser is.
+  expect(app).toContain("settled.push(load().finally(() => endRow(id, actions.get(id)!)));");
 });
 
 test("the Action column stays reachable while the roster scrolls sideways", () => {

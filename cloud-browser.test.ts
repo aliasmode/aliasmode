@@ -4087,7 +4087,7 @@ test("failed Cloud sign-out drain keeps the current account usable", async () =>
   state.store.close();
 });
 
-test("Cloud drain waits for an already admitted open", async () => {
+test("Cloud drain ends an open in progress", async () => {
   const state = setup();
   let resolveOpen!: (value: OpenProfileResponse) => void;
   const gate = new Promise<OpenProfileResponse>((resolve) => { resolveOpen = resolve; });
@@ -4101,7 +4101,7 @@ test("Cloud drain waits for an already admitted open", async () => {
     payload: payload(),
     activeOpens: [],
   });
-  expect((await opening).ok).toBe(true);
+  expect(await opening).toMatchObject({ ok: false, cancelled: true });
   expect(await draining).toBe(true);
   expect(state.queue.listOpens("account1")).toEqual([]);
   expect(state.store.getLaunch("profile1")).toBeNull();
@@ -5638,4 +5638,53 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
     store.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+for (const native of [false, true]) {
+  test(`Cloud close ends an open that still loads ${native ? "this device's tabs" : "the Cloud copy"}, and the profile opens again`, async () => {
+    const state = setup({ nativeSessionAvailable: native, nativeTabsRestored: false });
+    const options = (state.coordinator as any).options;
+    const signature = sessionBundleSignature(JSON.stringify(payload().session));
+    if (native) options.launcher.recordCloudSession("profile1", signature);
+    let entered!: () => void;
+    const restoring = new Promise<void>((resolve) => { entered = resolve; });
+    let hang = true;
+    const load = async () => { if (hang) { entered(); await new Promise<void>(() => {}); } };
+    options.applySession = load;
+    options.launcher.navigate = load;
+    const coordinator = new CloudBrowserCoordinator(options);
+    const args = ["--window-size=1200,800", "https://example.com/"];
+
+    const opening = coordinator.open("profile1", args);
+    await restoring;
+    expect(await coordinator.close("profile1")).toEqual({ closed: true, sync: "complete" });
+    expect(await opening).toMatchObject({ ok: false, cancelled: true });
+    expect(state.store.getLaunch("profile1")).toBeNull();
+    expect(state.queue.getOpen("profile1", "account1")).toBeNull();
+    expect(state.abandonCalls()).toBe(1);
+    // A session that no restore touched stays trusted; a half restored one does not.
+    expect(options.launcher.matchesCloudSession("profile1", signature)).toBe(native);
+
+    hang = false;
+    expect((await coordinator.open("profile1", args)).ok).toBe(true);
+    await coordinator.close("profile1");
+    state.queue.close();
+    state.store.close();
+  });
+}
+
+test("the Cloud roster carries this device's own profile number, whatever order Cloud lists", async () => {
+  const state = setup();
+  const options = (state.coordinator as any).options;
+  for (const id of ["profile1", "profile2"]) state.store.upsertProfile({ ...payload().profile, id, cookies: [], seeded: false } as unknown as Profile);
+  const listed = (await options.cloud.listProfiles()).profiles[0];
+  const numbers = async (ids: string[]) => {
+    options.cloud.listProfiles = async () => ({ ok: true, profiles: ids.map((id) => ({ ...listed, id })) });
+    return Object.fromEntries((await rosterReconciled(state.coordinator)).profiles.map((p) => [p.id, p.serial]));
+  };
+  const first = await numbers(["profile1", "profile2"]);
+  expect(first).toEqual({ profile1: state.store.getSerial("profile1")!, profile2: state.store.getSerial("profile2")! });
+  expect(await numbers(["profile2", "profile1"])).toEqual(first);
+  state.queue.close();
+  state.store.close();
 });

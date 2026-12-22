@@ -47,6 +47,8 @@ export interface StartFirefoxOwnerInput {
 
 export interface FirefoxOwnerCallbacks {
   reservation?: FirefoxReservation;
+  /** Ends a start that is not ready yet. */
+  signal?: AbortSignal;
   onSpawn?: (owner: FirefoxOwner) => void | Promise<void>;
   onReady?: (owner: FirefoxOwner) => void | Promise<void>;
   /** The worker ended on its own or was stopped: exit code, signal and the last lines it wrote to stderr. */
@@ -185,7 +187,7 @@ export function firefoxOwnerReady(response: unknown): FirefoxOwner {
   return value.result;
 }
 
-function readReady(child: ChildProcess, timeoutMs?: number): Promise<FirefoxOwner> {
+export function readReady(child: ChildProcess, timeoutMs?: number, signal?: AbortSignal): Promise<FirefoxOwner> {
   return new Promise((resolve, reject) => {
     let output = "";
     let settled = false;
@@ -193,18 +195,26 @@ function readReady(child: ChildProcess, timeoutMs?: number): Promise<FirefoxOwne
       try { child.kill(); } catch {}
       fail(new FirefoxOwnerError("timeout", "Firefox owner readiness timed out"));
     }, timeoutMs);
+    const abort = () => {
+      try { child.kill(); } catch {}
+      fail(new FirefoxOwnerError("operation_failed", "Firefox start was cancelled"));
+    };
     const fail = (error: Error) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       reject(error);
     };
     const succeed = (owner: FirefoxOwner) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       resolve(owner);
     };
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
     child.once("error", () => fail(new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start")));
     child.once("close", () => fail(new FirefoxOwnerError("runtime_unavailable", "Firefox owner stopped before ready")));
     child.stdout?.on("data", (chunk: Buffer | string) => {
@@ -296,7 +306,7 @@ export async function startFirefoxOwner(
     child.kill();
     throw new FirefoxOwnerError("operation_failed", "Firefox owner reservation was not saved");
   }
-  const ready = readReady(child, input.timeoutMs);
+  const ready = readReady(child, input.timeoutMs, callbacks.signal);
   child.stdin.on("error", () => {});
   child.stdin.end(JSON.stringify({ version: PLAYWRIGHT_PROTOCOL_VERSION, ...input, owner: reservation }));
   let owner: FirefoxOwner;

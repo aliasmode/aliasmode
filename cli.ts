@@ -2842,6 +2842,7 @@ async function main() {
             admission: lifecycleAdmission!,
             store,
             launcher,
+            cancelOpens: () => launcher.cancelStarts(),
             remoteShutdown: (remainingMs) => drainRemoteShutdown(
               () => coord.releaseAll(),
               { maxDrainMs: Math.min(shutdownTimeoutMs, remainingMs) },
@@ -2943,6 +2944,7 @@ async function main() {
             admission: lifecycleAdmission!,
             store,
             launcher,
+            cancelOpens: () => cloudBrowser ? cloudBrowser.cancelOpens() : launcher.cancelStarts(),
             ...(cloudBrowser ? {
               remoteShutdown: (remainingMs: number) => drainRemoteShutdown(
                 async () => {
@@ -3000,6 +3002,7 @@ async function main() {
           admission: lifecycleAdmission!,
           store,
           launcher,
+          cancelOpens: () => launcher.cancelStarts(),
           stopInbox,
         }), desktopHealth, assignedPort, desktopCredentials!);
       }

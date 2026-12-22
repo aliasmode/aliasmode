@@ -248,6 +248,10 @@ export function firefoxMediaDevices(os: PersonaOs, seed: number): Record<string,
   }
   // PulseAudio lists a monitor source of every output as a microphone.
   if (catalogue.monitor_sources) for (const [label, id] of [...outs]) mics.push([`Monitor of ${label}`, id]);
+  // The engine lists these only on a computer with more cameras or microphones than the counts, so
+  // a user can pick a second or virtual camera and speak in a profile without a microphone.
+  const spareCams = sample(random, catalogue.cameras.filter(({ cam }) => !cams.some(([label]) => label === cam)), 2, weight);
+  const spareMics = mics.length ? [] : card.mics?.slice(0, 1) ?? [];
   return {
     "mediaDevices:enabled": true,
     "mediaDevices:micros": mics.length,
@@ -257,6 +261,10 @@ export function firefoxMediaDevices(os: PersonaOs, seed: number): Record<string,
     "mediaDevices:microphoneGroups": mics.map(([, id]) => id),
     "mediaDevices:webcamLabels": cams.map(([label]) => label),
     "mediaDevices:webcamGroups": cams.map(([, id]) => id),
+    "mediaDevices:spareWebcamLabels": spareCams.map(({ cam }) => cam!),
+    "mediaDevices:spareWebcamGroups": spareCams.map(() => group()),
+    "mediaDevices:spareMicrophoneLabels": spareMics,
+    "mediaDevices:spareMicrophoneGroups": spareMics.map(() => group()),
     "mediaDevices:speakerLabels": outs.map(([label]) => label),
     "mediaDevices:speakerGroups": outs.map(([, id]) => id),
   };
