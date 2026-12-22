@@ -148,28 +148,13 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-// Firefox takes the reserved port seconds later. A port the system picks (Windows and macOS: 49152 and
-// up, Linux: 32768 and up) can go to any new connection in between: on Windows, starting a Chromium
-// profile at the same time took it almost every time. No system hands out ports in this range.
+// Only a number: this process must not open the port to test it. On Windows a browser that started at
+// that moment inherited the open port and kept it, so Firefox could not have it. The worker takes
+// another port when this one is in use. No system hands out ports in this range by itself.
 const OWNER_PORTS = { from: 21_000, count: 11_000 };
 
-async function freeLoopbackPort(): Promise<number> {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const port = OWNER_PORTS.from + randomInt(OWNER_PORTS.count);
-    const server = createServer();
-    const free = await new Promise<boolean>((resolve) => {
-      server.once("error", () => resolve(false));
-      server.listen(port, "127.0.0.1", () => resolve(true));
-    });
-    if (!free) continue;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    return port;
-  }
-  throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner port is unavailable");
-}
-
 export async function reserveFirefoxOwner(): Promise<FirefoxReservation> {
-  const port = await freeLoopbackPort();
+  const port = OWNER_PORTS.from + randomInt(OWNER_PORTS.count);
   return {
     endpoint: `http://127.0.0.1:${port}/`,
     token: randomBytes(32).toString("hex"),
@@ -318,10 +303,11 @@ export async function startFirefoxOwner(
   let owner: FirefoxOwner;
   try {
     const result = await ready;
-    if (result.endpoint !== reservation.endpoint || result.generation !== reservation.generation || result.pid !== child.pid) {
+    if (result.generation !== reservation.generation || result.pid !== child.pid) {
       throw new FirefoxOwnerError("invalid_response", "Firefox owner readiness is invalid");
     }
-    owner = { ...provisional, browserPid: result.browserPid };
+    endpointUrl(result.endpoint);
+    owner = { ...provisional, endpoint: result.endpoint, browserPid: result.browserPid };
     firefoxEndpoint(owner);
     await callbacks.onReady?.(owner);
   } catch (error) {
