@@ -27,6 +27,8 @@ import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, r
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { textBucket, writeTextBucketFontconfig } from "../../real-variation.ts";
+import { softwareRendering } from "../../software-host.ts";
 import { defaultChromiumRuntime, ensureAliasmodeChromium, linuxChromiumSandboxBlocked } from "../../aliasmode-chromium.ts";
 import { AutofillBridge } from "../../autofill-bridge.ts";
 import { sha256File, windowsSystemTool } from "../../browser-install.ts";
@@ -74,8 +76,16 @@ export async function open(specFile: string, dir: string, url: string): Promise<
   let stop: () => Promise<void>;
   if (spec.mode === "plain") {
     const l = launcher(store, spec, join(dir, "profiles"));
-    const args = l.buildArgs(spec.profile, PORTS.end, l.userDataDir(id), [], undefined, false, false, spec.webRtcIp);
-    const child = spawn(spec.chromium, [...args, url], { stdio: "ignore", detached: !WIN });
+    // As the app launches it: a persona of this computer's OS on a computer that draws in software shows
+    // that renderer and a text bucket, without noise. --switch software-host=off tests a claimed GPU there.
+    const software = HOST_OS !== "macos" && spec.profile.platformOs === HOST_OS
+      && await softwareRendering("chromium", spec.chromium, HOST_OS) === true;
+    const args = l.buildArgs(spec.profile, PORTS.end, l.userDataDir(id), [], undefined, false, false, spec.webRtcIp, false, undefined, software);
+    const env = software && HOST_OS === "linux"
+      ? { ...process.env, FONTCONFIG_FILE: writeTextBucketFontconfig(join(dir, "text-buckets"), textBucket(spec.profile.fingerprintSeed, "linux"), process.env.FONTCONFIG_FILE || undefined) }
+      : process.env;
+    process.stderr.write(`plain: software host ${software}\n`);
+    const child = spawn(spec.chromium, [...args, url], { stdio: "ignore", detached: !WIN, env });
     writeFileSync(spec.pidFile, JSON.stringify([child.pid]));
     stop = async () => { killTree(child.pid!); };
   } else {
