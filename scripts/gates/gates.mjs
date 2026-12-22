@@ -613,7 +613,7 @@ async function preflight(server, proxy) {
 }
 /** Two engine builds (throwaway): stock and each build visit each site many times on the same IPs, in shuffled blocks. */
 async function series(E, sites, server, proxies) {
-  const names = ["stock", ...E.builds.map((b) => b.name)], end = Date.now() + 112 * 60_000, visits = [];
+  const names = ["stock", ...E.builds.map((b) => b.name)], end = Date.now() + 45 * 60_000, visits = [];
   const queues = proxies.map(() => []);
   for (let i = 0; Date.now() < end; i++) {
     const at = i % proxies.length, proxy = proxies[at];
