@@ -9,7 +9,7 @@
  * cookie values, or proxy credentials. Same rule the `inspect` command follows.
  */
 
-import { BrowserLaunchError, defaultSetCookies, launchIdentityChanged, type Launcher } from "./launcher.ts";
+import { LaunchCancelled, BrowserLaunchError, defaultSetCookies, launchIdentityChanged, type Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
 import type { AutomationHealthStatus } from "./remote-types.ts";
 import type { RemoteCoordinator } from "./remote.ts";
@@ -2917,7 +2917,7 @@ export async function handleUiRequest(
           if (result.ok) options.scripts?.scheduler?.enqueueOpen(id);
           return result.ok
             ? openResponse(store.getProfile(id), result)
-            : Response.json({ ok: false, error: result.error ?? "open failed" }, { status: 500 });
+            : Response.json({ ok: false, error: result.error ?? "open failed", ...(result.cancelled ? { cancelled: true } : {}) }, { status: result.cancelled ? 409 : 500 });
         }
         if (action[2] === "close") {
           return cloudCloseResponse(await options.cloudBrowser.close(id));
@@ -2972,6 +2972,7 @@ export async function handleUiRequest(
       const r = await launcher.clearCache(id);
       return Response.json({ ok: true, cleared: r.cleared });
     } catch (e) {
+      if (e instanceof LaunchCancelled) return Response.json({ ok: false, cancelled: true, error: e.message }, { status: 409 });
       // A preflight refusal says what happened and what to do instead of its bare code.
       return Response.json({ ok: false, error: e instanceof BrowserLaunchError && e.guidance ? e.guidance : msg(e) }, { status: 500 });
     }
