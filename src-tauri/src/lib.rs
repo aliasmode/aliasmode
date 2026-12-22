@@ -31,7 +31,7 @@ use tauri_plugin_shell::ShellExt;
 
 const IMPORT_RESTRICTION: &str = "Windows DPAPI protects persisted browser secrets, so this import works only for the same Windows machine and account. Persisted persona fields are preserved, but runtime or browser differences can change the account-visible fingerprint.";
 
-const ALLOWED_EXTERNAL_URLS: [&str; 12] = [
+const ALLOWED_EXTERNAL_URLS: [&str; 17] = [
     "https://aliasmode.com/support/",
     "https://aliasmode.com/supporters/",
     "https://aliasmode.com/terms/",
@@ -44,6 +44,11 @@ const ALLOWED_EXTERNAL_URLS: [&str; 12] = [
     "https://github.com/aliasmode/aliasmode",
     "https://xreacher.com/",
     "https://xreacher.com/?utm_source=aliasmode&utm_medium=app&utm_campaign=outreach&utm_content=profile-editor",
+    "https://platform.openai.com/api-keys",
+    "https://platform.claude.com/keys/api-keys",
+    "https://aistudio.google.com/apikey",
+    "https://openrouter.ai/settings/keys",
+    "https://platform.deepseek.com/api_keys",
 ];
 
 const WINDOWS_ACCEPTANCE_BROWSER_ARGS: &str =
@@ -443,6 +448,11 @@ mod tests {
             "https://nobleproxy.com/continue/aliasmode?h=Ab3_x-Yz09Ab3_x-Yz09",
             "https://nobleproxy.com/continue/aliasmode?h=hJ8kQ2mN5pR7sT9vW1xY3zA6bC8dE0fG",
             "https://aliasmode.com/go/nobleproxy",
+            "https://platform.openai.com/api-keys",
+            "https://platform.claude.com/keys/api-keys",
+            "https://aistudio.google.com/apikey",
+            "https://openrouter.ai/settings/keys",
+            "https://platform.deepseek.com/api_keys",
             "https://aliasmode.com/go/sms-activate-2",
         ] {
             assert!(allowed_external_url(url));

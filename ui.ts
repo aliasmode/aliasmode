@@ -838,6 +838,16 @@ export async function handleUiRequest(
       if (pathname === "/ui/api/agent/secrets" && req.method === "POST") {
         return noStoreJson({ ok: true, secret: agent.saveSecret(await req.json()) });
       }
+      if (pathname === "/ui/api/agent/secrets/batch" && req.method === "POST") {
+        return noStoreJson({ ok: true, secrets: agent.saveSecrets((await req.json())?.secrets) });
+      }
+      if (pathname === "/ui/api/agent/models" && req.method === "POST") {
+        return noStoreJson({ ok: true, models: await agent.ownModels(await req.json()) });
+      }
+      if (pathname === "/ui/api/agent/settings/test" && req.method === "POST") {
+        await agent.testOwnModel(await req.json());
+        return noStoreJson({ ok: true });
+      }
       const secretMatch = pathname.match(/^\/ui\/api\/agent\/secrets\/([^/]+)$/);
       if (secretMatch && req.method === "DELETE") {
         agent.deleteSecret(decodeURIComponent(secretMatch[1]!));
@@ -846,7 +856,7 @@ export async function handleUiRequest(
       if (pathname === "/ui/api/agent/conversations" && req.method === "POST") {
         return noStoreJson({ ok: true, conversation: agent.start((await req.json())?.prompt) });
       }
-      const match = pathname.match(/^\/ui\/api\/agent\/conversations\/([^/]+)(?:\/(messages|resume|stop))?$/);
+      const match = pathname.match(/^\/ui\/api\/agent\/conversations\/([^/]+)(?:\/(messages|resume|stop|secret))?$/);
       if (match) {
         const id = decodeURIComponent(match[1]!);
         const action = match[2];
@@ -857,6 +867,9 @@ export async function handleUiRequest(
         }
         if (action === "messages" && req.method === "POST") {
           return noStoreJson({ ok: true, conversation: agent.send(id, (await req.json())?.prompt) });
+        }
+        if (action === "secret" && req.method === "POST") {
+          return noStoreJson({ ok: true, conversation: agent.answerSecretRequest(id, await req.json()) });
         }
         if (action === "resume" && req.method === "POST") return noStoreJson({ ok: true, conversation: agent.resume(id) });
         if (action === "stop" && req.method === "POST") return noStoreJson({ ok: true, conversation: await agent.stop(id) });

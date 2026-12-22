@@ -14,6 +14,7 @@ export interface AgentCredentialSecret {
   username?: string;
   email?: string;
   password?: string;
+  emailPassword?: string;
   totpSecret?: string;
   allowedDomains?: string[];
   notes?: string;
@@ -56,6 +57,8 @@ export interface AgentSecretSummary {
   hasTotp?: boolean;
   notes?: string;
   placeholders: string[];
+  /** A proxy from the Proxies page ("Not in use"); it is managed there. */
+  fromPool?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -67,6 +70,7 @@ export interface AgentSecretSaveInput {
   username?: string;
   email?: string;
   password?: string;
+  emailPassword?: string;
   totpSecret?: string;
   allowedDomains?: string[] | string;
   notes?: string;
@@ -105,7 +109,7 @@ const PLACEHOLDER_GLOBAL_RE = /\{\{(cred|proxy|secret|profile):([^}]*)\}\}/g;
 const PROFILE_CREATE_TOOLS: Record<string, true> = { aliasmode_profile_create: true, aliasmode_profiles_create: true };
 const PROFILE_UPDATE_TOOLS: Record<string, true> = { aliasmode_profile_update: true, aliasmode_profiles_update: true };
 const PROFILE_CRED_FIELDS = ["username", "password", "email", "emailPassword", "twofa"] as const;
-const CRED_PLACEHOLDER_FIELDS: Record<string, true> = { username: true, email: true, password: true, totp: true, totpSecret: true };
+const CRED_PLACEHOLDER_FIELDS: Record<string, true> = { username: true, email: true, password: true, emailPassword: true, totp: true, totpSecret: true };
 const PROFILE_PLACEHOLDER_FIELDS: Record<string, true> = { username: true, password: true, email: true, emailPassword: true, twofa: true, totp: true };
 const PROFILE_CREATE_ALLOWED_KEYS: Record<string, true> = {
   proxy: true, proxySecretId: true, credentialSecretId: true,
@@ -289,6 +293,10 @@ export function summarizeSecret(entry: AgentSecretEntry): AgentSecretSummary {
       fields.push("password");
       placeholders.push(`{{cred:${entry.id}.password}}`);
     }
+    if (entry.emailPassword) {
+      fields.push("emailPassword");
+      placeholders.push(`{{cred:${entry.id}.emailPassword}}`);
+    }
     if (entry.totpSecret) {
       fields.push("totp");
       placeholders.push(`{{cred:${entry.id}.totp}}`);
@@ -334,6 +342,20 @@ export function summarizeSecret(entry: AgentSecretEntry): AgentSecretSummary {
     placeholders: [`{{secret:${entry.id}}}`],
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
+  };
+}
+
+/** What the model sees of a secret: enough to pick it and use its placeholders. */
+export function modelSecretView(secret: AgentSecretSummary): Record<string, unknown> {
+  return {
+    id: secret.id,
+    kind: secret.kind,
+    label: secret.label,
+    ...(secret.usernamePreview ? { user: secret.usernamePreview } : {}),
+    ...(secret.proxyHostPort ? { proxy: `${secret.proxyType}://${secret.proxyHostPort}` } : {}),
+    ...(secret.allowedDomains.length ? { onlyOn: secret.allowedDomains } : {}),
+    ...(secret.notes ? { notes: secret.notes } : {}),
+    placeholders: secret.placeholders,
   };
 }
 
@@ -407,6 +429,13 @@ function slugFromLabel(label: string, taken: Set<string>): string {
   return `${root.slice(0, 24)}-${randomUUID().slice(0, 8)}`;
 }
 
+/** The stored values without name and dates, to find an entry that is already saved. */
+function secretValue(entry: AgentSecretEntry): string {
+  if (entry.kind === "proxy") return JSON.stringify([entry.kind, proxyUrl(entry.proxy)]);
+  if (entry.kind === "secret") return JSON.stringify([entry.kind, entry.value, entry.allowedDomains]);
+  return JSON.stringify([entry.kind, entry.username, entry.email, entry.password, entry.emailPassword, entry.totpSecret, entry.allowedDomains]);
+}
+
 function writeVaultFileAtomic(path: string, vault: VaultFile): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
@@ -420,7 +449,8 @@ function writeVaultFileAtomic(path: string, vault: VaultFile): void {
 }
 
 export class AgentSecretVault {
-  constructor(private readonly scopeDir: string) {}
+  /** `pool` gives the saved proxies of the Proxies page, which the agent can use but this vault does not store. */
+  constructor(private readonly scopeDir: string, private readonly pool: () => { id: string; proxy: ProxySpec; addedAt: number }[] = () => []) {}
 
   filePath(): string {
     return join(this.scopeDir, "secrets.json");
@@ -440,14 +470,27 @@ export class AgentSecretVault {
     }
   }
 
+  private poolEntries(): AgentProxySecret[] {
+    return this.pool().map(({ id, proxy, addedAt }) => {
+      const at = new Date(addedAt).toISOString();
+      return { id: `pool-${id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 16)}`, kind: "proxy", label: proxyHostPort(proxy), proxy, createdAt: at, updatedAt: at };
+    });
+  }
+
   private writeAll(entries: AgentSecretEntry[]): void {
+    const path = this.filePath();
+    if (existsSync(path)) {
+      // A damaged file reads as empty; keep it, so saving does not destroy what is still in it.
+      try { JSON.parse(readFileSync(path, "utf8")); } catch { renameSync(path, `${path}.damaged-${Date.now()}`); }
+    }
     writeVaultFileAtomic(this.filePath(), { version: 1, entries });
   }
 
   list(): AgentSecretSummary[] {
     return this.readAll()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map(summarizeSecret);
+      .map(summarizeSecret)
+      .concat(this.poolEntries().map((entry) => ({ ...summarizeSecret(entry), fromPool: true })));
   }
 
   listEntries(): AgentSecretEntry[] {
@@ -455,10 +498,23 @@ export class AgentSecretVault {
   }
 
   getEntry(id: string): AgentSecretEntry | undefined {
-    return this.readAll().find((entry) => entry.id === id);
+    return this.readAll().find((entry) => entry.id === id) ?? this.poolEntries().find((entry) => entry.id === id);
   }
 
   save(input: unknown): AgentSecretSummary {
+    return this.saveMany([input])[0]!;
+  }
+
+  /** Saves all or none. A proxy or login that is already saved is returned instead of added again. */
+  saveMany(inputs: unknown): AgentSecretSummary[] {
+    if (!Array.isArray(inputs) || !inputs.length) throw new AgentSecretError("Enter at least one secret");
+    const entries = this.readAll();
+    const saved = inputs.map((input) => this.put(entries, input));
+    this.writeAll(entries);
+    return saved.map(summarizeSecret);
+  }
+
+  private put(entries: AgentSecretEntry[], input: unknown): AgentSecretEntry {
     const body = (input ?? {}) as Record<string, unknown>;
     const kind = body.kind;
     if (kind !== "credential" && kind !== "proxy" && kind !== "secret") {
@@ -468,7 +524,6 @@ export class AgentSecretVault {
     if (!label) throw new AgentSecretError("Enter a label for this secret");
     if (label.length > 120) throw new AgentSecretError("Label is too long");
 
-    const entries = this.readAll();
     const taken = new Set(entries.map((entry) => entry.id));
     let id: string;
     let existingIndex = -1;
@@ -494,6 +549,7 @@ export class AgentSecretVault {
       const username = typeof body.username === "string" ? body.username.trim() || undefined : prev?.username;
       const email = typeof body.email === "string" ? body.email.trim() || undefined : prev?.email;
       const password = typeof body.password === "string" ? (body.password || undefined) : prev?.password;
+      const emailPassword = typeof body.emailPassword === "string" ? (body.emailPassword || undefined) : prev?.emailPassword;
       const totpSecretRaw = typeof body.totpSecret === "string" ? body.totpSecret.trim() || undefined : prev?.totpSecret;
       if (totpSecretRaw) {
         // Validate base32 upfront so broken 2FA seeds fail fast on save.
@@ -512,6 +568,7 @@ export class AgentSecretVault {
         ...(username ? { username } : {}),
         ...(email ? { email } : {}),
         ...(password ? { password } : {}),
+        ...(emailPassword ? { emailPassword } : {}),
         ...(totpSecretRaw ? { totpSecret: totpSecretRaw } : {}),
         ...(allowedDomains.length ? { allowedDomains } : {}),
         ...(notes ? { notes } : {}),
@@ -551,10 +608,15 @@ export class AgentSecretVault {
       };
     }
 
-    if (existingIndex >= 0) entries[existingIndex] = entry;
-    else entries.push(entry);
-    this.writeAll(entries);
-    return summarizeSecret(entry);
+    if (existingIndex >= 0) {
+      entries[existingIndex] = entry;
+      return entry;
+    }
+    const value = secretValue(entry);
+    const same = typeof body.id === "string" ? undefined : entries.find((other) => secretValue(other) === value);
+    if (same) return same;
+    entries.push(entry);
+    return entry;
   }
 
   delete(id: string): void {
@@ -576,6 +638,10 @@ export class AgentSecretVault {
     const add = (value: string | undefined) => {
       if (!value) return;
       raw.add(value);
+      // Tool output quotes typed text as a JavaScript or JSON string.
+      const escaped = JSON.stringify(value).slice(1, -1);
+      raw.add(escaped);
+      raw.add(escaped.replace(/\\"/g, '"').replace(/'/g, "\\'"));
       try {
         const encoded = encodeURIComponent(value);
         if (encoded !== value) raw.add(encoded);
@@ -584,9 +650,10 @@ export class AgentSecretVault {
       }
     };
 
-    for (const entry of this.readAll()) {
+    for (const entry of [...this.readAll(), ...this.poolEntries()]) {
       if (entry.kind === "credential") {
         add(entry.password);
+        add(entry.emailPassword);
         if (entry.totpSecret) {
           add(entry.totpSecret);
           const compact = entry.totpSecret.replace(/[\s-]+/g, "");
@@ -710,9 +777,9 @@ async function resolveStringPlaceholders(text: string, opts: ResolveStringOption
         opts.ephemeralSecrets.add(entry.totpSecret);
         out += entry.totpSecret;
       } else {
-        const value = entry[field as "username" | "email" | "password"];
+        const value = entry[field as "username" | "email" | "password" | "emailPassword"];
         if (!value) throw new AgentSecretError(`Credential "${id}" has no saved ${field}.`);
-        if (field === "password") opts.ephemeralSecrets.add(value);
+        if (field === "password" || field === "emailPassword") opts.ephemeralSecrets.add(value);
         out += value;
       }
       continue;
@@ -945,6 +1012,10 @@ export async function resolveToolCallSecrets(options: ResolveToolCallOptions): P
         next.password = entry.password;
         ephemeralSecrets.add(entry.password);
       }
+      if (entry.emailPassword && next.emailPassword === undefined) {
+        next.emailPassword = entry.emailPassword;
+        ephemeralSecrets.add(entry.emailPassword);
+      }
       if (entry.totpSecret && next.twofa === undefined) {
         next.twofa = entry.totpSecret;
         ephemeralSecrets.add(entry.totpSecret);
@@ -1046,6 +1117,10 @@ export async function resolveToolCallSecrets(options: ResolveToolCallOptions): P
       if (entry.password && set.password === undefined) {
         set.password = entry.password;
         ephemeralSecrets.add(entry.password);
+      }
+      if (entry.emailPassword && set.emailPassword === undefined) {
+        set.emailPassword = entry.emailPassword;
+        ephemeralSecrets.add(entry.emailPassword);
       }
       if (entry.totpSecret && set.twofa === undefined) {
         set.twofa = entry.totpSecret;

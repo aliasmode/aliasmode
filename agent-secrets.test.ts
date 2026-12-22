@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -343,5 +343,36 @@ describe("resolveToolCallSecrets", () => {
     ]) {
       expect(scrubbed).not.toContain(raw);
     }
+  });
+});
+
+describe("vault storage", () => {
+  const PASSWORD = `ab'c"d\\e-long`;
+
+  test("masks a password as tool output quotes it", () => {
+    const { vault } = createVault();
+    vault.save({ kind: "credential", label: "a", password: PASSWORD, emailPassword: "mail-pass-1" });
+    const quoted = `'${PASSWORD.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+    expect(vault.scrub(`fill(${quoted}); ${JSON.stringify(PASSWORD)} mail-pass-1`)).toBe(`fill('***'); "***" ***`);
+  });
+
+  test("a damaged file is kept when a new secret is saved", () => {
+    const { dir, vault } = createVault();
+    writeFileSync(vault.filePath(), "{broken");
+    vault.save({ kind: "secret", label: "b", value: "value-1" });
+    const kept = readdirSync(dir).find((name) => name.includes(".damaged-"))!;
+    expect(readFileSync(join(dir, kept), "utf8")).toBe("{broken");
+    expect(vault.list().map((item) => item.id)).toEqual(["b"]);
+  });
+
+  test("a list is saved as a whole, without duplicates, and shows the Proxies page's saved proxies", () => {
+    const pool = [{ id: "ab12:x", proxy: { type: "http" as const, host: "9.9.9.9", port: "80", user: "u", pass: "pool-pass" }, addedAt: 0 }];
+    const vault = new AgentSecretVault(createVault().dir, () => pool);
+    const proxy = { kind: "proxy", label: "p", proxy: "1.2.3.4:80:u:pass1" };
+    expect(vault.saveMany([proxy, { ...proxy, label: "again" }]).map((item) => item.id)).toEqual(["p", "p"]);
+    expect(() => vault.saveMany([{ ...proxy, proxy: "5.6.7.8:80:u:p" }, { kind: "proxy", label: "bad", proxy: "nope" }])).toThrow();
+    expect(vault.list().map((item) => [item.id, !!item.fromPool])).toEqual([["p", false], ["pool-ab12x", true]]);
+    expect(vault.getEntry("pool-ab12x")?.kind).toBe("proxy");
+    expect(vault.scrub("pool-pass")).toBe("***");
   });
 });

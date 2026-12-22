@@ -34,7 +34,7 @@ import {
 import { handleUiRequest, type UiHealthMetadata } from "./ui.ts";
 import { ScriptLibrary, ScriptSupervisor, prefetchPythonFor } from "./scripts.ts";
 import { Scheduler } from "./scheduler.ts";
-import { AgentRunner, InProcessToolSession, McpHelperSession, cloudChat, ownModelChat, spawnMcpHelper } from "./agent-runner.ts";
+import { AgentRunner, InProcessToolSession, McpHelperSession, cloudChat, ownModelChat, ownModelList, spawnMcpHelper } from "./agent-runner.ts";
 import { handleTrashRequest } from "./trash.ts";
 import { PythonRuntime } from "./python-runtime.ts";
 import { resolvePlaywrightRuntime } from "./playwright-runtime.ts";
@@ -344,6 +344,8 @@ export function serveDashboard(opts: DashboardServerOptions) {
       return client ? cloudChat((body, signal) => client.aiChat(body, signal)) : undefined;
     },
     ownChat: (settings) => ownModelChat(settings),
+    ownModels: (settings) => ownModelList(settings),
+    poolProxies: () => store.listPoolProxies(),
     trash: async (operation, profileIds) => {
       const response = await handleTrashRequest(new Request(`http://127.0.0.1/ui/api/trash${operation === "restore" ? "/restore" : ""}`, {
         method: operation === "restore" ? "POST" : "GET",
