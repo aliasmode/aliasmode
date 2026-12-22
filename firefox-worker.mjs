@@ -327,7 +327,10 @@ async function launchOwner(input) {
   await waitForProfileUnlocked(input.userDataDir);
   try {
     return await runtime.firefox.launchPersistentContext(input.userDataDir, firefoxLaunchOptions(input));
-  } catch {
+  } catch (error) {
+    // The log keeps stderr's last lines when the worker ends. Without this, a failed start has no reason there.
+    const lines = String(error?.message ?? error).split("\n").map((line) => line.trim()).filter((line) => line && !line.includes("<launching>"));
+    console.error([lines[0], ...lines.slice(1).slice(-4)].join("\n"));
     throw typed("operation_failed");
   }
 }
