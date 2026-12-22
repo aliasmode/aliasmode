@@ -10,13 +10,17 @@ import {
   AgentSecretVault,
   extractHostnameFromEvaluateResult,
   resolveToolCallSecrets,
+  modelSecretView,
+  normalizeDomain,
   type AgentSecretKind,
   type AgentSecretSaveInput,
   type AgentSecretSummary,
   type GetProfileSecrets,
   type ProfileSecretValues,
 } from "./agent-secrets.ts";
+import { splitAttachments } from "./agent-secret-text.ts";
 import { maskSecrets } from "./script-secrets.ts";
+import type { ProxySpec } from "./types.ts";
 
 export type { AgentSecretKind, AgentSecretSaveInput, AgentSecretSummary, GetProfileSecrets, ProfileSecretValues };
 
@@ -26,6 +30,17 @@ export interface AgentMessage {
   content: string | null;
   tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
+  /** Reasoning fields the provider wants back with the next request; only that provider and model get them. */
+  carry?: { from: string; message: Record<string, unknown>; calls: unknown[] };
+}
+
+/** The agent asks for a login, proxy or secret; the user answers in a form, so the value never enters the chat. */
+export interface AgentSecretRequest {
+  callId: string;
+  kind: AgentSecretKind;
+  label: string;
+  website?: string;
+  reason?: string;
 }
 
 export type AgentStatus = "idle" | "running" | "paused" | "error";
@@ -37,7 +52,9 @@ export interface AgentConversation {
   updatedAt: string;
   status: AgentStatus;
   /** "credits": AliasMode credits ran out; the run continues after a top-up. */
-  pauseReason?: "credits";
+  pauseReason?: "credits" | "secret";
+  /** Open requests when `pauseReason` is "secret"; the run continues after the last answer. */
+  secretRequests?: AgentSecretRequest[];
   error?: string;
   /** Spent AliasMode credits in micro-USD (1,000,000 = $1). Own models cost nothing here. */
   billedMicro: number;
@@ -50,6 +67,12 @@ export interface AgentSettings {
   source: "aliasmode" | "own";
   baseUrl?: string;
   model?: string;
+  apiKey?: string;
+}
+
+export interface OwnModel {
+  baseUrl: string;
+  model: string;
   apiKey?: string;
 }
 
@@ -103,6 +126,7 @@ const SCRIPT_SOURCE_MAX_CHARS = 150_000;
 const COMPACT_ABOVE_CHARS = 300_000;
 const KEEP_RECENT_TOOL_RESULTS = 2;
 const HELPER_IDLE_MS = 30 * 60_000;
+const SECRET_SKIPPED = "The user did not add this. Go on without it, or say what cannot be done.";
 const COMPACTED = "[Older tool output removed to save space. Call the tool again if you need it.]";
 /** Tools that return files or images the agent cannot use. */
 /** Tools that return files or images the agent cannot use, and browser_run_code: it runs in a Node `vm`,
@@ -122,8 +146,9 @@ How to work:
 - Use aliasmode_profiles_list to find profiles by name, group, or proxy. When you create profiles that reuse proxies from other profiles, copy those proxy settings.
 - Deleting a profile moves it to Trash. You can list Trash and restore profiles from it. You cannot empty Trash; only the user can.
 - Close browsers you opened when the task no longer needs them, unless the user wants them open.
-- Never ask the user to paste raw passwords, proxy credentials, 2FA/TOTP seeds, or API keys in chat. Direct them to add them to the Agent Secrets vault (the lock button in the composer) and call aliasmode_secrets_list to inspect available entries and placeholder tokens.
-- Use opaque placeholders such as {{cred:<id>.username}}, {{cred:<id>.email}}, {{cred:<id>.password}}, {{cred:<id>.totp}}, {{proxy:<id>}}, {{secret:<id>}}, or {{profile:<profileId>.password}} / {{profile:<profileId>.totp}} in browser_type, browser_fill_form, aliasmode_profile_create / aliasmode_profile_update (or proxySecretId / credentialSecretId), and aliasmode_scripts_run inputs. Never place secret placeholders in URLs, browser_evaluate, or script source.
+- Never ask the user to write passwords, proxy logins, 2FA keys, or API keys in chat. When a task needs one that you do not have, call aliasmode_secrets_list first, then aliasmode_secrets_request: the user fills in a secure form and you get the placeholders.
+- A line like [Saved login "Name": {{cred:id.username}} {{cred:id.password}}] under a user message is a secret the user attached for this task. Use its placeholders.
+- Use opaque placeholders such as {{cred:<id>.username}}, {{cred:<id>.email}}, {{cred:<id>.password}}, {{cred:<id>.emailPassword}}, {{cred:<id>.totp}}, {{proxy:<id>}}, {{secret:<id>}}, or {{profile:<profileId>.password}} / {{profile:<profileId>.totp}} in browser_type, browser_fill_form, aliasmode_profile_create / aliasmode_profile_update (or proxySecretId / credentialSecretId), and aliasmode_scripts_run inputs. Never place secret placeholders in URLs, browser_evaluate, or script source.
 - You can run library scripts on profiles. Pass useCredentials when a script needs the profiles' saved logins. You can also create schedules and set a profile's run-on-open script.
 - Use New identity only when the user asks for it and names the profile.
 - When you write posts or messages, write natural text that fits the site and the account. Follow any SOP the user gives step by step.
@@ -134,6 +159,21 @@ const LOCAL_TOOLS: AgentTool[] = [
     name: "aliasmode_secrets_list",
     description: "List saved credentials, proxies, and secrets in the Agent Secrets vault (safe metadata and placeholder tokens only; never raw secret values).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "aliasmode_secrets_request",
+    description: "Ask the user for a login, proxy, or other secret that is not saved yet. The user fills in a secure form; you get placeholders, never the value. The run waits for the answer.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["credential", "proxy", "secret"], description: "credential is a login (username, password, 2FA)." },
+        label: { type: "string", description: "Short name, for example \"X main account\"." },
+        website: { type: "string", description: "The site where a login or secret is used, for example x.com." },
+        reason: { type: "string", description: "One short sentence for the user: why you need it." },
+      },
+      required: ["kind", "label"],
+      additionalProperties: false,
+    },
   },
   {
     name: "aliasmode_trash_list",
@@ -160,7 +200,11 @@ export interface AgentRunnerOptions {
   openTools: (filesDir: string) => AgentToolSession;
   /** Model provider: AliasMode credits (undefined without a Cloud account) or the user's own model. */
   cloudChat?: () => AgentChat | undefined;
-  ownChat?: (settings: Required<Pick<AgentSettings, "baseUrl" | "model">> & { apiKey?: string }) => AgentChat;
+  ownChat?: (settings: OwnModel) => AgentChat;
+  /** The model names the user's own API offers. */
+  ownModels?: (settings: Omit<OwnModel, "model">) => Promise<string[]>;
+  /** Saved proxies of the Proxies page that no profile uses. */
+  poolProxies?: () => { id: string; proxy: ProxySpec; addedAt: number }[];
   trash: (operation: "list" | "restore", profileIds?: string[]) => Promise<unknown>;
   /** Resolves live saved login fields for a profile id (for `{{profile:<id>.*}}` placeholders); never exposed to the LLM. */
   getProfileSecrets?: GetProfileSecrets;
@@ -202,7 +246,7 @@ export class AgentRunner {
   }
 
   private vault(): AgentSecretVault {
-    return new AgentSecretVault(this.dir());
+    return new AgentSecretVault(this.dir(), this.options.poolProxies);
   }
 
   listSecrets(): AgentSecretSummary[] {
@@ -216,6 +260,36 @@ export class AgentRunner {
       if (error instanceof AgentSecretError) throw new AgentError(error.message, error.status);
       throw error;
     }
+  }
+
+  saveSecrets(inputs: unknown): AgentSecretSummary[] {
+    try {
+      return this.vault().saveMany(inputs);
+    } catch (error) {
+      if (error instanceof AgentSecretError) throw new AgentError(error.message, error.status);
+      throw error;
+    }
+  }
+
+  /**
+   * Answers one request of a paused run: `secret` saves a new entry, `secretId` picks a saved one, neither skips it.
+   * The run continues after the last answer.
+   */
+  answerSecretRequest(id: string, input: unknown): AgentConversation {
+    if (this.active.has(id)) throw new AgentError("The agent is still working on this chat", 409);
+    const body = (input ?? {}) as { callId?: unknown; secret?: unknown; secretId?: unknown };
+    const conversation = this.read(id);
+    const open = conversation.pauseReason === "secret" ? conversation.secretRequests ?? [] : [];
+    const request = open.find((item) => item.callId === body.callId);
+    const message = conversation.messages.findLast((item) => item.role === "tool" && item.tool_call_id === body.callId);
+    if (!request || !message) throw new AgentError("The agent no longer waits for this", 404);
+    this.chat();
+    const saved = body.secret ? this.saveSecret(body.secret) : body.secretId ? this.listSecrets().find((item) => item.id === body.secretId) : undefined;
+    if (body.secretId && !saved) throw new AgentError("Unknown secret", 404);
+    message.content = saved ? JSON.stringify({ added: modelSecretView(saved) }) : SECRET_SKIPPED;
+    conversation.secretRequests = open.filter((item) => item !== request);
+    this.save(conversation);
+    return conversation.secretRequests.length ? conversation : this.launch(conversation);
   }
 
   deleteSecret(id: string): void {
@@ -264,16 +338,44 @@ export class AgentRunner {
     const body = (input ?? {}) as Record<string, unknown>;
     if (body.source !== "aliasmode" && body.source !== "own") throw new AgentError("Choose a model source");
     const current = this.settings();
-    const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim().replace(/\/+$/, "") : current.baseUrl;
-    const model = typeof body.model === "string" ? body.model.trim() : current.model;
-    if (body.source === "own") {
-      if (!baseUrl || !/^https?:\/\//.test(baseUrl)) throw new AgentError("Enter the model server URL, for example http://localhost:11434/v1");
-      if (!model) throw new AgentError("Enter the model name");
-    }
-    const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : current.apiKey;
+    const { baseUrl, model, apiKey } = body.source === "own" ? this.ownModel(body) : {
+      ...current,
+      apiKey: typeof body.apiKey === "string" ? body.apiKey.trim() : current.apiKey,
+    };
+    if (body.source === "own" && !model) throw new AgentError("Enter the model name");
     const next: AgentSettings = { source: body.source, ...(baseUrl ? { baseUrl } : {}), ...(model ? { model } : {}), ...(apiKey ? { apiKey } : {}) };
     writeJson(this.settingsPath(), next, true);
     return this.settingsView();
+  }
+
+  /** Form values over the saved ones. The saved key goes only to the server it was saved for. */
+  private ownModel(input: unknown): OwnModel {
+    const body = (input ?? {}) as Record<string, unknown>;
+    const current = this.settings();
+    const baseUrl = typeof body.baseUrl === "string" ? apiBaseUrl(body.baseUrl) : current.baseUrl;
+    if (!baseUrl) throw new AgentError("Enter the model server URL, for example http://localhost:11434/v1");
+    const keepsKey = !!current.baseUrl && new URL(current.baseUrl).origin === new URL(baseUrl).origin;
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : keepsKey ? current.apiKey : undefined;
+    return {
+      baseUrl,
+      model: typeof body.model === "string" ? body.model.trim() : current.model ?? "",
+      ...(apiKey ? { apiKey } : {}),
+    };
+  }
+
+  async ownModels(input: unknown): Promise<string[]> {
+    return await this.options.ownModels?.(this.ownModel(input)) ?? [];
+  }
+
+  /** Sends one small request with a tool, so a wrong key, a wrong model or a model without tools shows up before saving. */
+  async testOwnModel(input: unknown): Promise<void> {
+    const settings = this.ownModel(input);
+    if (!settings.model) throw new AgentError("Enter the model name");
+    if (!this.options.ownChat) throw new AgentError("The agent is unavailable", 503);
+    await this.options.ownChat(settings)({
+      messages: [{ role: "user", content: "Reply with OK." }],
+      tools: [{ type: "function", function: { name: "ping", description: "Does nothing.", parameters: { type: "object", properties: {} } } }],
+    }, AbortSignal.timeout(120_000));
   }
 
   list(): AgentConversationSummary[] {
@@ -321,7 +423,7 @@ export class AgentRunner {
     const now = new Date().toISOString();
     const conversation: AgentConversation = {
       id: randomUUID(),
-      title: text.replace(/\s+/g, " ").slice(0, 80),
+      title: splitAttachments(text).text.replace(/\s+/g, " ").slice(0, 80),
       createdAt: now,
       updatedAt: now,
       status: "idle",
@@ -385,6 +487,7 @@ export class AgentRunner {
     const controller = new AbortController();
     conversation.status = "running";
     delete conversation.pauseReason;
+    delete conversation.secretRequests;
     delete conversation.error;
     this.save(conversation);
     const done = this.loop(conversation, chat, controller.signal)
@@ -476,14 +579,27 @@ export class AgentRunner {
       conversation.messages.push({
         role: "assistant",
         content: result.message.content ?? null,
+        ...(result.message.carry ? { carry: result.message.carry } : {}),
         ...(calls.length ? { tool_calls: calls.map((call) => ({ id: call.id, type: "function" as const, function: { name: call.function.name, arguments: call.function.arguments ?? "{}" } })) } : {}),
       });
       this.save(conversation);
       if (!calls.length) return;
       for (const call of calls) {
+        if (!signal.aborted && call.function.name === "aliasmode_secrets_request") {
+          const request = secretRequest(call.id, call.function.arguments);
+          if (request) (conversation.secretRequests ??= []).push(request);
+          conversation.messages.push({ role: "tool", tool_call_id: call.id, content: request ? SECRET_SKIPPED : "Error: give kind (credential, proxy, or secret) and label." });
+          this.save(conversation);
+          continue;
+        }
         const content = signal.aborted ? "Stopped by the user." : await this.callTool(tools, call.function.name, call.function.arguments, conversation.messages, conversation.id);
         conversation.messages.push({ role: "tool", tool_call_id: call.id, content });
         this.save(conversation);
+      }
+      if (conversation.secretRequests?.length && !signal.aborted) {
+        conversation.status = "paused";
+        conversation.pauseReason = "secret";
+        return;
       }
     }
   }
@@ -526,7 +642,7 @@ export class AgentRunner {
       args = resolved.args;
 
       let text: string;
-      if (name === "aliasmode_secrets_list") text = JSON.stringify({ secrets: this.listSecrets() });
+      if (name === "aliasmode_secrets_list") text = JSON.stringify({ secrets: this.listSecrets().map(modelSecretView) });
       else if (name === "aliasmode_trash_list") text = JSON.stringify(await this.options.trash("list"));
       else if (name === "aliasmode_trash_restore") {
         const ids = Array.isArray(args.profileIds) ? args.profileIds.filter((id): id is string => typeof id === "string") : [];
@@ -575,6 +691,16 @@ function augmentToolForAgent(tool: AgentTool): AgentTool {
     props.credentialSecretId = { type: "string", description: "ID of a saved login credential in the Agent Secrets vault to auto-populate username, email, password, and 2FA." };
   }
   return { ...tool, inputSchema: schema };
+}
+
+function secretRequest(callId: string, rawArgs: string): AgentSecretRequest | null {
+  let args: Record<string, unknown>;
+  try { args = JSON.parse(rawArgs || "{}") ?? {}; } catch { return null; }
+  const { kind, label } = args;
+  if ((kind !== "credential" && kind !== "proxy" && kind !== "secret") || typeof label !== "string" || !label.trim()) return null;
+  const website = typeof args.website === "string" ? normalizeDomain(args.website) : "";
+  const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+  return { callId, kind, label: label.trim().slice(0, 120), ...(website ? { website } : {}), ...(reason ? { reason } : {}) };
 }
 
 function answerOpenToolCalls(messages: AgentMessage[]): void {
@@ -807,36 +933,148 @@ export function spawnMcpHelper(helperPath: string, env: NodeJS.ProcessEnv, cwd: 
   return spawn(helperPath, ["serve"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env, cwd });
 }
 
-/** OpenAI-compatible chat completions on the user's own server (Ollama, LM Studio, OpenRouter, OpenAI...). */
-export function ownModelChat(
-  settings: { baseUrl: string; model: string; apiKey?: string },
-  fetchFn: typeof fetch = fetch,
-): AgentChat {
+/** The API root from what people paste: a bare host gets /v1, and a full endpoint loses its last part. Empty when it is no URL. */
+export function apiBaseUrl(input: string): string {
+  const raw = input.trim();
+  if (!/^https?:\/\//i.test(raw)) return "";
+  try {
+    const url = new URL(raw);
+    const path = url.pathname.replace(/\/+$/, "").replace(/\/(chat\/completions|models)$/, "");
+    return `${url.origin}${path || "/v1"}`;
+  } catch { return ""; }
+}
+
+/** Assistant fields that reasoning models want back: DeepSeek, OpenRouter. */
+const CARRIED_FIELDS = ["reasoning_content", "reasoning", "reasoning_details"] as const;
+
+/**
+ * The transcript as the provider wants it. Saved reasoning goes back only to the model that wrote it,
+ * because other servers refuse unknown fields.
+ */
+function wireMessages(messages: AgentChatRequest["messages"], own?: OwnModel): unknown[] {
+  const from = own && modelKey(own);
+  const host = own ? new URL(own.baseUrl).hostname : "";
+  return messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    const { carry, ...plain } = message;
+    if (carry && carry.from === from) {
+      return {
+        ...plain,
+        ...carry.message,
+        ...(plain.tool_calls ? { tool_calls: plain.tool_calls.map((call, index) => carry.calls[index] ? { ...call, extra_content: carry.calls[index] } : call) } : {}),
+      };
+    }
+    // Messages from before a model switch have no reasoning. DeepSeek wants the field, and Gemini a signature it can skip.
+    if (host === "api.deepseek.com") return { ...plain, reasoning_content: "" };
+    if (host === "generativelanguage.googleapis.com" && plain.tool_calls) {
+      return { ...plain, tool_calls: plain.tool_calls.map((call, index) => index ? call : { ...call, extra_content: { google: { thought_signature: "skip_thought_signature_validator" } } }) };
+    }
+    return plain;
+  });
+}
+
+type WireTool = AgentChatRequest["tools"][number];
+
+/**
+ * OpenAI and Claude refuse a request when one tool has oneOf, anyOf or allOf at the top of its schema. Those rules and
+ * nested ones that only say which fields go together are dropped here; the tool host still checks them.
+ */
+export function plainTool(tool: WireTool): WireTool {
+  const { oneOf, anyOf, allOf: _allOf, ...parameters } = tool.function.parameters;
+  const either = [oneOf ?? anyOf].flat().flatMap((rule: any) => rule?.required?.length ? [rule.required.join(" + ")] : []);
+  return {
+    ...tool,
+    function: {
+      ...tool.function,
+      description: either.length > 1 ? `${tool.function.description} Give exactly one of: ${either.join(", ")}.` : tool.function.description,
+      parameters: withoutFieldRules(parameters) as Record<string, unknown>,
+    },
+  };
+}
+
+function withoutFieldRules(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutFieldRules);
+  if (!schema || typeof schema !== "object") return schema;
+  return Object.fromEntries(Object.entries(schema).flatMap(([key, value]) => {
+    const onlyRules = (key === "oneOf" || key === "anyOf" || key === "allOf") && Array.isArray(value)
+      && value.every((rule) => Object.keys(rule ?? {}).every((name) => name === "required" || name === "not"));
+    const excluded = key === "not" && !!value && typeof value === "object" && "required" in value;
+    return onlyRules || excluded ? [] : [[key, withoutFieldRules(value)]];
+  }));
+}
+
+function modelKey(settings: OwnModel): string {
+  return `${settings.baseUrl} ${settings.model}`;
+}
+
+/** The error text of a provider: OpenAI's shape, Gemini's array, Mistral's `detail`, xAI's plain string. */
+function providerError(body: any): string {
+  const first = Array.isArray(body) ? body[0] : body;
+  const detail = typeof first?.error === "string" ? first.error : first?.error?.message ?? first?.detail ?? first?.message;
+  return typeof detail === "string" ? detail.slice(0, 300) : "";
+}
+
+async function callOwnModel(settings: Omit<OwnModel, "model">, path: string, init: RequestInit, fetchFn: typeof fetch): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetchFn(`${settings.baseUrl}${path}`, init);
+  } catch (error) {
+    if (init.signal?.aborted && (init.signal.reason as Error | undefined)?.name !== "TimeoutError") throw error;
+    throw new AgentError(`Your model server at ${settings.baseUrl} did not answer`, 502);
+  }
+  const body = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    const detail = providerError(body);
+    throw new AgentError(`Your model server answered ${response.status}${detail ? `: ${detail}` : ""}`, 502);
+  }
+  return body;
+}
+
+/** OpenAI-compatible chat completions on the user's own API (OpenAI, Claude, Gemini, OpenRouter, Ollama...). */
+export function ownModelChat(settings: OwnModel, fetchFn: typeof fetch = fetch): AgentChat {
   return async (request, signal) => {
-    let response: Response;
-    try {
-      response = await fetchFn(`${settings.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(settings.apiKey ? { authorization: `Bearer ${settings.apiKey}` } : {}),
-        },
-        body: JSON.stringify({ model: settings.model, messages: request.messages, tools: request.tools }),
-        signal,
-      });
-    } catch (error) {
-      if (signal.aborted) throw error;
-      throw new AgentError(`Your model server at ${settings.baseUrl} did not answer`, 502);
-    }
-    const body = await response.json().catch(() => undefined) as any;
-    if (!response.ok) {
-      const detail = typeof body?.error === "string" ? body.error : body?.error?.message;
-      throw new AgentError(`Your model server answered ${response.status}${detail ? `: ${String(detail).slice(0, 300)}` : ""}`, 502);
-    }
+    const body = await callOwnModel(settings, "/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(settings.apiKey ? { authorization: `Bearer ${settings.apiKey}` } : {}),
+      },
+      body: JSON.stringify({ model: settings.model, messages: wireMessages(request.messages, settings), tools: request.tools.map(plainTool) }),
+      signal,
+    }, fetchFn);
     const message = body?.choices?.[0]?.message;
     if (!message) throw new AgentError("Your model server sent no answer", 502);
-    return { message };
+    const calls = (Array.isArray(message.tool_calls) ? message.tool_calls : [])
+      .filter((call: any) => call?.function?.name)
+      // Some servers leave the id out, and each result must name its call.
+      .map((call: any) => ({ ...call, id: call.id || `call_${randomUUID()}` }));
+    const fields = Object.fromEntries(CARRIED_FIELDS.flatMap((name) => message[name] ? [[name, message[name]]] : []));
+    const extras = calls.map((call: any) => call.extra_content ?? null);
+    return {
+      message: {
+        role: "assistant",
+        content: message.content ?? null,
+        ...(calls.length ? { tool_calls: calls.map((call: any) => ({ id: call.id, type: "function" as const, function: call.function })) } : {}),
+        ...(Object.keys(fields).length || extras.some(Boolean) ? { carry: { from: modelKey(settings), message: fields, calls: extras } } : {}),
+      },
+    };
   };
+}
+
+/** Model names from the API's own list. OpenRouter also says which models can use tools; the agent needs those. */
+export async function ownModelList(settings: Omit<OwnModel, "model">, fetchFn: typeof fetch = fetch): Promise<string[]> {
+  const claude = new URL(settings.baseUrl).hostname === "api.anthropic.com";
+  const body = await callOwnModel(settings, claude ? "/models?limit=1000" : "/models", {
+    headers: !settings.apiKey ? {}
+      // Claude's chat endpoint takes a bearer key; its model list does not.
+      : claude ? { "x-api-key": settings.apiKey, "anthropic-version": "2023-06-01" }
+        : { authorization: `Bearer ${settings.apiKey}` },
+    signal: AbortSignal.timeout(20_000),
+  }, fetchFn);
+  const items: any[] = Array.isArray(body?.data) ? body.data : [];
+  return items
+    .filter((item) => typeof item?.id === "string" && (!Array.isArray(item.supported_parameters) || item.supported_parameters.includes("tools")))
+    .map((item) => item.id.replace(/^models\//, ""));
 }
 
 /** AliasMode credits: Cloud forwards to the agent model and charges the free allowance, then the wallet. */
@@ -844,7 +1082,7 @@ export function cloudChat(call: (body: unknown, signal: AbortSignal) => Promise<
   return async (request, signal) => {
     let body: any;
     try {
-      body = await call({ messages: request.messages, tools: request.tools }, signal);
+      body = await call({ messages: wireMessages(request.messages), tools: request.tools }, signal);
     } catch (error) {
       if (error instanceof CloudApiError && error.status === 402) throw new AgentCreditsError(error.message);
       throw error;

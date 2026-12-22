@@ -10,7 +10,9 @@ import {
   TOOL_RESULT_MAX_CHARS,
   cloudChat,
   compact,
+  apiBaseUrl,
   ownModelChat,
+  ownModelList,
   pruneFiles,
   type AgentChat,
   type AgentConversation,
@@ -223,7 +225,7 @@ describe("AgentRunner", () => {
     });
     const done = await settled(agent, agent.start("run it").id);
     expect(done.messages.filter((message) => message.role === "tool").map((message) => message.content)).toEqual(["Error: this tool is not available."]);
-    expect(requests[0]!.tools.map((tool) => tool.function.name)).toEqual(["aliasmode_scripts_run", "aliasmode_secrets_list", "aliasmode_trash_list", "aliasmode_trash_restore"]);
+    expect(requests[0]!.tools.map((tool) => tool.function.name)).toEqual(["aliasmode_scripts_run", "aliasmode_secrets_list", "aliasmode_secrets_request", "aliasmode_trash_list", "aliasmode_trash_restore"]);
     expect(calls).toEqual([]);
   });
 
@@ -683,5 +685,103 @@ describe("AgentRunner secure secrets integration", () => {
     expect(spoofResult).toContain("restricted");
     expect(spoofResult).toContain("x.com.evil.com");
     expect(spoofCalls).not.toContain("browser_type");
+  });
+});
+
+describe("secret requests", () => {
+  const ask = toolCall("r1", "aliasmode_secrets_request", { kind: "credential", label: "X main", website: "https://x.com/login", reason: "To log in" });
+
+  test("the run waits for the user's form and continues with placeholders only", async () => {
+    const seen: AgentMessage[][] = [];
+    let step = 0;
+    const { agent } = runner(async (request) => {
+      seen.push(structuredClone(request.messages) as AgentMessage[]);
+      return { message: step++ ? { role: "assistant", content: "Done" } : ask };
+    });
+    const started = agent.start("Log in to X");
+    const paused = await settled(agent, started.id);
+    expect(paused.status).toBe("paused");
+    expect(paused.pauseReason).toBe("secret");
+    expect(paused.secretRequests).toEqual([{ callId: "r1", kind: "credential", label: "X main", website: "x.com", reason: "To log in" }]);
+    expect(() => agent.answerSecretRequest(started.id, { callId: "other" })).toThrow("no longer waits");
+    agent.answerSecretRequest(started.id, { callId: "r1", secret: { kind: "credential", label: "X main", username: "alice", password: "TopSecret!1", allowedDomains: "x.com" } });
+    const done = await settled(agent, started.id);
+    expect(done.status).toBe("idle");
+    expect(done.secretRequests).toBeUndefined();
+    expect(JSON.stringify(seen[1])).toContain("{{cred:x-main.password}}");
+    expect(JSON.stringify([seen, done])).not.toContain("TopSecret!1");
+  });
+
+  test("a skipped request and a new message both continue the chat", async () => {
+    for (const next of ["skip", "message"] as const) {
+      let step = 0;
+      const { agent } = runner(async () => ({ message: step++ ? { role: "assistant", content: "Ok" } : structuredClone(ask) }));
+      const started = agent.start("Log in");
+      await settled(agent, started.id);
+      if (next === "skip") agent.answerSecretRequest(started.id, { callId: "r1" }); else agent.send(started.id, "Never mind");
+      const done = await settled(agent, started.id);
+      expect(done.status).toBe("idle");
+      expect(done.messages.find((message) => message.role === "tool")!.content).toContain("did not add this");
+    }
+  });
+});
+
+describe("own AI API", () => {
+  const own = { baseUrl: "https://api.deepseek.com/v1", model: "m", apiKey: "k" };
+  const signal = new AbortController().signal;
+
+  test("reasoning goes back to the model that wrote it and to no other", async () => {
+    const bodies: any[] = [];
+    const reply = { role: "assistant", content: null, reasoning_content: "think", tool_calls: [{ id: "c1", type: "function", function: { name: "t", arguments: "{}" }, extra_content: { google: { thought_signature: "sig" } } }] };
+    const fetchFn = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return Response.json({ choices: [{ message: reply }] }); }) as unknown as typeof fetch;
+    const { message } = await ownModelChat(own, fetchFn)({ messages: [{ role: "user", content: "hi" }], tools: [] }, signal);
+    await ownModelChat(own, fetchFn)({ messages: [message], tools: [] }, signal);
+    expect(bodies[1].messages[0]).toEqual(reply);
+    await ownModelChat({ ...own, baseUrl: "https://api.openai.com/v1" }, fetchFn)({ messages: [message], tools: [] }, signal);
+    expect(Object.keys(bodies[2].messages[0]).sort()).toEqual(["content", "role", "tool_calls"]);
+    expect(bodies[2].messages[0].tool_calls[0]).not.toHaveProperty("extra_content");
+  });
+
+  test("tools have no top-level alternatives, which OpenAI and Claude refuse", async () => {
+    const pick = [{ required: ["a"], not: { required: ["b"] } }, { required: ["b"], not: { required: ["a"] } }];
+    const value = { anyOf: [{ type: "null" }, { type: "string" }] };
+    let body: any;
+    await ownModelChat(own, (async (_url: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return Response.json({ choices: [{ message: { content: "ok" } }] }); }) as unknown as typeof fetch)({
+      messages: [],
+      tools: [{ type: "function", function: { name: "t", description: "Does it.", parameters: { type: "object", properties: { a: { type: "object", properties: { v: value }, oneOf: pick }, b: value }, oneOf: pick } } }],
+    }, signal);
+    expect(body.tools[0].function).toEqual({
+      name: "t",
+      description: "Does it. Give exactly one of: a, b.",
+      parameters: { type: "object", properties: { a: { type: "object", properties: { v: value } }, b: value } },
+    });
+  });
+
+  test("reads each provider's error text", async () => {
+    for (const body of [{ error: { message: "bad key" } }, [{ error: { message: "bad key" } }], { detail: "bad key" }, { error: "bad key" }]) {
+      const chat = ownModelChat(own, (async () => Response.json(body, { status: 401 })) as unknown as typeof fetch);
+      await expect(chat({ messages: [], tools: [] }, signal)).rejects.toThrow("401: bad key");
+    }
+  });
+
+  test("lists usable models and accepts the addresses people paste", async () => {
+    let headers = new Headers();
+    const list = (baseUrl: string, data: unknown[]) => ownModelList({ baseUrl, apiKey: "k" }, (async (_url: string, init: RequestInit) => { headers = new Headers(init.headers); return Response.json({ data }); }) as unknown as typeof fetch);
+    expect(await list("https://openrouter.ai/api/v1", [{ id: "a", supported_parameters: ["tools"] }, { id: "b", supported_parameters: [] }, { id: "models/c" }])).toEqual(["a", "c"]);
+    expect(headers.get("authorization")).toBe("Bearer k");
+    await list("https://api.anthropic.com/v1", []);
+    expect(headers.get("x-api-key")).toBe("k");
+    expect(["https://api.openai.com", "https://a.b/v1/chat/completions", "http://localhost:1234/v1/", "localhost:1"].map(apiBaseUrl))
+      .toEqual(["https://api.openai.com/v1", "https://a.b/v1", "http://localhost:1234/v1", ""]);
+  });
+
+  test("a saved key is not sent to another server", async () => {
+    const seen: unknown[] = [];
+    const { agent } = runner(async () => ({ message: { role: "assistant", content: "" } }), { ownModels: async (settings) => { seen.push(settings.apiKey); return []; } });
+    agent.saveSettings({ source: "own", baseUrl: "https://api.openai.com/v1", model: "m", apiKey: "k1" });
+    await agent.ownModels({ baseUrl: "https://api.openai.com/v1" });
+    await agent.ownModels({ baseUrl: "https://evil.example/v1" });
+    expect(seen).toEqual(["k1", undefined]);
+    expect(agent.saveSettings({ source: "own", baseUrl: "https://api.deepseek.com/v1", model: "m" }).hasKey).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentTurns, appendComposerToken, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, toolLabel } from "./agent.tsx";
+import { agentTurns, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, mentionAt, toolLabel } from "./agent.tsx";
 import { translate } from "./i18n.tsx";
 import { parseInline, parseMarkdown, safeHref, type MdBlock } from "./markdown.tsx";
 
@@ -143,14 +143,14 @@ test("the composer is not a form, so the model settings form cannot be nested in
   expect(source).toContain('className="agent-settings"');
 });
 
-test("secrets vault step description and token insertion helper", () => {
+test("secrets vault step description and the @ picker", () => {
   const t = (source: string) => translate({ "en-US": {} }, "en-US", source);
   expect(describeStep({ name: "aliasmode_secrets_list", args: "{}" }, t)).toEqual({
     label: "Checked secrets vault",
     icon: "lock",
   });
-  expect(appendComposerToken("", "{{cred:x.password}}")).toBe("{{cred:x.password}}");
-  expect(appendComposerToken("Log in using", "{{cred:x.password}}")).toBe("Log in using {{cred:x.password}}");
-  expect(appendComposerToken("Log in using ", "{{cred:x.password}}")).toBe("Log in using {{cred:x.password}}");
-  expect(appendComposerToken("Keep", "   ")).toBe("Keep");
+  // "@" opens the picker only for the word at the caret, and not inside an email address.
+  expect(mentionAt("Log in with @x ma", 14)).toEqual({ start: 12, query: "x" });
+  expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });
+  expect(mentionAt("me@x.com", 8)).toBeNull();
 });
