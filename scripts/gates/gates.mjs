@@ -507,6 +507,7 @@ async function gateB(E) {
 
 // ---------- Gate C: anti-bot pages ----------
 const pacingFile = join(RUNTIMES, "gates-pacing.json");
+mkdirSync(RUNTIMES, { recursive: true });
 async function pace(site, proxy) {
   const state = existsSync(pacingFile) ? readJson(pacingFile) : {};
   const key = `${site.id}@${proxy.id}`, gap = (site.pace_s ?? 300) * 1000;
