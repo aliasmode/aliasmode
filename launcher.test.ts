@@ -5446,6 +5446,22 @@ test("a Chromium 155 profile keeps the display scale of its first open on every 
   store.close();
 });
 
+test("a scaled screen is as large as in Chrome for profiles made from Chromium 160 on", () => {
+  const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64" });
+  const screen = (identity: ReturnType<typeof buildNewProfile>["identity"], size: string, displayScale: number) => {
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", screen: size }, () => false), identity, displayScale };
+    return launcher.buildArgs(profile, 9444, "C:\\data\\profile", []).filter((arg) => /^--fingerprint-screen-(width|height)=/.test(arg)).map((arg) => Number(arg.split("=")[1]));
+  };
+  const now = { gpuCatalogue: 2 };
+  // As ScaleToEnclosingRect does in Chrome's own ui/display/win/screen_win.cc.
+  expect(screen(now, "1920x1080", 1.75)).toEqual([1098, 618]);
+  expect(screen(now, "1280x720", 1.5)).toEqual([854, 480]);
+  expect(screen(now, "1920x1080", 1.25)).toEqual([1536, 864]);
+  expect(screen(now, "1920x1080", 1.5)).toEqual([1280, 720]);
+  // An older profile does not change.
+  expect(screen({ mediaCatalogue: 2 }, "1920x1080", 1.75)).toEqual([1097, 617]);
+});
+
 test("a Chromium 155 profile keeps the processor count of its first open", async () => {
   const store = new ProfileStore(":memory:");
   const profile = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);

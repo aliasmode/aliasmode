@@ -1710,7 +1710,12 @@ export class Launcher {
   private pageScreen(profile: Profile): Profile {
     const scale = this.deviceScale(profile);
     if (scale === 1) return profile;
-    return { ...profile, screenWidth: Math.round(profile.screenWidth / scale), screenHeight: Math.round(profile.screenHeight / scale) };
+    // Chrome rounds a scaled screen up, in 32-bit floats: 1920x1080 at 1.75 is 1098x618. A profile made
+    // before Chromium 160 keeps the size it always showed.
+    const css = profile.identity?.gpuCatalogue
+      ? (pixels: number) => Math.ceil(Math.fround(pixels * Math.fround(1 / scale)))
+      : (pixels: number) => Math.round(pixels / scale);
+    return { ...profile, screenWidth: css(profile.screenWidth), screenHeight: css(profile.screenHeight) };
   }
 
   /**
