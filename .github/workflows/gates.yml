@@ -165,8 +165,8 @@ jobs:
           $dir = "$env:RUNNER_TEMP\firefox-$env:FIREFOX_VERSION"
           Invoke-WebRequest "https://ftp.mozilla.org/pub/firefox/releases/$env:FIREFOX_VERSION/win64/en-US/Firefox%20Setup%20$env:FIREFOX_VERSION.exe" -OutFile "$env:RUNNER_TEMP\ff.exe"
           7z x "$env:RUNNER_TEMP\ff.exe" "-o$dir" -y | Out-Null
-          # It must stay at this version: without an update server its updater finds nothing (no enterprise policy, a page's view stays stock's).
-          Set-Content "$dir\core\defaults\pref\no-update.js" 'pref("app.update.url", "https://127.0.0.1:9/");'
+          # It must stay at this version: without its updater it cannot install one (no enterprise policy, a page's view stays stock's).
+          Remove-Item "$dir\core\updater.exe"
           "FIREFOX_BIN=$dir\core\firefox.exe" >> $env:GITHUB_ENV
       - name: Stock Firefox (macOS)
         if: runner.os == 'macOS'

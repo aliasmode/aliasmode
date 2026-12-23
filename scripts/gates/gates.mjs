@@ -429,6 +429,10 @@ async function gateB(E) {
   const result = { status: "pass", engines: {}, blockers: [] };
   for (const engine of ["chromium", "firefox"].filter((e) => (e === "chromium" ? E.chromium : E.firefox))) {
     const runs = {};
+    if (engine === "firefox") for (const again of ["x", "y", "z"]) {
+      const run = `stock-firefox-${again}`, more = server.wait(run, 180_000), b2 = openStock("firefox", join(WORK, "B", `s-${again}`), server.url("probe.html", run));
+      runs[run] = await more; await b2.stop(); log(`B: ${run} ${runs[run] ? "ok" : "no result"}`);
+    }
     for (const pass of passes) {
       for (let i = 0; i < n; i++) {
         const id = `gates-${engine}-${i}`, run = `${engine}-${i}-${pass}`;
