@@ -960,7 +960,7 @@ export class Launcher {
   private verifiedBinaryCache?: { key: string; path: string; sha256: string };
   private binaryVerificationInFlight?: {
     key: string;
-    promise: Promise<{ key: string; path: string; sha256: string }>;
+    promise: Promise<{ path: string; sha256: string }>;
   };
   private dataRoot: string;
   private headless: boolean;
@@ -1307,7 +1307,11 @@ export class Launcher {
   }
 
   /** Hash and canonicalize the exact executable before every fresh generation. */
-  private async verifyConfiguredBinary(forceHash = false, engine: BinaryKind = "chromium"): Promise<{ path: string; sha256: string }> {
+  private async verifyConfiguredBinary(
+    forceHash = false,
+    engine: BinaryKind = "chromium",
+    readAgain = true,
+  ): Promise<{ path: string; sha256: string }> {
     const expected = this.approvedBinarySha256(engine);
     let binaryPath = engine === "firefox" ? this.firefoxBinaryPath : this.binaryPath;
     if (engine === "aliasmode") {
@@ -1342,7 +1346,7 @@ export class Launcher {
     if (!forceHash && this.verifiedBinaryCache?.key === key) return this.verifiedBinaryCache;
     if (!forceHash && this.binaryVerificationInFlight?.key === key) return this.binaryVerificationInFlight.promise;
 
-    let promise!: Promise<{ key: string; path: string; sha256: string }>;
+    let promise!: Promise<{ path: string; sha256: string }>;
     promise = sha256FileCached(path)
       .then((actual) => {
         // Detect an updater replacing the executable while it is being read.
@@ -1362,6 +1366,8 @@ export class Launcher {
         }
         const finalKey = [expected, finalPath, finalStat.dev, finalStat.ino, finalStat.size, finalStat.mtimeMs, finalStat.ctimeMs].join(":");
         if (finalPath !== path || finalKey !== key || !finalStat.isFile()) {
+          // macOS updates the ctime of a new app's unchanged executable shortly after its first starts.
+          if (readAgain) return this.verifyConfiguredBinary(true, engine, false);
           throw new Error("approved CloakBrowser binary changed while it was being verified; refusing to launch");
         }
         if (actual !== expected) {
@@ -2279,6 +2285,7 @@ export class Launcher {
       verifiedBinary = await cancel.race(earlyBinary ?? this.verifyConfiguredBinary(false, binaryKind(profile)));
     } catch (error) {
       if (error instanceof BrowserLaunchError || error instanceof LaunchCancelled) throw error;
+      this.log(`${profileId}: browser file check failed: ${error instanceof Error ? error.message : String(error)}`);
       throw new BrowserLaunchError("binary_verification");
     }
     const launchBinaryPath = verifiedBinary.path;

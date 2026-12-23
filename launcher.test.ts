@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { chromiumTextBucketArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
-import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -2630,6 +2630,27 @@ test("fresh production launches require and verify the pinned CloakBrowser SHA-2
   });
   await expect(mismatch.start("k1d0cd11")).rejects.toEqual(new BrowserLaunchError("binary_verification"));
   expect(spawns).toBe(1);
+  store.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a browser file touched during its check is read again; a replaced one is refused", async () => {
+  const root = join(tmpdir(), `kernel-touch-${crypto.randomUUID()}`);
+  mkdirSync(root, { recursive: true });
+  const binary = join(root, "chrome.exe");
+  writeFileSync(binary, "approved kernel");
+  const approved = createHash("sha256").update("approved kernel").digest("hex");
+  const store = new ProfileStore(":memory:");
+  const verify = () => (new ProductionLauncher({ store, binaryPath: binary, expectedBinarySha256: approved }) as any)
+    .verifyConfiguredBinary(true) as Promise<{ sha256: string }>;
+
+  const touched = verify();
+  utimesSync(binary, new Date(1_000), new Date(1_000));
+  expect((await touched).sha256).toBe(approved);
+
+  const replaced = verify();
+  writeFileSync(binary, "another kernel!");
+  await expect(replaced).rejects.toThrow();
   store.close();
   rmSync(root, { recursive: true, force: true });
 });
