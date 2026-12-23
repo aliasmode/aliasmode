@@ -474,13 +474,17 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
 const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
- * Noto Color Emoji is the first family of Linux's stock emoji list (font.name-list.emoji), and the
- * engine shows a family only when the font list names it, so a Linux profile on a Linux computer
- * drew emoji in Twemoji Mozilla while that computer's stock Firefox draws them in Noto Color Emoji.
- * The Linux font pack has no such font, so on another OS the name stays out: a listed font that
- * never loads is a tell.
+ * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
+ * when the font list names it, and the computer draws the generic families, the stock emoji list
+ * (Noto Color Emoji first) and Arial, Courier New and Times New Roman (fontconfig's aliases) in
+ * these. Without the names a page saw a `serif` that no font it could name draws, and emoji came
+ * from Twemoji Mozilla. A family this computer does not have stays absent, as in stock Firefox.
+ * The Linux font pack has none of them, so on another OS these names stay out.
  */
-const OWN_OS_EMOJI_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Noto Color Emoji"] };
+const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
+  linux: ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
+    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman"],
+};
 
 /**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
@@ -493,7 +497,7 @@ function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: 
   const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
   const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
     && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_EMOJI_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
