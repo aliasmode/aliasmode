@@ -196,10 +196,8 @@ jobs:
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh run download 51339664211 -R aliasmode/aliasmode-firefox -n AliasModeBuilds-windows-x86_64 -D "$env:RUNNER_TEMP\ffb"
+          gh run download 51388351741 -R aliasmode/aliasmode-firefox -n AliasModeBuilds-windows-x86_64 -D "$env:RUNNER_TEMP\ffb"
           7z x (Get-ChildItem "$env:RUNNER_TEMP\ffb\*.zip")[0].FullName "-o$env:RUNNER_TEMP\ffx" -y | Select-Object -Last 1
-          curl.exe -fsSL -o "$env:RUNNER_TEMP\CamoufoxWindow.sys.mjs" https://raw.githubusercontent.com/aliasmode/aliasmode-firefox/b2e471b7e5309db66b18bb2fc9e4916ec3c5f671/browser/additions/browser/modules/CamoufoxWindow.sys.mjs
-          python scripts/gates/omni.py (Get-ChildItem "$env:RUNNER_TEMP\ffx\*" -Recurse -Filter omni.ja | Where-Object { $_.Directory.Name -eq "browser" })[0].FullName "$env:RUNNER_TEMP\CamoufoxWindow.sys.mjs"
           $exe = (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter aliasmode.exe)[0].FullName.Replace("\", "/")
           "FF_UNDER_TEST=$exe" >> $env:GITHUB_ENV
       - name: Gates
