@@ -155,12 +155,6 @@ async function main() {
     out['canvas.simpleRects.toDataURL'] = await sha(s.toDataURL());
     const t = document.createElement('canvas'); t.width = 240; t.height = 140; const tc = t.getContext('2d'); drawText(tc);
     out['canvas.textOnly.getImageData'] = await sha(tc.getImageData(0, 0, 240, 140).data);
-    const perFont = async () => { const r = {}; for (const f of ['Arial', 'Times New Roman', 'Segoe UI', 'Calibri', 'Courier New', 'system-ui']) {
-      const k = document.createElement('canvas'); k.width = 240; k.height = 24; const kc = k.getContext('2d'); kc.font = `16px "${f}"`; kc.fillText('Hamburgefonstiv 0123 \u00e9\u00df', 4, 18); r[f] = [await sha(kc.getImageData(0, 0, 240, 24).data), kc.measureText('Hamburgefonstiv 0123 \u00e9\u00df').width]; } return r; };
-    out['dbg.text'] = await perFont(); out['dbg.vis'] = [document.visibilityState, document.hasFocus()];
-    const t0 = performance.now(); const dv = await Promise.race([navigator.mediaDevices.enumerateDevices().then(d => d.map(x => x.kind)), new Promise(r => setTimeout(() => r('timeout'), 4000))]);
-    out['dbg.devices'] = [dv, Math.round(performance.now() - t0)]; out['dbg.textLate'] = await perFont(); out['dbg.at'] = Math.round(performance.now());
-    { const k = document.createElement('canvas'); k.width = 240; k.height = 24; const kc = k.getContext('2d'); kc.font = '16px "Courier New"'; kc.fillText('Hamburgefonstiv 0123 \u00e9\u00df', 4, 18); out['dbg.courier'] = k.toDataURL(); }
     const e = document.createElement('canvas'); e.width = 60; e.height = 60; const ec = e.getContext('2d'); ec.font = '40px sans-serif'; ec.fillText('\u{1F600}', 5, 45);
     out['canvas.emoji.getImageData'] = await sha(ec.getImageData(0, 0, 60, 60).data);
     out['canvas.scene.robust'] = await robust(ctx.getImageData(0, 0, 300, 150).data, 300, 150);
@@ -192,8 +186,6 @@ async function main() {
   });
   await step('fonts', async () => {
     const f = fontDetect(); out['fonts.detected'] = f.found; out['fonts.count'] = f.found.length; out['fonts.hash'] = await sha(f.found.join(','));
-    out['dbg.widths'] = f.widths;
-    await new Promise(r => setTimeout(r, 11000)); const f2 = fontDetect(); out['dbg.widthsLate'] = f2.widths; out['dbg.countLate'] = f2.found.length;
     out['fonts.widthsHash'] = await sha(JSON.stringify(f.widths)); out['fonts.baseWidths'] = f.base;
     out['fonts.localFontFace'] = await localFontFaces();
   }, 60000);
@@ -202,7 +194,7 @@ async function main() {
     const gl = c.getContext('webgl', { preserveDrawingBuffer: true });
     if (!gl) { out['webgl'] = 'none'; return; }
     await glInfo(gl, 'webgl', out, c);
-  }, 40000);
+  });
   await step('webgl2', async () => {
     const c = document.createElement('canvas'); c.width = 256; c.height = 128;
     const gl = c.getContext('webgl2', { preserveDrawingBuffer: true });
