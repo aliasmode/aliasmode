@@ -397,7 +397,7 @@ fn tile_windows(window: tauri::WebviewWindow, pids: Vec<u32>) {
         };
         // SAFETY: plain Win32 calls on this app's own window and a sized struct.
         unsafe {
-            let monitor = MonitorFromWindow(app, MONITOR_DEFAULTTONEAREST);
+            let monitor = MonitorFromWindow(HWND(app.0), MONITOR_DEFAULTTONEAREST);
             if !GetMonitorInfoW(monitor, &mut info).as_bool() {
                 return;
             }
