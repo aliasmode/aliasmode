@@ -6390,7 +6390,9 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
 
   const windows = await launch("win32", "windows", true);
   expect(windows.args).toContain("--fingerprint-gpu-host");
-  for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).toContain(arg);
+  // As stock Chrome there: WebGL on the Basic Render Driver, with Chrome's blocklist for the rest.
+  for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).not.toContain(arg);
+  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
   expect(windows.args.filter((arg) => arg.startsWith("--text-"))).toEqual(chromiumTextBucketArgs(textBucket(windows.seed, "windows")));
   expect(windows.env?.FONTCONFIG_FILE).toBeUndefined();
 
@@ -6402,7 +6404,6 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
     expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials");
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
-    expect(other.args).not.toContain("--disable-gpu-rasterization");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
 });

@@ -488,7 +488,8 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   };
   // Named on a Linux computer, which draws its generic families, emoji and metric aliases in them.
   const linuxOwn = ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
-    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman"];
+    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"];
   for (const [platform, kept] of Object.entries(core)) {
     if (platform === "Win32") continue;
     const stock = stocked(1, platform).firefox!.config.fonts as string[];

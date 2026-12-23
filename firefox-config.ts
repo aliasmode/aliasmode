@@ -527,11 +527,14 @@ const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Aria
  * (Noto Color Emoji first) and Arial, Courier New and Times New Roman (fontconfig's aliases) in
  * these. Without the names a page saw a `serif` that no font it could name draws, and emoji came
  * from Twemoji Mozilla. A family this computer does not have stays absent, as in stock Firefox.
+ * The last seven are the interface fonts of Ubuntu and GNOME desktops: `font: caption`, buttons and
+ * `system-ui` read the desktop's font, and a listed one draws where a page names it.
  * The Linux font pack has none of them, so on another OS these names stay out.
  */
 const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
   linux: ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
-    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman"],
+    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"],
 };
 
 /**

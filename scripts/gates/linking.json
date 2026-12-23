@@ -1,9 +1,14 @@
 {
-  "_notes": "Gate B. Each mustDiffer signal is a page-readable value derived from the device that sites hash; it must take a different value in each of 3 profiles on one computer and keep its value when a profile reopens. Keys are probe.js/scene.js/worker.js output names (xprofile/).",
-  "mustDiffer": [
-    "canvas.toDataURL", "canvas.getImageData", "canvas.textOnly.getImageData", "canvas.emoji.getImageData",
-    "webgl.readPixels", "webgl.toDataURL", "audio.offlineHash", "audio.biquadHash",
-    "text.domRect", "text.measureText", "text.emojiRect", "fonts.widthsHash",
-    "w.canvas.getImageData", "w.webgl.readPixels"
-  ]
+  "_notes": "Gate B: three profiles on one computer, each opened twice, and one stock start. mustDiffer: values that differ between real computers; each profile needs its own and keeps it when it reopens. asStock: values that are the same on every computer with this system, browser and fonts; a profile must show stock's. On a computer that draws in software every stock browser draws and sounds alike: there a profile must show stock's value for both lists, except where the profile's own text setting shows (textDrawn). perLaunch: stock changes these at every start. Keys are probe.js/scene.js/worker.js output names (xprofile/).",
+  "chromium": {
+    "mustDiffer": ["canvas.toDataURL", "canvas.getImageData", "canvas.textOnly.getImageData", "webgl.readPixels", "webgl.toDataURL", "audio.offlineHash", "audio.biquadHash", "w.canvas.getImageData", "w.webgl.readPixels"],
+    "asStock": ["canvas.emoji.getImageData", "canvas.simpleRects.getImageData", "text.domRect", "text.measureText", "text.emojiRect"],
+    "perLaunch": []
+  },
+  "firefox": {
+    "mustDiffer": ["canvas.toDataURL", "canvas.getImageData", "canvas.textOnly.getImageData", "canvas.emoji.getImageData", "webgl.readPixels", "webgl.toDataURL", "w.canvas.getImageData", "w.webgl.readPixels"],
+    "asStock": ["canvas.simpleRects.getImageData", "audio.offlineHash", "audio.biquadHash", "text.domRect", "text.measureText", "text.emojiRect"],
+    "perLaunch": ["canvas.toDataURL", "webgl.toDataURL"]
+  },
+  "textDrawn": ["canvas.toDataURL", "canvas.getImageData", "canvas.textOnly.getImageData", "canvas.emoji.getImageData", "w.canvas.getImageData", "text.measureText"]
 }

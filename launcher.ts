@@ -1612,12 +1612,9 @@ export class Launcher {
     // Chrome blocks WebGL on a Windows computer with no graphics card, and in most remote desktop
     // sessions. Chromium 155 then shows no card at all. With the blocklist ignored, it shows the
     // card that the profile seed selects, with WebGL 2 and WebGPU to match.
-    if (this.hostPlatform === "win32" && profile.chromiumRuntime) args.push("--ignore-gpu-blocklist");
-    // On the Basic Render Driver stock Chrome has WebGL but draws 2D canvas on the CPU; without the
-    // blocklist the engine would draw it on the GPU, with other pixels (measured 2026-12-11).
-    if (this.hostPlatform === "win32" && profile.chromiumRuntime && softwareHost) {
-      args.push("--disable-accelerated-2d-canvas", "--disable-gpu-rasterization");
-    }
+    // A profile that shows this computer's software drawing keeps the blocklist, as stock Chrome does:
+    // no WebGPU adapter, no WebGL timer, no context for a page that refuses slow drawing.
+    if (this.hostPlatform === "win32" && profile.chromiumRuntime && !softwareHost) args.push("--ignore-gpu-blocklist");
     // Chromium 155 draws pages at this scale. Without it, Windows stretches pages drawn at 100%
     // on a 125% or 150% display and they look blurry. A build without the host-scale patch
     // still draws at the profile's 100%, so it gets 1.
@@ -1699,9 +1696,10 @@ export class Launcher {
     const disableFeatures = "--disable-features=";
     if (profile.chromiumRuntime) {
       const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials"];
-      // Stock Chrome on a Linux computer that draws in software has no WebGL: it no longer falls back
-      // to SwiftShader for pages. The engine keeps that fallback unless this feature is off.
-      if (softwareHost && this.hostPlatform === "linux") features.push("AllowSwiftShaderFallback");
+      // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
+      // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
+      // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
+      if (softwareHost) features.push("AllowSwiftShaderFallback");
       for (const arg of forwardedArgs) if (arg.startsWith(disableFeatures)) features.push(arg.slice(disableFeatures.length));
       args.push(`${disableFeatures}${features.join(",")}`);
       // A Google web login also signs Chromium 155 itself in (Dice). The build has no OAuth client,
