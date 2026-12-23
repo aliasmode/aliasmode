@@ -68,11 +68,11 @@ Tokens created by `remote-mcp create` are returned once — store them only in s
 
 ## 2. Loopback Local API (`http://127.0.0.1:50400`)
 
-Unauthenticated loopback-only AdsPower-compatible REST API. **Never** expose `127.0.0.1:50400` over a reverse proxy, port forward, or tunnel.
+Loopback-only AdsPower-compatible REST API. It needs no key unless **Require a key** is on (Settings > Developer); then send `Authorization: Bearer <key>` with every request. **Never** expose `127.0.0.1:50400` over a reverse proxy, port forward, or tunnel.
 
 ### Envelope & method rules
 
-- Every response returns HTTP `200` with `{ "code": 0 | -1, "msg": "...", "data": ... }`. Always check `code === 0`.
+- A missing or wrong key returns HTTP `401`. Every other response returns HTTP `200` with `{ "code": 0 | -1, "msg": "...", "data": ... }`. Always check `code === 0`.
 - Browser routes ignore HTTP method; group and user routes require the documented method (`GET` or `POST`).
 
 ### Endpoints

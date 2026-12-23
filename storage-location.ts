@@ -145,6 +145,7 @@ export const DATA_MIGRATION_ENTRIES = [
   "pending-sync.sqlite-wal",
   "pending-sync.sqlite-shm",
   "pending-sync.key",
+  "local-api-key.json",
   "browser",
   "inbox",
   "reports",

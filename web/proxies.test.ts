@@ -12,6 +12,7 @@ import {
   carryProxyChecks,
   filterProxyRows,
   mergeProxyCheckResult,
+  newExitText,
   proxyAddress,
   proxyCheckTarget,
   proxyFilterCounts,
@@ -320,4 +321,10 @@ test("the Proxies item counts a failed proxy once for all the profiles that shar
   expect(proxyProblemCount(profiles, health)).toBe(4);
   expect(proxyProblemCount(profiles, {})).toBe(2);
   expect(proxyProblemCount([], health)).toBe(0);
+});
+
+test("Change IP on a proxy the app cannot check says only that the link was opened", () => {
+  const row = { key: "r", proxy: "https://proxy.example:8443", status: "unsupported" as const, profiles: [] };
+  expect(newExitText(row as any, t)).toEqual({ text: "The link was opened." });
+  expect(newExitText({ ...row, status: "failed" } as any, t).problems).toBe(true);
 });

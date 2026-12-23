@@ -3,6 +3,7 @@ import { checkProxy, type ProxyCheckOptions, type ProxyCheckResult } from "./pro
 import { fetchDirectEgress, type EgressInfo } from "./egress.ts";
 import { normalizeProxySpec, parseProxySpec, proxyHostPort, proxyIdentityKey } from "./proxy.ts";
 import { parseProxyReplacementCsv } from "./proxy-replacements.ts";
+import { proxyId } from "./proxy-pool.ts";
 import type { ProxySpec } from "./types.ts";
 import type { ProxyCheckView, ProxyPreviewInput, ProxyProgressEvent, ProxyReplacementView, ProxyScope, SavedProxyCheck } from "./proxy-tools-types.ts";
 
@@ -141,7 +142,7 @@ export async function checkProfileProxies(
     /** A result that needs no new check: the kept one for the list, a recent one for a background check. */
     known?: (proxy: ProxySpec) => SavedProxyCheck | undefined;
     /** Called with each new result. */
-    onResult?: (proxy: ProxySpec, row: ProxyCheckView) => void;
+    onResult?: (proxy: ProxySpec, row: ProxyCheckView, result: ProxyCheckResult) => void;
   } = {},
 ): Promise<void> {
   const unique = new Map<string, { proxy: ProxySpec; row: ProxyCheckView; known?: boolean }>();
@@ -156,7 +157,7 @@ export async function checkProfileProxies(
     const key = proxyIdentityKey(profile.proxy);
     const group = unique.get(key);
     if (group) group.row.profiles.push(ref);
-    else unique.set(key, { proxy: profile.proxy, row: { ...base, status: profile.proxy.type === "https" ? "unsupported" : deps.listOnly ? "unchecked" : "unavailable" } });
+    else unique.set(key, { proxy: profile.proxy, row: { ...base, proxyId: proxyId(profile.proxy), status: profile.proxy.type === "https" ? "unsupported" : deps.listOnly ? "unchecked" : "unavailable" } });
   }
   const shared = profiles.length - excluded.length - unique.size;
   for (const extra of deps.extra ?? []) {
@@ -164,7 +165,7 @@ export async function checkProfileProxies(
     // A profile that uses the same proxy already has the row.
     if (unique.has(key)) continue;
     unique.set(key, { proxy: extra.proxy, row: {
-      key: extra.key, proxy: `${extra.proxy.type}://${proxyHostPort(extra.proxy)}`, profiles: [], pool: true, checkedAt: Date.now(),
+      key: extra.key, proxyId: proxyId(extra.proxy), proxy: `${extra.proxy.type}://${proxyHostPort(extra.proxy)}`, profiles: [], pool: true, checkedAt: Date.now(),
       status: extra.proxy.type === "https" ? "unsupported" : deps.listOnly ? "unchecked" : "unavailable",
     } });
   }
@@ -192,7 +193,7 @@ export async function checkProfileProxies(
         try {
           const result = await (deps.check ?? checkProxy)(item.proxy, { direct });
           item.row = { ...item.row, status: result.status, reason: result.reason, ip: result.ip, country: result.country, checkedAt: Date.now() };
-          deps.onResult?.(item.proxy, item.row);
+          deps.onResult?.(item.proxy, item.row, result);
         } catch { item.row = { ...item.row, status: "unavailable", reason: "check_unavailable", checkedAt: Date.now() }; }
       }
       send({ type: "check", row: item.row });
