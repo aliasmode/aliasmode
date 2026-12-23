@@ -101,6 +101,10 @@ function chromiumBuild(platform: NodeJS.Platform, arch: string): typeof WINDOWS_
   return platform === "linux" ? LINUX_BUILD : WINDOWS_BUILD;
 }
 const BUILD = chromiumBuild(process.platform, process.arch);
+/** This system's pinned AliasMode Chromium version, e.g. "159.0.8154.34". CI reads it. */
+export const ALIASMODE_CHROMIUM_VERSION = BUILD.version;
+/** The folder under the runtimes root that holds this system's pinned build. CI reads it. */
+export const ALIASMODE_CHROMIUM_RUNTIME_DIR = BUILD.dir;
 export const ALIASMODE_CHROMIUM_ARCHIVE_URL = BUILD.url;
 export const ALIASMODE_CHROMIUM_ARCHIVE_SHA256 = BUILD.archiveSha256;
 export const ALIASMODE_CHROMIUM_EXECUTABLE_SHA256 = BUILD.executableSha256;
