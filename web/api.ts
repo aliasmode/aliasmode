@@ -662,7 +662,8 @@ export const restoreParkedSession = (id: string) =>
 export const importInbox = () => post("/ui/api/import");
 
 // ---- Extensions registry ----------------------------------------------------
-export interface Extension { id: string; name: string; engine: "chromium" | "firefox"; }
+/** `controlsProxy`: asks for the proxy permission. `onProxy`: a profile with a proxy on this computer uses it. */
+export interface Extension { id: string; name: string; engine: "chromium" | "firefox"; controlsProxy?: boolean; onProxy?: boolean; }
 /** Firefox add-on IDs are `name@domain` or `{uuid}`; Chrome IDs never contain `@` or braces. */
 export const extensionEngine = (id: string): Extension["engine"] => /@|^\{.*\}$/.test(id) ? "firefox" : "chromium";
 export async function fetchExtensions(): Promise<Extension[]> {

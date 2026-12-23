@@ -343,3 +343,20 @@ test("Cloud: a check alone is enough for the health view to name the profile", a
   const health = await (await handleUiRequest(new Request("http://localhost/ui/api/proxy-health"), launcher, store, null, options))!.json();
   expect(health.profiles).toMatchObject({ p1: { status: "failed", reason: "timeout" } });
 });
+
+test("a check that finds another exit country marks the proxy and its profiles until the warning is dismissed", async () => {
+  const { store, request, options, launcher } = setup();
+  let country = "US", ip = "203.0.113.1";
+  options.proxyCheck = async () => ({ status: "working", attempts: 3, successes: 3, ip, country, rotating: false });
+  const health = async () => (await handleUiRequest(new Request("http://localhost/ui/api/proxy-health"), launcher, store, null, options))!.json();
+  const [row] = rowsOf(await events(await request("check", { scope: { all: true } })));
+  expect((await health()).marks).toEqual({});
+  country = "DE"; ip = "203.0.113.2";
+  await events(await request("check", { scope: { all: true } }));
+  const marked = await health();
+  expect(marked.marks).toEqual({ [row!.proxyId!]: { moved: { from: "US", to: "DE" } } });
+  expect(marked.marked).toEqual({ p1: row!.proxyId, p2: row!.proxyId });
+  expect((await request("dismiss-country", {})).status).toBe(400);
+  expect((await request("dismiss-country", { proxyId: row!.proxyId })).status).toBe(200);
+  expect((await health()).marks).toEqual({});
+});

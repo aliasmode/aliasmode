@@ -34,7 +34,8 @@ import type { StatePaths } from "./paths.ts";
 import type { ChromiumRuntime, FingerprintVerdict, Profile, CookieRecord, ProxySpec } from "./types.ts";
 import { checkProxy as runProxyCheck, type ProxyCheckResult } from "./proxy-check.ts";
 import { handleProxyToolsRequest } from "./proxy-tools.ts";
-import { proxyHealth } from "./proxy-pool.ts";
+import { handleProxyMarkRequest } from "./proxy-marks.ts";
+import { proxyHealth, proxyId } from "./proxy-pool.ts";
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
@@ -54,7 +55,7 @@ import {
   installFirefoxAddon,
   installWebStoreExtension,
   isAmoSource,
-  isFirefoxAddonId,
+  extensionControlsProxy, isFirefoxAddonId,
   parseAmoSlug,
   parseWebStoreExtensionId,
   removeExtensionFiles,
@@ -1131,6 +1132,7 @@ export async function handleUiRequest(
     }
     try {
       const result = await (options.proxyCheck ?? runProxyCheck)(proxy);
+      store.noteProxyExit(proxyId(proxy), result);
       return noStoreJson({ ok: true, ...proxyCheckView(result) });
     } catch {
       return noStoreJson({ ok: false, error: "Proxy check failed" }, 500);
@@ -1685,7 +1687,7 @@ export async function handleUiRequest(
 
   // Which profiles have a proxy that failed its last check: saved results only, so this is cheap to ask often.
   if (pathname === "/ui/api/proxy-health" && req.method === "GET") {
-    if (remote) return noStoreJson({ ok: true, profiles: {}, saved: 0 });
+    if (remote) return noStoreJson({ ok: true, profiles: {}, saved: 0, marks: {}, marked: {} });
     return noStoreJson(proxyHealth(store, !!options.cloudBrowser));
   }
 
@@ -1694,6 +1696,8 @@ export async function handleUiRequest(
     if (req.method !== "POST") return noStoreJson({ ok: false, error: "POST is required" }, 405);
     const rejected = rejectUntrustedJsonMutation(req);
     if (rejected) return rejected;
+    const marked = await handleProxyMarkRequest(req, store);
+    if (marked) return marked;
     if (options.cloudBrowser && !options.cloudConnection) return noStoreJson({ ok: false, error: "Cloud connection is unavailable" }, 503);
     return handleProxyToolsRequest(req, store, launcher, options);
   }
@@ -2387,9 +2391,15 @@ export async function handleUiRequest(
 
   // --- Extensions registry (upload / list / delete) ---
   if (pathname === "/ui/api/extensions" && req.method === "GET") {
+    const proxied = store.listProfiles().filter((profile) => profile.proxy);
     return Response.json({
       ok: true,
-      extensions: store.listExtensions().map((e) => ({ id: e.id, name: e.name, engine: isFirefoxAddonId(e.id) ? "firefox" : "chromium" })),
+      extensions: await Promise.all(store.listExtensions().map(async (e) => ({
+        id: e.id, name: e.name, engine: isFirefoxAddonId(e.id) ? "firefox" : "chromium",
+        ...(await extensionControlsProxy(e.loadDir)
+          ? { controlsProxy: true, onProxy: proxied.some((profile) => profile.extensions?.includes(e.id)) }
+          : {}),
+      }))),
     });
   }
 

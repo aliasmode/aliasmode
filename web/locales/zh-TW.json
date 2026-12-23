@@ -1556,5 +1556,9 @@
   "Actions not repeated: {count}": "未能重複的操作：{count} 個",
   "Start": "開始",
   "Arrange windows": "排列視窗",
-  "Arrange windows side by side": "並排排列視窗"
+  "Arrange windows side by side": "並排排列視窗",
+  "The exit country changed from {from} to {to}.": "出口國家/地區已從 {from} 變為 {to}。",
+  "Country changed: {change}": "國家/地區已變更：{change}",
+  "The warning could not be dismissed. Try again.": "無法關閉該警告。請重試。",
+  "This extension can send traffic around the profile's proxy.": "此擴充功能可以繞過設定檔的代理傳送流量。"
 }

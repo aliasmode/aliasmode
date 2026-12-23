@@ -54,7 +54,11 @@ export function savedProxyViews(store: ProfileStore): SavedProxyView[] {
 export function proxyHealth(store: ProfileStore, cloud: boolean): ProxyHealth {
   const saved = store.listProxyChecks();
   const profiles: ProxyHealth["profiles"] = {};
+  const marks: ProxyHealth["marks"] = {};
+  for (const [id, moved] of store.listProxyCountryChanges()) marks[id] = { moved };
+  const marked: ProxyHealth["marked"] = {};
   const note = (profileId: string, id: string | undefined) => {
+    if (id && marks[id]) marked[profileId] = id;
     const check = id ? saved.get(id) : undefined;
     if (!id || !check || check.status === "working") return;
     profiles[profileId] = { status: check.status, ...(check.reason ? { reason: check.reason } : {}), proxy: id.slice(0, 12), checkedAt: check.checkedAt };
@@ -62,5 +66,5 @@ export function proxyHealth(store: ProfileStore, cloud: boolean): ProxyHealth {
   // Cloud: the proxies as Cloud listed them last. Local: the profiles on this computer, which are always current.
   if (cloud) for (const [profileId, id] of store.listProxyCheckProfiles()) note(profileId, id);
   else for (const [profileId, profile] of store.listRosterFields()) note(profileId, profile.proxy && !profile.proxyError ? proxyId(profile.proxy) : undefined);
-  return { ok: true, profiles, saved: store.countPoolProxies() };
+  return { ok: true, profiles, saved: store.countPoolProxies(), marks, marked };
 }

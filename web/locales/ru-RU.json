@@ -1556,5 +1556,9 @@
   "Actions not repeated: {count}": "Не удалось повторить действий: {count}",
   "Start": "Начать",
   "Arrange windows": "Разместить окна рядом",
-  "Arrange windows side by side": "Разместить окна рядом друг с другом"
+  "Arrange windows side by side": "Разместить окна рядом друг с другом",
+  "The exit country changed from {from} to {to}.": "Страна выхода изменилась: была {from}, стала {to}.",
+  "Country changed: {change}": "Страна изменилась: {change}",
+  "The warning could not be dismissed. Try again.": "Не удалось скрыть предупреждение. Попробуйте ещё раз.",
+  "This extension can send traffic around the profile's proxy.": "Это расширение может отправлять трафик в обход прокси профиля."
 }

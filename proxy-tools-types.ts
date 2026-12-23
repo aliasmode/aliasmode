@@ -60,11 +60,22 @@ export interface ProxyHealth {
   profiles: Record<string, { status: "failed" | "unstable"; reason?: string; proxy: string; checkedAt: number }>;
   /** Saved proxies that no profile uses. */
   saved: number;
+  /** What to show on a proxy, by proxy ID. */
+  marks: Record<string, ProxyMark>;
+  /** The profiles on a proxy that has a mark, and that proxy's ID. */
+  marked: Record<string, string>;
+}
+
+export interface ProxyMark {
+  /** The exit country changed and the warning was not dismissed. */
+  moved?: { from: string; to: string };
 }
 
 export interface ProxyCheckView {
   key: string;
   proxy: string | null;
+  /** Names the proxy without its address or login, the same in every listing. */
+  proxyId?: string;
   profiles: Array<{ id: string; name: string; group: string }>;
   /** A saved proxy that no profile uses. Its key stays the same between listings. */
   pool?: boolean;

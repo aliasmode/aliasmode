@@ -6,6 +6,7 @@ import { readPref, writePref } from "./shell-prefs.ts";
 import type {
   ProxyCheckView,
   ProxyHealth,
+  ProxyMark,
   ProxyPreview,
   ProxyPreviewInput,
   ProxyProgressEvent,
@@ -329,6 +330,17 @@ function Pager({ page, pages, total, onPage }: { page: number; pages: number; to
   </div>;
 }
 
+/** The exit country of a proxy changed. It stays until the user dismisses it or the old country returns. */
+export function ProxyMoved({ moved, onDismiss, onOpen }: { moved: NonNullable<ProxyMark["moved"]>; onDismiss: () => void; onOpen?: () => void }) {
+  const { t } = useTranslation();
+  const title = t("The exit country changed from {from} to {to}.", moved);
+  const text = `${moved.from} → ${moved.to}`;
+  return <span className="proxy-moved" title={title}>
+    {onOpen ? <button type="button" aria-label={title} onClick={onOpen}>{text}</button> : <span>{t("Country changed: {change}", { change: text })}</span>}
+    <button type="button" className="proxy-moved-close" title={t("Dismiss")} aria-label={t("Dismiss")} onClick={onDismiss}>×</button>
+  </span>;
+}
+
 /** The profiles on one proxy: the first by name, and the rest on demand. */
 function ProxyProfiles({ profiles }: { profiles: ProxyCheckView["profiles"] }) {
   const { t } = useTranslation();
@@ -345,8 +357,10 @@ function ProxyProfiles({ profiles }: { profiles: ProxyCheckView["profiles"] }) {
   </details>;
 }
 
-export function ProxiesPage({ groups, folders = [], onChanged, active, profilesWithoutProxy = 0, store, replacementOffer, onChecked, refreshKey = 0, request }: {
+export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, active, profilesWithoutProxy = 0, store, replacementOffer, onChecked, refreshKey = 0, request }: {
   groups: string[];
+  /** What to show on each proxy, by proxy ID. */
+  marks?: ProxyHealth["marks"];
   folders?: FolderInfo[];
   onChanged: () => Promise<void>;
   active: boolean;
@@ -536,6 +550,13 @@ export function ProxiesPage({ groups, folders = [], onChanged, active, profilesW
     finally { finish(current); }
   };
 
+  const dismissMoved = async (id: string) => {
+    try {
+      if (!(await proxyRequest("dismiss-country", { proxyId: id })).ok) throw new Error();
+      onChecked?.();
+    } catch { setError(t("The warning could not be dismissed. Try again.")); }
+  };
+
   const chooseFilter = (next: ProxyFilter) => { setFilter(next); setPage(0); setNotice(null); };
   const toggleRow = (id: string, on: boolean) => setSelected((ids) => { const next = new Set(ids); if (on) next.add(id); else next.delete(id); return next; });
   const toggleShown = (on: boolean) => setSelected((ids) => {
@@ -687,13 +708,15 @@ export function ProxiesPage({ groups, folders = [], onChanged, active, profilesW
           const pending = row.pool ? checking.has(row.key) : row.profiles.some((profile) => checking.has(profile.id));
           const address = row.proxy ? proxyAddress(row.proxy) : null;
           const checked = !pending && ["working", "failed", "unstable", "unavailable"].includes(row.status);
+          const mark = row.proxyId ? marks[row.proxyId] : undefined;
           return <tr key={id} className={picked ? "is-selected" : undefined}>
             <td className="tools-checkbox"><input type="checkbox" checked={picked} aria-label={t("Select {proxy}", { proxy: address?.address ?? row.profiles[0]?.name ?? id })}
               onChange={(event) => toggleRow(id, event.target.checked)} /></td>
             <td>{address ? <span className="proxy-addr">{address.type && <span className="proxy-type">{address.type}</span>}<span className="tools-mono">{address.address}</span></span>
               : <span className="proxy-none">{t("No proxy assigned")}</span>}</td>
             <td>{pending ? <span className="tools-status checking"><span className="proxy-spinner" aria-hidden="true" />{t("Checking…")}</span>
-              : <><span className={`tools-status ${row.status}`}>{getCheckLabel(t, row.status)}</span>{row.reason && <small>{getReasonLabel(t, row.reason)}</small>}</>}</td>
+              : <><span className={`tools-status ${row.status}`}>{getCheckLabel(t, row.status)}</span>{row.reason && <small>{getReasonLabel(t, row.reason)}</small>}</>}
+              {mark?.moved && <small><ProxyMoved moved={mark.moved} onDismiss={() => void dismissMoved(row.proxyId!)} /></small>}</td>
             <td>{row.ip ? <span className="proxy-exit"><span className="tools-mono">{row.ip}</span>{row.country && <span className="proxy-country">{row.country}</span>}</span> : <span className="proxy-none">—</span>}</td>
             <td>{row.pool ? <span className="proxy-spare">{t("Not in use")}</span> : <ProxyProfiles profiles={row.profiles} />}</td>
             <td className="proxy-when">{checked ? new Date(row.checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "—"}</td>

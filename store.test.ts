@@ -729,3 +729,29 @@ test("a note is stored, kept by other edits and removed by an empty one", () => 
   expect(store.getProfile(made.id)!.notes).toBe("");
   store.close();
 });
+
+test("a proxy's exit country change is kept until it is dismissed or the old country returns", () => {
+  const store = new ProfileStore(":memory:");
+  const note = (country: string | undefined, ip: string, rotating?: boolean) => {
+    store.noteProxyExit("p", { country, ip, rotating });
+    return store.listProxyCountryChanges().get("p");
+  };
+  expect(note("US", "203.0.113.1")).toBeUndefined();
+  // The same address is the same exit, whatever country another lookup service names.
+  expect(note("CA", "203.0.113.1")).toBeUndefined();
+  expect(note(undefined, "203.0.113.2")).toBeUndefined();
+  expect(note("de", "203.0.113.3")).toEqual({ from: "US", to: "DE" });
+  expect(note("FR", "203.0.113.4")).toEqual({ from: "US", to: "FR" });
+  expect(note("US", "203.0.113.5")).toBeUndefined();
+  note("DE", "203.0.113.6");
+  store.dismissProxyCountryChange("p");
+  expect(note("DE", "203.0.113.7")).toBeUndefined();
+  expect(note("US", "203.0.113.8")).toEqual({ from: "DE", to: "US" });
+  // A rotating proxy does not warn, also at a later lookup that says nothing about rotation.
+  expect(note("FR", "203.0.113.9", true)).toBeUndefined();
+  expect(note("GB", "203.0.113.10")).toBeUndefined();
+  expect(note("US", "203.0.113.11", false)).toEqual({ from: "GB", to: "US" });
+  store.keepProxyChecks(new Set());
+  expect(store.listProxyCountryChanges().size).toBe(0);
+  store.close();
+});
