@@ -326,8 +326,9 @@ export async function changeProxyIp(
   return checked;
 }
 
-/** What to say after Change IP. A check that found no exit says so. */
+/** What to say after Change IP. A check that found no exit says so, unless the app cannot check this proxy. */
 export function newExitText(row: ProxyCheckView | undefined, t: (key: string, values?: Record<string, string | number>) => string): { text: string; problems?: boolean } {
+  if (row?.status === "unsupported") return { text: t("The link was opened.") };
   return row?.ip
     ? { text: t("New exit: {exit}", { exit: row.country ? `${row.ip} (${row.country})` : row.ip }) }
     : { text: t("The link was opened, but the proxy did not answer the check. Check it again."), problems: true };

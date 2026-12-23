@@ -393,10 +393,84 @@ test("Change IP calls the saved link once, and no answer but the editor quotes i
     const gone = await request("change-ip", { proxyId: id });
     expect(gone.status).toBe(502);
     expect(await gone.text()).not.toContain("secret-token");
-    // A list keeps the link, and saving an empty one removes it.
-    store.keepProxyChecks(new Set());
+    // A list keeps the link of a proxy that a profile has, and saving an empty one removes it.
+    await events(await request("list", { scope: { all: true } }));
     expect(store.getProxyLink(id)).toBe(link);
     await request("link-save", { proxyId: id, url: "" });
     expect(store.listProxyLinkIds()).toEqual([]);
   } finally { await provider.stop(true); }
+});
+
+test("a change-IP link stays while a saved proxy or a profile, also one in Trash, has the proxy", async () => {
+  const { store, request } = setup(["p1"]);
+  const list = async () => { await events(await request("list", { scope: { all: true } })); };
+  const [key] = (await (await request("pool-add", { input: "spare.example:9000:u:p" })).json()).keys as string[];
+  const spare = key!.slice("pool:".length);
+  const used = rowsOf(await events(await request("list", { scope: { all: true } }))).find((row) => !row.pool)!.proxyId!;
+  for (const proxyId of [spare, used]) await request("link-save", { proxyId, url: "https://provider.example/rotate" });
+  store.trashProfile("p1");
+  await list();
+  expect(store.listProxyLinkIds().sort()).toEqual([spare, used].sort());
+  await request("pool-remove", { keys: [key] });
+  expect(store.listProxyLinkIds()).toEqual([used]);
+  store.deleteProfile("p1");
+  await list();
+  expect(store.listProxyLinkIds()).toEqual([]);
+});
+
+test("deleting a saved proxy keeps its link when a profile has the proxy now", async () => {
+  const { store, request } = setup([]);
+  const [key] = (await (await request("pool-add", { input: "old.example:8080:test-user:test-private-proxy" })).json()).keys as string[];
+  await request("link-save", { proxyId: key!.slice("pool:".length), url: "https://provider.example/rotate" });
+  store.upsertProfile({ ...buildNewProfile({ name: "p1", proxy }, () => false), id: "p1" });
+  await request("pool-remove", { keys: [key] });
+  expect(store.listProxyLinkIds()).toEqual([key!.slice("pool:".length)]);
+});
+
+test("Cloud: a change-IP link stays for a profile in Trash and goes when the profile is purged", async () => {
+  const { store, request } = setup([]);
+  const options = cloudOptions();
+  const client = options.cloudConnection!.client as any;
+  const listProxies = client.listProfileProxies.bind(client);
+  let trashedAt: number | null = null, purged = false;
+  client.listProfileProxies = async () => {
+    const result = await listProxies();
+    return { ...result, profiles: trashedAt === null ? result.profiles : [] };
+  };
+  client.listProfiles = async () => ({ ok: true, profiles: purged ? [] : [{ id: "p1", trashedAt }] });
+  const list = async () => { await events(await request("list", { scope: { all: true } }, options)); };
+  const id = rowsOf(await events(await request("list", { scope: { all: true } }, options)))[0]!.proxyId!;
+  await request("link-save", { proxyId: id, url: "https://provider.example/rotate" }, options);
+  trashedAt = 1;
+  await list();
+  await list();
+  expect(store.listProxyLinkIds()).toEqual([id]);
+  // A list on this computer alone says nothing about the proxies of the account.
+  await events(await request("list", { scope: { all: true } }));
+  expect(store.listProxyLinkIds()).toEqual([id]);
+  purged = true;
+  await list();
+  expect(store.listProxyLinkIds()).toEqual([]);
+});
+
+test("Change IP sends the link's login as a header, only to the host of the link", async () => {
+  const { store, request, options } = setup();
+  options.proxyCheck = async () => ({ status: "working", attempts: 3, successes: 3 });
+  const id = rowsOf(await events(await request("check", { scope: { all: true } })))[0]!.proxyId!;
+  const seen: Array<[string, string | null]> = [];
+  const other = Bun.serve({ port: 0, fetch: (req) => { seen.push(["other", req.headers.get("authorization")]); return new Response("ok"); } });
+  const provider = Bun.serve({ port: 0, fetch: (req) => {
+    seen.push([new URL(req.url).pathname, req.headers.get("authorization")]);
+    return Response.redirect(`http://localhost:${other.port}/done`, 302);
+  } });
+  try {
+    await request("link-save", { proxyId: id, url: `http://us%40er:p%3Ass%25%C3%A9@127.0.0.1:${provider.port}/rotate` });
+    expect(await (await request("change-ip", { proxyId: id })).json()).toEqual({ ok: true });
+    const login = `Basic ${Buffer.from("us@er:p:ss%é").toString("base64")}`;
+    expect(seen).toEqual([["/rotate", login], ["other", null]]);
+    await provider.stop(true);
+    const failed = await (await request("change-ip", { proxyId: id })).text();
+    expect(failed).not.toContain("p%3Ass");
+    expect(failed).not.toContain("us%40er");
+  } finally { await provider.stop(true); await other.stop(true); }
 });

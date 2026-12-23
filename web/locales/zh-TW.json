@@ -1564,6 +1564,7 @@
   "The change-IP link answered with error {status}.": "更換 IP 連結回傳錯誤 {status}。",
   "The change-IP link could not be opened. Check the link and your connection.": "無法開啟更換 IP 連結。請檢查連結和網路連線。",
   "New exit: {exit}": "新出口：{exit}",
+  "The link was opened.": "連結已開啟。",
   "The link was opened, but the proxy did not answer the check. Check it again.": "連結已開啟，但代理未回應檢查。請再次檢查。",
   "The change-IP link could not be loaded. Try again.": "無法載入更換 IP 連結。請重試。",
   "Enter an http or https link.": "請輸入 http 或 https 連結。",

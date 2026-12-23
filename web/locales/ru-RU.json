@@ -1564,6 +1564,7 @@
   "The change-IP link answered with error {status}.": "Ссылка смены IP вернула ошибку {status}.",
   "The change-IP link could not be opened. Check the link and your connection.": "Не удалось открыть ссылку смены IP. Проверьте ссылку и подключение.",
   "New exit: {exit}": "Новый выходной IP: {exit}",
+  "The link was opened.": "Ссылка открыта.",
   "The link was opened, but the proxy did not answer the check. Check it again.": "Ссылка открыта, но прокси не ответил на проверку. Проверьте его ещё раз.",
   "The change-IP link could not be loaded. Try again.": "Не удалось загрузить ссылку смены IP. Попробуйте ещё раз.",
   "Enter an http or https link.": "Введите ссылку http или https.",

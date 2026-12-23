@@ -1696,7 +1696,7 @@ export async function handleUiRequest(
     if (req.method !== "POST") return noStoreJson({ ok: false, error: "POST is required" }, 405);
     const rejected = rejectUntrustedJsonMutation(req);
     if (rejected) return rejected;
-    const marked = await handleProxyMarkRequest(req, store);
+    const marked = await handleProxyMarkRequest(req, store, options.cloudBrowser ? options.cloudConnection?.accountId() : undefined);
     if (marked) return marked;
     if (options.cloudBrowser && !options.cloudConnection) return noStoreJson({ ok: false, error: "Cloud connection is unavailable" }, 503);
     return handleProxyToolsRequest(req, store, launcher, options);

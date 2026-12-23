@@ -204,7 +204,8 @@ export class ProfileStore {
       );
       CREATE TABLE IF NOT EXISTS proxy_links (
         proxy_id TEXT PRIMARY KEY,
-        url TEXT NOT NULL
+        url TEXT NOT NULL,
+        owner TEXT NOT NULL DEFAULT ''
       );
       -- The countries that earlier checks saved are the last known ones.
       INSERT OR IGNORE INTO proxy_exits (proxy_id, country, ip)
@@ -1072,14 +1073,24 @@ export class ProfileStore {
     return this.db.query<{ url: string }, [string]>(`SELECT url FROM proxy_links WHERE proxy_id = ?`).get(id)?.url ?? "";
   }
 
-  /** An empty link removes it. */
-  setProxyLink(id: string, url: string): void {
-    if (url) this.db.query(`INSERT OR REPLACE INTO proxy_links (proxy_id, url) VALUES (?,?)`).run(id, url);
+  /** An empty link removes it. `owner` is the Cloud account it was saved in, or "" for this computer alone. */
+  setProxyLink(id: string, url: string, owner = ""): void {
+    if (url) this.db.query(`INSERT OR REPLACE INTO proxy_links (proxy_id, url, owner) VALUES (?,?,?)`).run(id, url, owner);
     else this.db.query(`DELETE FROM proxy_links WHERE proxy_id = ?`).run(id);
   }
 
-  listProxyLinkIds(): string[] {
-    return this.db.query<{ id: string }, []>(`SELECT proxy_id AS id FROM proxy_links`).all().map((row) => row.id);
+  listProxyLinkIds(owner?: string): string[] {
+    return this.db.query<{ id: string; owner: string }, []>(`SELECT proxy_id AS id, owner FROM proxy_links`).all()
+      .filter((row) => owner === undefined || row.owner === owner).map((row) => row.id);
+  }
+
+  /** The proxies of the profiles stored here, also those in Trash. `localOnly` leaves out copies of Cloud profiles. */
+  listStoredProxies(localOnly: boolean): ProxySpec[] {
+    return this.db.query<any, []>(`SELECT proxy_json, proxy_error FROM profiles${localOnly ? " WHERE cloud_version IS NULL" : ""}`).all()
+      .flatMap((row) => {
+        const { proxy, error } = readStoredProxy(row.proxy_json, row.proxy_error);
+        return proxy && !error ? [proxy] : [];
+      });
   }
 
   /** The proxy of one Cloud profile as this app just saw or saved it, so its marks show before the next listing. */
@@ -1088,12 +1099,12 @@ export class ProfileStore {
     else this.db.query(`DELETE FROM proxy_check_profiles WHERE profile_id = ?`).run(profileId);
   }
 
-  /** Which proxy each Cloud profile had at the last listing. Local profiles need no such record. */
-  setProxyCheckProfiles(proxies: ReadonlyMap<string, string>): void {
-    this.transaction(() => {
-      this.db.query(`DELETE FROM proxy_check_profiles`).run();
-      for (const [profileId, id] of proxies) this.db.query(`INSERT INTO proxy_check_profiles (profile_id, proxy_id) VALUES (?,?)`).run(profileId, id);
-    })();
+  /**
+   * Which proxy each Cloud profile had when it was last listed. Local profiles need no such record.
+   * A profile that a listing leaves out keeps its record: Cloud does not list the profiles in Trash.
+   */
+  setProxyCheckProfiles(proxies: ReadonlyMap<string, string | undefined>): void {
+    this.transaction(() => { for (const [profileId, id] of proxies) this.setProxyCheckProfile(profileId, id); })();
   }
 
   listProxyCheckProfiles(): Map<string, string> {
