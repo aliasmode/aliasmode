@@ -171,7 +171,7 @@ diff --git a/lib/server/browserContext.js b/lib/server/browserContext.js
 diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
 --- a/lib/server/chromium/crPage.js
 +++ b/lib/server/chromium/crPage.js
-@@ -107,8 +107,12 @@
+@@ -107,8 +107,12 @@ class CRPage {
    _sessionForFrame(frame) {
      while (!this._sessions.has(frame._id)) {
        const parent = frame.parentFrame();
@@ -185,7 +185,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
        frame = parent;
      }
      return this._sessions.get(frame._id);
-@@ -325,6 +329,9 @@
+@@ -325,6 +329,9 @@ class FrameSession {
    _isMainFrame() {
      return this._targetId === this._crPage._targetId;
    }
@@ -195,7 +195,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
    _addRendererListeners() {
      this._eventListeners.push(...[
        import_eventsHelper.eventsHelper.addEventListener(this._client, "Log.entryAdded", (event) => this._onLogEntryAdded(event)),
-@@ -376,7 +383,7 @@
+@@ -376,7 +383,7 @@ class FrameSession {
          this._bufferedAttachedToTargetEvents = void 0;
          for (const event of attachedToTargetEvents)
            this._onAttachedToTarget(event);
@@ -204,7 +204,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
          for (const frame of localFrames) {
            this._client._sendMayFail("Page.createIsolatedWorld", {
              frameId: frame._id,
-@@ -408,7 +415,9 @@
+@@ -408,7 +415,9 @@ class FrameSession {
      if (!this._page.isStorageStatePage) {
        if (this._crPage._browserContext.needsPlaywrightBinding())
          promises.push(this.exposePlaywrightBinding());
@@ -215,7 +215,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
          promises.push(this._client.send("Emulation.setFocusEmulationEnabled", { enabled: true }));
        const options = this._crPage._browserContext._options;
        if (options.bypassCSP)
-@@ -532,7 +541,25 @@
+@@ -532,7 +541,25 @@ class FrameSession {
      }
      this._page.frameManager.frameDetached(frameId);
    }
@@ -241,7 +241,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
      const frame = contextPayload.auxData ? this._page.frameManager.frame(contextPayload.auxData.frameId) : null;
      if (!frame || this._eventBelongsToStaleFrame(frame._id))
        return;
-@@ -599,7 +626,7 @@
+@@ -599,7 +626,7 @@ class FrameSession {
      else
        worker.workerScriptLoaded();
      session._sendMayFail("Runtime.enable");
@@ -250,7 +250,7 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
      });
      session._sendMayFail("Runtime.runIfWaitingForDebugger");
      session._sendMayFail("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-@@ -653,7 +680,7 @@
+@@ -653,7 +680,7 @@ class FrameSession {
      }
    }
    _onDialog(event) {
@@ -259,7 +259,72 @@ diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
        return;
      this._page.browserContext.dialogManager.dialogDidOpen(new dialog.Dialog(
        this._page,
-@@ -879,7 +906,7 @@
+@@ -733,15 +760,19 @@ class FrameSession {
+     if (!emulatedSize)
+       return;
+     const viewportSize = emulatedSize.viewport;
++    // AliasMode: a profile's page is in a real window. The window gets the size, so the page keeps the
++    // profile's screen, pixel ratio and window frame. Only a size no window can have is emulated.
++    const inWindow = options.noDefaultViewport;
++    if (inWindow && await this._fitWindow(viewportSize))
++      return;
+     const screenSize = emulatedSize.screen;
+     const isLandscape = screenSize.width > screenSize.height;
+     const metricsOverride = {
+       mobile: !!options.isMobile,
+       width: viewportSize.width,
+       height: viewportSize.height,
+-      screenWidth: screenSize.width,
+-      screenHeight: screenSize.height,
+-      deviceScaleFactor: options.deviceScaleFactor || 1,
++      ...inWindow ? {} : { screenWidth: screenSize.width, screenHeight: screenSize.height },
++      deviceScaleFactor: inWindow ? 0 : options.deviceScaleFactor || 1,
+       screenOrientation: !!options.isMobile ? isLandscape ? { angle: 90, type: "landscapePrimary" } : { angle: 0, type: "portraitPrimary" } : { angle: 0, type: "landscapePrimary" },
+       dontSetVisibleSize: preserveWindowBoundaries
+     };
+@@ -771,6 +802,41 @@ class FrameSession {
+     await Promise.all(promises);
+     this._metricsOverride = metricsOverride;
+   }
++  // Gives the window the size that makes the page this large; false when the page did not get it.
++  async _fitWindow(size) {
++    if (this._metricsOverride) {
++      await this._client.send("Emulation.clearDeviceMetricsOverride");
++      this._metricsOverride = void 0;
++    }
++    const inner = () => this._page.mainFrame().evaluateExpression("[innerWidth, innerHeight]", { world: "utility" });
++    const getWindow = () => this._client.send("Browser.getWindowForTarget");
++    // The page learns its new size a little later than the window.
++    const settled = async (wanted) => {
++      for (let i = 0; ; ++i) {
++        const now = await inner();
++        if (now[0] === wanted.width && now[1] === wanted.height || i === 20)
++          return now;
++        await new Promise((resolve) => setTimeout(resolve, 25));
++      }
++    };
++    let { windowId, bounds } = await getWindow();
++    if (bounds.windowState === "minimized")
++      return false;
++    if (bounds.windowState !== "normal") {
++      await this._client.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
++      await settled({});
++      ({ bounds } = await getWindow());
++    }
++    let [width, height] = await inner();
++    if (width !== size.width || height !== size.height) {
++      await this._client.send("Browser.setWindowBounds", { windowId, bounds: {
++        width: bounds.width + size.width - width,
++        height: bounds.height + size.height - height
++      } });
++      [width, height] = await settled(size);
++    }
++    return width === size.width && height === size.height;
++  }
+   async windowBounds() {
+     const { bounds } = await this._client.send("Browser.getWindowBounds", {
+       windowId: this._windowId
+@@ -879,7 +945,7 @@ class FrameSession {
      return { x: x + position.x, y: y + position.y, width, height };
    }
    async _framePosition() {

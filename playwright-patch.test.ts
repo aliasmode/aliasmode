@@ -339,3 +339,75 @@ test("the main frame keeps its session when Chromium shows a page it loaded in a
   expect(CRPage.prototype._sessionForFrame.call(page, frame("child", main))).toBe("main session");
   expect(() => CRPage.prototype._sessionForFrame.call(page, frame("gone", null))).toThrow("detached");
 });
+
+test("a resize by a script moves the window's edges, and the page keeps its screen and pixel ratio", async () => {
+  // A window with one tab. Its frame takes 8 by 147, and it is never narrower than 508.
+  const window = { width: 1248, height: 972, windowState: "normal" };
+  let emulated: { width: number; height: number } | null = null;
+  const sent: Array<[string, any]> = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch: (request, srv) => srv.upgrade(request) ? undefined : new Response("no", { status: 400 }),
+    websocket: {
+      message(ws, raw) {
+        const { id, method, sessionId, params } = JSON.parse(String(raw));
+        const event = (name: string, body: object) => ws.send(JSON.stringify({ method: name, params: body, sessionId }));
+        const context = (contextId: number, name: string) => event("Runtime.executionContextCreated", { context: {
+          id: contextId, uniqueId: String(contextId), origin: "", name, auxData: { frameId: "tab", isDefault: !name, type: name ? "isolated" : "default" },
+        } });
+        if (/^Browser\.setWindowBounds$|DeviceMetricsOverride$/.test(method)) sent.push([method, params?.bounds ?? params ?? {}]);
+        if (method === "Emulation.setDeviceMetricsOverride") emulated = params;
+        if (method === "Emulation.clearDeviceMetricsOverride") emulated = null;
+        if (method === "Browser.setWindowBounds") {
+          Object.assign(window, params.bounds);
+          window.width = Math.max(window.width, 508);
+        }
+        const answers: Record<string, () => object> = {
+          "Browser.getVersion": () => ({ product: "Chrome/159.0.0.0", userAgent: "Chrome/159.0.0.0" }),
+          "Page.getFrameTree": () => ({ frameTree: { frame: { id: "tab", loaderId: "load", url: "https://example.com/", securityOrigin: "https://example.com", mimeType: "text/html" } } }),
+          "Browser.getWindowForTarget": () => ({ windowId: 1, bounds: { left: 0, top: 0, ...window } }),
+          "Runtime.evaluate": () => ({ result: { type: "object", objectId: "utility script" } }),
+          // The page's size, in Playwright's own form of an array.
+          "Runtime.callFunctionOn": () => ({ result: { type: "object", value: { id: 1, a: emulated ? [emulated.width, emulated.height] : [window.width - 8, window.height - 147] } } }),
+        };
+        ws.send(JSON.stringify({ id, result: answers[method]?.() ?? {}, ...(sessionId ? { sessionId } : {}) }));
+        if (method === "Runtime.enable") context(1, "");
+        if (method === "Page.createIsolatedWorld") context(2, params.worldName);
+        if (method === "Target.setAutoAttach" && !sessionId) {
+          ws.send(JSON.stringify({ method: "Target.attachedToTarget", params: {
+            sessionId: "tab-session",
+            targetInfo: { targetId: "tab", type: "page", title: "", url: "https://example.com/", attached: true, canAccessOpener: false, browserContextId: "default" },
+            waitingForDebugger: false,
+          } }));
+        }
+      },
+    },
+  });
+  const { chromium } = require("playwright-core");
+  try {
+    const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${server.port}/devtools/browser/test`, { timeout: 5_000 });
+    const page = browser.contexts()[0].pages()[0];
+    await page.setViewportSize({ width: 1100, height: 700 });
+    expect(sent).toEqual([["Browser.setWindowBounds", { width: 1108, height: 847 }]]);
+
+    // No window is this narrow: the page's size is emulated, but no screen and no pixel ratio.
+    sent.length = 0;
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(sent.map(([method]) => method)).toEqual(["Browser.setWindowBounds", "Emulation.setDeviceMetricsOverride"]);
+    expect(sent[1]?.[1]).toMatchObject({ width: 375, height: 812, mobile: false, deviceScaleFactor: 0 });
+    expect(sent[1]?.[1]).not.toHaveProperty("screenWidth");
+    expect(sent[1]?.[1]).not.toHaveProperty("screenHeight");
+
+    // The next size that fits ends that. A minimized window stays minimized.
+    sent.length = 0;
+    await page.setViewportSize({ width: 900, height: 600 });
+    expect(sent).toEqual([["Emulation.clearDeviceMetricsOverride", {}], ["Browser.setWindowBounds", { width: 908, height: 747 }]]);
+    sent.length = 0;
+    window.windowState = "minimized";
+    await page.setViewportSize({ width: 1000, height: 650 });
+    expect(sent.map(([method]) => method)).toEqual(["Emulation.setDeviceMetricsOverride"]);
+    await browser.close();
+  } finally {
+    server.stop(true);
+  }
+});
