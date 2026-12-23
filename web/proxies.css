@@ -118,7 +118,7 @@
 .proxy-exit { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
 .proxy-exit .tools-mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proxy-country { flex: 0 0 auto; padding: 1px 5px; border-radius: var(--r-xs); color: var(--ink-soft); background: var(--surface-hover); font-size: 10px; font-weight: 600; letter-spacing: .03em; }
-.proxy-page .proxy-list-table .proxy-row-actions { width: 84px; padding-left: 0; text-align: right; white-space: nowrap; }
+.proxy-page .proxy-list-table .proxy-row-actions { width: 140px; padding-left: 0; text-align: right; white-space: nowrap; }
 .proxy-page .proxy-list-table tr.is-selected td { background: var(--accent-soft); }
 .proxy-page .proxy-list-table td small { margin-top: 3px; font-size: 11px; }
 .proxy-addr { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }

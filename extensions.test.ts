@@ -11,6 +11,7 @@ import {
   installWebStoreExtension,
   isFirefoxAddonId,
   isWebStoreExtensionId,
+  extensionControlsProxy,
   manifestRequestsUserScripts,
   parseAmoSlug,
   parseWebStoreExtensionId,
@@ -248,3 +249,20 @@ test("detects local uploads and userScripts manifests for Chromium Developer Mod
     .toBe(Buffer.from(fixturePublicKey).toString("base64"));
 });
 
+
+test("finds the extensions that ask for the proxy permission, unpacked or as a Firefox add-on file", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-proxyperm-"));
+  const manifest = (fields: object) => JSON.stringify({ manifest_version: 3, name: "x", version: "1", ...fields });
+  const unpacked = (name: string, text: string) => {
+    mkdirSync(join(root, name));
+    writeFileSync(join(root, name, "manifest.json"), text);
+    return join(root, name);
+  };
+  const addon = join(root, "addon.xpi");
+  writeFileSync(addon, storedZip({ "manifest.json": manifest({ permissions: ["proxy"] }) }));
+  expect(await extensionControlsProxy(unpacked("asks", manifest({ permissions: ["proxy"] })))).toBe(true);
+  expect(await extensionControlsProxy(unpacked("optional", manifest({ optional_permissions: ["proxy"] })))).toBe(true);
+  expect(await extensionControlsProxy(unpacked("plain", manifest({ permissions: ["storage"] })))).toBe(false);
+  expect(await extensionControlsProxy(addon)).toBe(true);
+  expect(await extensionControlsProxy(join(root, "missing"))).toBe(false);
+});

@@ -8,11 +8,12 @@ import { localeAfterProxyExit, normalizeProfileLocale } from "./profile-locale.t
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
 import { assertSafeProfileId } from "./profile-id.ts";
 import { proxyLegacyString } from "./proxy.ts";
+import { noteProfileProxy } from "./proxy-pool.ts";
 import type { ProfileStore } from "./store.ts";
 import type { CookieRecord, Profile } from "./types.ts";
 
 export type CloudProfileEditorClient = Pick<CloudClient, "getProfile" | "moveProfile" | "updateProfile">;
-type CloudProfileEditorStore = Pick<ProfileStore, "getLaunch">;
+type CloudProfileEditorStore = Pick<ProfileStore, "getLaunch" | "setProxyCheckProfile">;
 
 export interface CloudProfileEditView {
   id: string;
@@ -267,6 +268,7 @@ export class CloudProfileEditor {
       session: authoritative.payload.session,
     } as PortableProfile;
     await this.cloud.updateProfile(profileId, { expectedVersion: updateVersion, payload });
+    noteProfileProxy(this.store, profile);
   }
 
   /**

@@ -4,7 +4,7 @@ import { lookupExitLocation } from "./geoip.ts";
 import { localeAfterProxyExit } from "./profile-locale.ts";
 import { buildProxyPreview, checkProfileProxies, replacementState, selectProxyProfiles, ProxyToolsError, type PlannedProxyReplacement, type ProxyInventoryProfile } from "./proxy-bulk.ts";
 import { normalizeProxySpec, proxyHostPort, proxyIdentityKey } from "./proxy.ts";
-import { parsePoolInput, poolId, poolKey, proxyId, savedProxyViews, usablePoolProxies } from "./proxy-pool.ts";
+import { parsePoolInput, poolId, noteProfileProxy, poolKey, proxyId, savedProxyViews, usablePoolProxies } from "./proxy-pool.ts";
 import { runProxyReplacements } from "./proxy-replacements.ts";
 import type { Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
@@ -81,8 +81,25 @@ export async function handleProxyToolsRequest(
       const taken = store.listPoolProxies().filter((entry) => inUse.has(entry.id)).map((entry) => entry.id);
       if (taken.length) store.removePoolProxies(taken);
       // Cloud profiles are not on this computer: the kept results reach them through this list.
-      if (cloud) store.setProxyCheckProfiles(assigned);
+      if (cloud) store.setProxyCheckProfiles(new Map(profiles.map((p) => [p.id, assigned.get(p.id)])));
       return inUse;
+    };
+    /** Drops the change-IP link of a proxy that is gone. A saved proxy and the proxy of a profile, also one in Trash, keep theirs. */
+    const dropGoneLinks = async (profiles: ProxyInventoryProfile[]) => {
+      const kept = new Set([
+        ...profiles.flatMap((p) => p.proxy && !p.proxyError ? [proxyId(p.proxy)] : []),
+        ...store.listStoredProxies(!!cloud).map(proxyId),
+        ...store.listPoolProxies().map((entry) => entry.id),
+      ]);
+      let gone = store.listProxyLinkIds(status?.account.id ?? "").filter((id) => !kept.has(id));
+      if (gone.length && cloud) {
+        const trashed = (await cloud.listProfiles()).profiles.filter((p) => p.trashedAt !== null);
+        assertCurrent();
+        const last = store.listProxyCheckProfiles();
+        const restorable = new Set(trashed.map((p) => last.get(p.id)));
+        gone = gone.filter((id) => !restorable.has(id));
+      }
+      for (const id of gone) store.setProxyLink(id, "");
     };
     if (action === "pool-add") {
       if (typeof body.input !== "string" || !body.input.trim()) throw new ProxyToolsError("Paste or upload proxies");
@@ -94,7 +111,11 @@ export async function handleProxyToolsRequest(
     }
     if (action === "pool-remove") {
       if (!Array.isArray(body.keys) || body.keys.some((key: unknown) => typeof key !== "string")) throw new ProxyToolsError("Select saved proxies to delete");
-      return response({ ok: true, removed: store.removePoolProxies(body.keys.map(poolId)) });
+      const ids: string[] = body.keys.map(poolId);
+      const removed = store.removePoolProxies(ids);
+      // The proxies are deleted also when the profiles cannot be read now: the next list drops the links.
+      if (ids.some((id) => store.getProxyLink(id))) await inventory().then(dropGoneLinks).catch(() => {});
+      return response({ ok: true, removed });
     }
     if (action === "pool-list") {
       used(await inventory());
@@ -160,6 +181,7 @@ export async function handleProxyToolsRequest(
             const pool = store.listPoolProxies();
             if (action === "list") {
               store.keepProxyChecks(new Set([...inUse, ...pool.map((entry) => entry.id)]));
+              await dropGoneLinks(profiles);
               // The proxy list: the same rows as a check, with the kept results and no network use.
               await checkProfileProxies(selectProxyProfiles(profiles, body.scope), send, cancelled, {
                 listOnly: true, extra: pool.map((entry) => ({ key: poolKey(entry.id), proxy: entry.proxy })), known: (proxy) => saved.get(proxyId(proxy)),
@@ -172,9 +194,10 @@ export async function handleProxyToolsRequest(
                 extra: body.pool === undefined ? [] : pool.filter((entry) => !keys || keys.has(poolKey(entry.id))).map((entry) => ({ key: poolKey(entry.id), proxy: entry.proxy })),
                 // A background check leaves a proxy alone when its last result is recent enough.
                 ...(recent === null ? {} : { known: (proxy: ProxySpec) => { const last = saved.get(proxyId(proxy)); return last && last.checkedAt > recent ? last : undefined; } }),
-                onResult(proxy, row) {
+                onResult(proxy, row, result) {
                   if (row.status !== "working" && row.status !== "failed" && row.status !== "unstable") return;
                   store.saveProxyCheck(proxyId(proxy), { status: row.status, reason: row.reason, ip: row.ip, country: row.country, checkedAt: row.checkedAt });
+                  store.noteProxyExit(proxyId(proxy), { country: row.country, ip: row.ip, rotating: result.rotating, successes: result.successes });
                 },
               });
             }
@@ -206,7 +229,11 @@ export async function handleProxyToolsRequest(
                   const result = await runProxyReplacements({
                     replaceProfileProxies(request) { assertCurrent(); return cloud.replaceProfileProxies(request); },
                   }, { dryRun: false, replacements: ready.map((row) => ({ profileId: row.view.profileId!, expectedVersion: row.expectedVersion!, proxy: row.next! })) });
-                  for (const item of result.results) Object.assign(ready[item.index]!.view, { status: item.status, code: item.code });
+                  for (const item of result.results) {
+                    const row = ready[item.index]!;
+                    Object.assign(row.view, { status: item.status, code: item.code });
+                    if (item.status === "updated") noteProfileProxy(store, { id: row.view.profileId!, proxy: row.next! });
+                  }
                 } catch {
                   for (const row of ready) Object.assign(row.view, { status: "failed", code: "update_unconfirmed" });
                 }
