@@ -20,15 +20,15 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
 // on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
-// TODO-PIN-159-113: v159.0.8154.113-aliasmode.1 is not published yet. Fill in the Windows and Linux SHA-256
-// values and archive sizes from the release's SHA256SUMS.txt, checked by download. Until then no download
-// can match these values, so no 159.0.8154.113 archive installs.
+// TODO-PIN-159-113: v159.0.8154.113-aliasmode.1 is not published yet, and its Linux build is not made yet. Fill in
+// the Linux SHA-256 values and archive size, and check every value by download from the release. Until then no
+// 159.0.8154.113 archive installs.
 const PINS = {
   windows: {
     version: "159.0.8154.113",
-    archiveSha256: "TODO-PIN-159-113",
-    size: 0, // TODO-PIN-159-113
-    executableSha256: "TODO-PIN-159-113",
+    archiveSha256: "b0ca5831ebabeae30402d4d32cb4b51ccf5115e15dbe7a37a3f45dd9fe66b84d",
+    size: 215741336,
+    executableSha256: "34b19dee0df3e91259e204eac9157e40207d350df3a099ac8c1b1b291f536c23",
   },
   macosArm64: {
     version: "159.0.8154.34",
