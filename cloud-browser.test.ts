@@ -5630,7 +5630,8 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
     expect(argsB).toContain("--fingerprint-timezone=Europe/Berlin");
     expect(argsB).toContain("--fingerprint-locale=de-DE");
     expect(argsB).toContain("--fingerprint-hardware-concurrency=4");
-    expect(argsB).toContain("--fingerprint-gpu-host");
+    // A host GPU is shown only on its own system.
+    expect(argsB.includes("--fingerprint-gpu-host")).toBe(process.platform === "linux");
     expect(argsB).not.toContain("--fingerprint=11111");
     expect(argsB).not.toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");
   } finally {

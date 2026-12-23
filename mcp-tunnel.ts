@@ -446,9 +446,7 @@ export class McpTunnelRuntime implements McpTunnelLifecycle {
           try { session.child.kill?.("SIGKILL"); } catch {}
           this.finishChild(sessionId, session, false);
         }, forceDelay);
-        session.forceKillTimer.unref?.();
       }, this.childCloseTimeoutMs);
-      session.killTimer.unref?.();
     }
     return session.exited;
   }
