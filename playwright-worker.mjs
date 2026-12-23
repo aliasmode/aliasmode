@@ -125,23 +125,32 @@ export async function replaceStuckNewTabs(endpoint, waitMs = 1_000) {
   }
 }
 
+/** connectOverCDP that a new tab page which does not load cannot block. */
+export async function connectChromium(chromium, endpoint, timeout) {
+  const first = Math.min(timeout, NEW_TAB_CHECK_MS);
+  try {
+    return await chromium.connectOverCDP(endpoint, { timeout: first });
+  } catch (error) {
+    if (first === timeout || !/Timeout/.test(error?.message)) throw error;
+  }
+  await replaceStuckNewTabs(endpoint).catch(() => {});
+  return chromium.connectOverCDP(endpoint, { timeout: timeout - first });
+}
+
 async function withBrowser(chromium, endpoint, timeout, operation, run) {
   const deadline = Date.now() + timeout;
   const sessionOperation = operation === "session-restore" || operation === "session-capture";
   let browser;
   let context;
   let waitingFor = "connect";
-  let checkedTabs = false;
   while (!context) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw sessionOperation
       ? sessionError(waitingFor, "timeout")
       : typed("timeout");
     try {
-      browser = await chromium.connectOverCDP(endpoint, { timeout: checkedTabs ? remaining : Math.min(remaining, NEW_TAB_CHECK_MS) });
-    } catch (error) {
-      if (!checkedTabs && /Timeout/.test(error?.message)) await replaceStuckNewTabs(endpoint).catch(() => {});
-      checkedTabs = true;
+      browser = await connectChromium(chromium, endpoint, remaining);
+    } catch {
       await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))));
       continue;
     }

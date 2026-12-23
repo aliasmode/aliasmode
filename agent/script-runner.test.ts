@@ -16,6 +16,7 @@ function nodeRuntime(root: string): string {
   const runner = join(root, "agent", "script-runner.mjs");
   mkdirSync(join(root, "agent"), { recursive: true });
   cpSync(nodeRunner, runner);
+  cpSync(join(ROOT, "..", "playwright-worker.mjs"), join(root, "playwright-worker.mjs"));
   const playwright = join(root, "node_modules", "playwright-core");
   mkdirSync(playwright, { recursive: true });
   writeFileSync(join(playwright, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }));

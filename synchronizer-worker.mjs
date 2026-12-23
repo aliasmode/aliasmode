@@ -8,6 +8,7 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { connectChromium } from "./playwright-worker.mjs";
 
 const FIND_MS = 3_000;
 const STEP_MS = 15_000;
@@ -701,7 +702,7 @@ async function ownerCall(owner, payload) {
 }
 
 async function attach(chromium, target) {
-  const browser = await chromium.connectOverCDP(target.endpoint, { timeout: 30_000 });
+  const browser = await connectChromium(chromium, target.endpoint, 30_000);
   const context = browser.contexts()[0];
   if (!context) throw new Error("the browser has no open window");
   return { browser, context };
