@@ -229,8 +229,9 @@ async function main(): Promise<void> {
   const only = arg("only")?.split(",");
   for (const sub of ["check", "lab", "targets"]) mkdirSync(join(out, sub), { recursive: true });
 
-  // Empty when the app gives this host no AliasMode Chromium (Intel Macs before 159): Firefox only.
-  const chromium = arg("chromium-build") ? resolve(arg("chromium-build")!) : defaultChromiumRuntime() === "aliasmode" ? await ensureAliasmodeChromium(runtimes) : "";
+  // Empty when the app gives this host no AliasMode Chromium (Intel Macs before 159) or --only names none: Firefox only.
+  const wanted = !only || only.some((label) => label.includes("chromium"));
+  const chromium = arg("chromium-build") ? resolve(arg("chromium-build")!) : wanted && defaultChromiumRuntime() === "aliasmode" ? await ensureAliasmodeChromium(runtimes) : "";
   const firefoxTag = arg("firefox-build") ? "local" : arg("firefox-release") ?? PINNED_FIREFOX_RELEASE;
   const firefox = arg("firefox-build")
     ? { path: resolve(arg("firefox-build")!), sha256: await sha256File(resolve(arg("firefox-build")!)) }
