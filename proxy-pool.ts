@@ -56,6 +56,7 @@ export function proxyHealth(store: ProfileStore, cloud: boolean): ProxyHealth {
   const profiles: ProxyHealth["profiles"] = {};
   const marks: ProxyHealth["marks"] = {};
   for (const [id, moved] of store.listProxyCountryChanges()) marks[id] = { moved };
+  for (const id of store.listProxyLinkIds()) marks[id] = { ...marks[id], changeIp: true };
   const marked: ProxyHealth["marked"] = {};
   const note = (profileId: string, id: string | undefined) => {
     if (id && marks[id]) marked[profileId] = id;

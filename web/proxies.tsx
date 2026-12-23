@@ -307,7 +307,35 @@ export function useProxyAutoCheck(ready: boolean, account: string, onDone: () =>
   }, [ready, account]);
 }
 
+/** Calls the proxy's change-IP link, then runs the normal check. Returns the row with the new exit. */
+export async function changeProxyIp(
+  proxyId: string, target: { ids: string[]; pool: string[] }, t: (key: string, values?: Record<string, string | number>) => string,
+  onEvent: (event: ProxyProgressEvent) => void = () => {}, signal?: AbortSignal,
+): Promise<ProxyCheckView | undefined> {
+  const response = await proxyRequest("change-ip", { proxyId }, signal);
+  if (!response.ok) {
+    const status = (await response.json().catch(() => null) as { linkStatus?: number } | null)?.linkStatus;
+    throw new ProxyToolsError(status ? t("The change-IP link answered with error {status}.", { status })
+      : t("The change-IP link could not be opened. Check the link and your connection."));
+  }
+  let checked: ProxyCheckView | undefined;
+  await readProxyProgress(await proxyRequest("check", { scope: proxyScope(true, [], target.ids), pool: target.pool }, signal), (event) => {
+    if (event.type === "check" && event.row.proxyId === proxyId) checked = event.row;
+    onEvent(event);
+  }, t, signal);
+  return checked;
+}
+
+/** What to say after Change IP. A check that found no exit says so. */
+export function newExitText(row: ProxyCheckView | undefined, t: (key: string, values?: Record<string, string | number>) => string): { text: string; problems?: boolean } {
+  return row?.ip
+    ? { text: t("New exit: {exit}", { exit: row.country ? `${row.ip} (${row.country})` : row.ip }) }
+    : { text: t("The link was opened, but the proxy did not answer the check. Check it again."), problems: true };
+}
+
 const ICONS = {
+  rotate: <path d="M13 2L4 14h7l-1 8 9-12h-7z" />,
+  link: <><path d="M10 14a4 4 0 005.700 0l3-3a4 4 0 00-5.700-5.700l-1.500 1.500" /><path d="M14 10a4 4 0 00-5.700 0l-3 3a4 4 0 005.700 5.700l1.500-1.500" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></>,
   check: <><path d="M20 12a8 8 0 11-2.34-5.66" /><path d="M20 4v5h-5" /></>,
   replace: <><path d="M4 8h13M13 4l4 4-4 4" /><path d="M20 16H7M11 12l-4 4 4 4" /></>,
@@ -407,6 +435,9 @@ export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, activ
   const [addInput, setAddInput] = useState("");
   const [autoCheck, setAutoCheck] = useState(() => autoCheckHours(readPref(AUTO_CHECK_KEY)));
   const controller = useRef<AbortController | null>(null);
+  /** The open change-IP link dialog: the proxy and its link as typed. */
+  const [linking, setLinking] = useState<{ proxyId: string; proxy: string; saved: boolean; url: string } | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const folderNames = [...new Set(groups)];
   const folderSet = useMemo(() => folder === null ? null : new Set([folder, ...folderScope(folders, folder)]), [folder, folders]);
@@ -557,6 +588,46 @@ export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, activ
     } catch { setError(t("The warning could not be dismissed. Try again.")); }
   };
 
+  const openLink = async (proxyId: string, proxy: string) => {
+    setError(null); setNotice(null); setLinkError(null);
+    try {
+      const response = await proxyRequest("link", { proxyId });
+      const body = response.ok ? await response.json() as { url: string } : null;
+      if (!body) throw new Error();
+      setLinking({ proxyId, proxy, saved: !!body.url, url: body.url });
+    } catch { setError(t("The change-IP link could not be loaded. Try again.")); }
+  };
+
+  /** An empty link removes the saved one. */
+  const saveLink = async (url: string) => {
+    if (!linking) return;
+    try {
+      const response = await proxyRequest("link-save", { proxyId: linking.proxyId, url });
+      if (response.status === 400) { setLinkError(t("Enter an http or https link.")); return; }
+      if (!response.ok) throw new Error();
+      setLinking(null);
+      onChecked?.();
+    } catch { setLinkError(t("The change-IP link could not be saved. Try again.")); }
+  };
+
+  const changeIp = async (row: ProxyCheckView) => {
+    const current = start("check");
+    if (!current) return;
+    const target = proxyCheckTarget([row]);
+    setChecking(new Set([...target.ids, ...target.pool]));
+    try {
+      const checked = await changeProxyIp(row.proxyId!, target, t, (event) => {
+        if (controller.current === current && event.type === "check") setRows((previous) => mergeProxyCheckResult(previous, event.row));
+      }, current.signal);
+      if (controller.current === current) setNotice(newExitText(checked, t));
+    } catch (failure) { failed(current, "Change IP", failure); }
+    finally {
+      if (controller.current === current) setChecking(new Set());
+      finish(current);
+      onChecked?.();
+    }
+  };
+
   const chooseFilter = (next: ProxyFilter) => { setFilter(next); setPage(0); setNotice(null); };
   const toggleRow = (id: string, on: boolean) => setSelected((ids) => { const next = new Set(ids); if (on) next.add(id); else next.delete(id); return next; });
   const toggleShown = (on: boolean) => setSelected((ids) => {
@@ -645,7 +716,7 @@ export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, activ
     {error && <div className="tools-alert" role="alert">{error}</div>}
     {notice && <div className="tools-notice" role="status">
       <span>{notice.text}</span>
-      {notice.problems && !target && <button type="button" className="btn sm" onClick={selectProblems}>{t("Select them")}</button>}
+      {notice.problems && counts.problem > 0 && !target && <button type="button" className="btn sm" onClick={selectProblems}>{t("Select them")}</button>}
     </div>}
     {busy && busy !== "list" && busy !== "file" && <div className="tools-progress" role="status">
       <div className="proxy-actions"><strong>{progress ? `${progress.phase === "loading" ? t("Loading profiles") : progress.phase === "checking" ? t("Checking proxies") : t("Applying changes")}: ${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()}` : t("Preparing…")}</strong>
@@ -721,6 +792,10 @@ export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, activ
             <td>{row.pool ? <span className="proxy-spare">{t("Not in use")}</span> : <ProxyProfiles profiles={row.profiles} />}</td>
             <td className="proxy-when">{checked ? new Date(row.checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "—"}</td>
             <td className="proxy-row-actions">
+              {row.proxy && mark?.changeIp && <button type="button" className="iconbtn" title={t("Change IP")} aria-label={t("Change IP")}
+                disabled={!!busy} onClick={() => void changeIp(row)}><Ico name="rotate" /></button>}
+              {row.proxy && row.proxyId && <button type="button" className="iconbtn" title={t("Change-IP link")} aria-label={t("Change-IP link")}
+                disabled={!!busy} onClick={() => void openLink(row.proxyId!, address!.address)}><Ico name="link" /></button>}
               {row.proxy && row.status !== "invalid" && row.status !== "unsupported" && <button type="button" className="iconbtn" title={t("Check this proxy")} aria-label={t("Check this proxy")}
                 disabled={!!busy} onClick={() => void runChecks(proxyCheckTarget([row]))}><Ico name="check" /></button>}
               {row.pool
@@ -859,6 +934,28 @@ export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, activ
     </div>
   </div>;
 
+  const linkDialog = linking && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setLinking(null); }}
+    onKeyDown={(event) => { if (event.key === "Escape") setLinking(null); }}>
+    <form className="modal proxy-replace proxy-add" role="dialog" aria-modal="true" aria-labelledby="proxy-link-title"
+      onSubmit={(event) => { event.preventDefault(); void saveLink(linking.url); }}>
+      <div className="modal-head"><span id="proxy-link-title">{t("Change-IP link")}</span>
+        <span className="proxy-replace-scope">{linking.proxy}</span>
+        <button type="button" className="modal-close" aria-label={t("Close")} onClick={() => setLinking(null)}><Ico name="close" /></button></div>
+      <div className="modal-body">
+        <p className="tools-hint">{t("The link from your proxy provider that gives a new IP when it is opened. It stays on this computer.")}</p>
+        <label className="fld"><span>{t("Link")}</span>
+          <input className="input" type="password" aria-label={t("Change-IP link")} value={linking.url} autoComplete="off" spellCheck={false} autoFocus placeholder="https://"
+            onChange={(event) => { setLinking({ ...linking, url: event.target.value }); setLinkError(null); }} /></label>
+        {linkError && <div className="tools-alert" role="alert">{linkError}</div>}
+      </div>
+      <div className="modal-foot">
+        {linking.saved && <button type="button" className="btn ghost" onClick={() => void saveLink("")}>{t("Remove link")}</button>}
+        <button type="button" className="btn ghost" onClick={() => setLinking(null)}>{t("Cancel")}</button>
+        <button type="submit" className="btn primary" disabled={!linking.url.trim()}>{t("Save")}</button>
+      </div>
+    </form>
+  </div>;
+
   return <div className="workspace proxy-page" hidden={!active}>
     {store ? store(tools) : <>
       {/* Local mode: one NobleProxy card, worded for what the page shows right now. */}
@@ -869,5 +966,6 @@ export function ProxiesPage({ groups, marks = {}, folders = [], onChanged, activ
     </>}
     {dialog}
     {addDialog}
+    {linkDialog}
   </div>;
 }

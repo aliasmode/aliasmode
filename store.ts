@@ -202,6 +202,10 @@ export class ProfileStore {
         previous TEXT,
         rotating INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS proxy_links (
+        proxy_id TEXT PRIMARY KEY,
+        url TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS proxy_check_profiles (
         profile_id TEXT PRIMARY KEY,
         proxy_id TEXT NOT NULL
@@ -1055,6 +1059,21 @@ export class ProfileStore {
 
   dismissProxyCountryChange(id: string): void {
     this.db.query(`UPDATE proxy_exits SET previous = NULL WHERE proxy_id = ?`).run(id);
+  }
+
+  /** The provider link that gives a proxy a new IP, or "". It can hold a token: treat it like the proxy password. */
+  getProxyLink(id: string): string {
+    return this.db.query<{ url: string }, [string]>(`SELECT url FROM proxy_links WHERE proxy_id = ?`).get(id)?.url ?? "";
+  }
+
+  /** An empty link removes it. */
+  setProxyLink(id: string, url: string): void {
+    if (url) this.db.query(`INSERT OR REPLACE INTO proxy_links (proxy_id, url) VALUES (?,?)`).run(id, url);
+    else this.db.query(`DELETE FROM proxy_links WHERE proxy_id = ?`).run(id);
+  }
+
+  listProxyLinkIds(): string[] {
+    return this.db.query<{ id: string }, []>(`SELECT proxy_id AS id FROM proxy_links`).all().map((row) => row.id);
   }
 
   /** The proxy a Cloud profile opened with, so its marks show before the next listing. */

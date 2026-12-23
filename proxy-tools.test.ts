@@ -360,3 +360,40 @@ test("a check that finds another exit country marks the proxy and its profiles u
   expect((await request("dismiss-country", { proxyId: row!.proxyId })).status).toBe(200);
   expect((await health()).marks).toEqual({});
 });
+
+test("Change IP calls the saved link once, and no answer but the editor quotes it", async () => {
+  const { store, request, options, launcher } = setup();
+  options.proxyCheck = async () => ({ status: "working", attempts: 3, successes: 3, ip: "203.0.113.1", country: "US" });
+  const id = rowsOf(await events(await request("check", { scope: { all: true } })))[0]!.proxyId!;
+  let calls = 0, status = 200;
+  const provider = Bun.serve({ port: 0, fetch: () => { calls++; return new Response("ok", { status }); } });
+  const link = `http://127.0.0.1:${provider.port}/rotate?token=secret-token`;
+  try {
+    expect((await request("change-ip", { proxyId: id })).status).toBe(404);
+    for (const url of ["ftp://provider.example/secret-token", "secret-token"]) {
+      const rejected = await request("link-save", { proxyId: id, url });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.text()).not.toContain("secret-token");
+    }
+    expect((await request("link-save", { proxyId: id, url: link })).status).toBe(200);
+    expect(await (await request("link", { proxyId: id })).json()).toEqual({ ok: true, url: link });
+    const health = await (await handleUiRequest(new Request("http://localhost/ui/api/proxy-health"), launcher, store, null, options))!.text();
+    expect(JSON.parse(health).marks[id]).toEqual({ changeIp: true });
+    expect(health).not.toContain("secret-token");
+    expect(await (await request("change-ip", { proxyId: id })).json()).toEqual({ ok: true });
+    expect(calls).toBe(1);
+    status = 429;
+    const refused = await request("change-ip", { proxyId: id });
+    expect(await refused.json()).toEqual({ ok: false, error: "The change-IP link answered with an error", linkStatus: 429 });
+    expect(calls).toBe(2);
+    await provider.stop(true);
+    const gone = await request("change-ip", { proxyId: id });
+    expect(gone.status).toBe(502);
+    expect(await gone.text()).not.toContain("secret-token");
+    // A list keeps the link, and saving an empty one removes it.
+    store.keepProxyChecks(new Set());
+    expect(store.getProxyLink(id)).toBe(link);
+    await request("link-save", { proxyId: id, url: "" });
+    expect(store.listProxyLinkIds()).toEqual([]);
+  } finally { await provider.stop(true); }
+});

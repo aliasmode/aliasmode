@@ -12,7 +12,7 @@ import "./community.css";
 import { AgentHost } from "./agent.tsx";
 import { TelegramPrompt, telegramGroup, useTelegramPrompt } from "./community.tsx";
 import { HeartIcon, SupportPanel, SupportPromptCard, SupporterBadge, DEFAULT_SUPPORT_CENTS, isActiveSupporter, supportBonusCents, supporterOf, tiersOf, useSupportPrompt, useSupportStatus, type SupportSource } from "./support.tsx";
-import { ProxiesPage, ProxyMoved, proxyProblemCount, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
+import { ProxiesPage, ProxyMoved, changeProxyIp, newExitText, proxyProblemCount, ProxyToolsError, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
 import type { ProxyHealth, SavedProxyView } from "../proxy-tools-types.ts";
 import { readPref, writePref } from "./shell-prefs.ts";
 import { ServicesPage } from "./services.tsx";
@@ -1913,6 +1913,21 @@ function App() {
   // An open looks up the proxy's exit, so the marks are read again when the running browsers change.
   const runningProfiles = profiles.filter((profile) => profile.running).map((profile) => profile.id).join();
   useEffect(() => { if (proxyToolsReady) void loadProxyHealth(); }, [runningProfiles]);
+  const changeIp = async (profile: UiProfile, proxyId: string) => {
+    setActionErr(null);
+    flash(t("Changing the IP of {name}…", { name: profile.name }));
+    try {
+      const { text, problems } = newExitText(await changeProxyIp(proxyId, { ids: [profile.id], pool: [] }, t), t);
+      if (problems) setActionErr(text);
+      else flash(text);
+    } catch (error) {
+      // Only the fixed client messages reach the page.
+      setActionErr(error instanceof ProxyToolsError ? error.message : t("The change-IP link could not be opened. Check the link and your connection."));
+    } finally {
+      void loadProxyHealth();
+      setProxyRefresh((key) => key + 1);
+    }
+  };
   const dismissCountry = async (proxyId: string) => {
     try {
       if (!(await proxyRequest("dismiss-country", { proxyId })).ok) throw new Error();
@@ -5406,7 +5421,7 @@ function App() {
                               onClick={(event) => {
                                 if (rowMenu?.id === p.id) { setRowMenu(null); return; }
                                 const rect = event.currentTarget.getBoundingClientRect();
-                                const up = window.innerHeight - rect.bottom < 190;
+                                const up = window.innerHeight - rect.bottom < 230;
                                 setRowMenu({ id: p.id, left: Math.max(8, rect.right - 200), ...(up ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) });
                               }}
                             ><Icon name="more" className="sm" /></button>
@@ -5420,6 +5435,14 @@ function App() {
                                   disabled={!!busy[p.id]}
                                   onClick={() => startNewIdentity(p)}
                                 ><Icon name="refresh" className="sm" />{t("New identity")}</button>
+                              )}
+                              {proxyMarks.marks[proxyMarks.marked[p.id] ?? ""]?.changeIp && (
+                                <button
+                                  className="pop-item"
+                                  role="menuitem"
+                                  aria-label={t("Change the IP of {profile}", { profile: p.name })}
+                                  onClick={() => void changeIp(p, proxyMarks.marked[p.id]!)}
+                                ><Icon name="activity" className="sm" />{t("Change IP")}</button>
                               )}
                               {canEditRow && (
                                 <button

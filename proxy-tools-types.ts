@@ -69,6 +69,8 @@ export interface ProxyHealth {
 export interface ProxyMark {
   /** The exit country changed and the warning was not dismissed. */
   moved?: { from: string; to: string };
+  /** The proxy has a change-IP link. The link itself is read only to edit it. */
+  changeIp?: boolean;
 }
 
 export interface ProxyCheckView {

@@ -1560,5 +1560,18 @@
   "The exit country changed from {from} to {to}.": "出口國家/地區已從 {from} 變為 {to}。",
   "Country changed: {change}": "國家/地區已變更：{change}",
   "The warning could not be dismissed. Try again.": "無法關閉該警告。請重試。",
-  "This extension can send traffic around the profile's proxy.": "此擴充功能可以繞過設定檔的代理傳送流量。"
+  "This extension can send traffic around the profile's proxy.": "此擴充功能可以繞過設定檔的代理傳送流量。",
+  "The change-IP link answered with error {status}.": "更換 IP 連結回傳錯誤 {status}。",
+  "The change-IP link could not be opened. Check the link and your connection.": "無法開啟更換 IP 連結。請檢查連結和網路連線。",
+  "New exit: {exit}": "新出口：{exit}",
+  "The link was opened, but the proxy did not answer the check. Check it again.": "連結已開啟，但代理未回應檢查。請再次檢查。",
+  "The change-IP link could not be loaded. Try again.": "無法載入更換 IP 連結。請重試。",
+  "Enter an http or https link.": "請輸入 http 或 https 連結。",
+  "The change-IP link could not be saved. Try again.": "無法儲存更換 IP 連結。請重試。",
+  "Change IP": "更換 IP",
+  "Change-IP link": "更換 IP 連結",
+  "The link from your proxy provider that gives a new IP when it is opened. It stays on this computer.": "代理供應商提供的連結，開啟後即可取得新 IP。它僅保存在本機。",
+  "Remove link": "移除連結",
+  "Changing the IP of {name}…": "正在更換 {name} 的 IP…",
+  "Change the IP of {profile}": "更換 {profile} 的 IP"
 }
