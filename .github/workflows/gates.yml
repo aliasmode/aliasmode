@@ -36,7 +36,7 @@ on:
         default: windows,macos,macos-intel
         type: string
       chrome_channel:
-        description: "Stock Chrome control channel: stable or beta"
+        description: "Stock Chrome control: stable, beta, or for Windows an installer https://dl.google.com/release2/chrome/<id>_<version>/<version>_chrome_installer_uncompressed.exe"
         required: false
         default: stable
         type: string
@@ -97,7 +97,7 @@ jobs:
             chrome_channel=$IN_CHROME_CHANNEL; chrome_major=$IN_CHROME_MAJOR; firefox_version=$IN_FIREFOX_VERSION
           fi
           chrome_channel=${chrome_channel:-stable}; firefox_version=${firefox_version:-159.0.1}
-          case $chrome_channel in stable|beta) ;; *) echo "chrome_channel must be stable or beta" >&2; exit 1;; esac
+          [[ $chrome_channel =~ ^(stable|beta|https://dl\.google\.com/release2/chrome/[A-Za-z0-9_./-]+_chrome_installer_uncompressed\.exe)$ ]] || { echo "chrome_channel must be stable, beta or a Windows installer on dl.google.com" >&2; exit 1; }
           [[ $chrome_major =~ ^[0-9]*$ && $firefox_version =~ ^[0-9]+\.[0-9.]+$ ]] || { echo "bad chrome_major or firefox_version" >&2; exit 1; }
           matrix=$(jq -cn --arg os "${os:-windows,macos,macos-intel}" '{windows: "windows-latest", macos: "macos-15", "macos-intel": "macos-15-intel"} as $r
             | [$os | split(",")[] | select($r[.]) | {os: ., runner: $r[.]}]')
@@ -136,9 +136,18 @@ jobs:
         shell: pwsh
         run: |
           $beta = $env:CHROME_CHANNEL -eq "beta"
-          $msi = if ($beta) { "beta/googlechromebetastandaloneenterprise64.msi" } else { "googlechromestandaloneenterprise64.msi" }
-          Invoke-WebRequest "https://dl.google.com/dl/chrome/install/$msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
-          Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
+          if ($env:CHROME_CHANNEL -like "https://*") {
+            # One version by its address, for a major that no channel gives now. It installs over the runner's Chrome.
+            $setup = "$env:RUNNER_TEMP\chrome-setup.exe"
+            curl.exe -fsSL -o $setup $env:CHROME_CHANNEL
+            $signature = Get-AuthenticodeSignature $setup
+            if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notlike "*O=Google LLC*") { throw "The Chrome installer has no valid Google signature" }
+            Start-Process $setup -Wait -ArgumentList "--system-level --do-not-launch-chrome"
+          } else {
+            $msi = if ($beta) { "beta/googlechromebetastandaloneenterprise64.msi" } else { "googlechromestandaloneenterprise64.msi" }
+            Invoke-WebRequest "https://dl.google.com/dl/chrome/install/$msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
+            Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
+          }
           $exe = if ($beta) { "C:\Program Files\Google\Chrome Beta\Application\chrome.exe" } else { "C:\Program Files\Google\Chrome\Application\chrome.exe" }
           $version = (Get-Item $exe).VersionInfo.ProductVersion
           "Chrome $env:CHROME_CHANNEL $version"
