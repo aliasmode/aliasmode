@@ -78,10 +78,10 @@ permissions:
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
 env:
   ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r2
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "48833566269"
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51247088392"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
-  ALIASMODE_FIREFOX_BUILD_BRANCH: engine/159-next
-  ALIASMODE_FIREFOX_BUILD_SHA: 0357efe2a197356d49c5dafaefd429dd732e3af3
+  ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
+  ALIASMODE_FIREFOX_BUILD_SHA: 955f92fb7849c50ce273d4f874f9f04d5c2588f3
 
 jobs:
   windows:
@@ -318,37 +318,27 @@ jobs:
               throw new Error("invalid AliasMode Firefox source repository");
             }
           ' "$run"
-      - name: Download the pinned release archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download "$ALIASMODE_FIREFOX_RELEASE" --repo aliasmode/aliasmode-firefox --pattern "${{ matrix.archive }}" --dir artifacts/firefox
-      - name: Install verified owned browser
+      - uses: actions/download-artifact@v4
+        with:
+          name: AliasModeBuilds-${{ matrix.platform == 'darwin' && 'macos' || 'linux' }}-${{ matrix.architecture }}
+          path: artifacts/firefox
+          github-token: ${{ github.token }}
+          repository: aliasmode/aliasmode-firefox
+          run-id: ${{ env.ALIASMODE_FIREFOX_BUILD_RUN_ID }}
+      - name: Unpack the build under test
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s dotglob nullglob
-          entries=(artifacts/firefox/*)
-          shopt -u dotglob
-          if (( ${#entries[@]} != 1 )) || [[ ! -f "${entries[0]}" || -L "${entries[0]}" || "${entries[0]}" != *.zip ]]; then
-            printf '%s\n' "AliasMode Firefox artifact must contain exactly one regular ZIP archive" >&2
-            exit 1
+          (cd artifacts/firefox && shasum -a 256 --check SHA256SUMS-*)
+          root="$RUNNER_TEMP/firefox-under-test"; mkdir "$root"
+          if [[ "${{ matrix.platform }}" == darwin ]]; then
+            ditto -x -k "artifacts/firefox/${{ matrix.archive }}" "$root"; browser="$root/AliasMode.app/Contents/MacOS/aliasmode"
+          else
+            unzip -q "artifacts/firefox/${{ matrix.archive }}" -d "$root"; browser="$root/aliasmode"
           fi
-          install_root="$(mktemp -d "$RUNNER_TEMP/firefox-install-${{ matrix.platform }}-XXXXXX")"
-          installed="$(ALIASMODE_FIREFOX_ARCHIVE="${entries[0]}" ALIASMODE_FIREFOX_INSTALL_ROOT="$install_root" bun -e '
-            import { installFirefox } from "./firefox-install.ts";
-            const result = await installFirefox({
-              archive: process.env.ALIASMODE_FIREFOX_ARCHIVE,
-              cwd: process.env.ALIASMODE_FIREFOX_INSTALL_ROOT,
-            });
-            console.log(JSON.stringify(result));
-          ')"
-          browser="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).path)' "$installed")"
-          sha256="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).sha256)' "$installed")"
-          [[ "$browser" == "$install_root/"* && -x "$browser" && "$sha256" =~ ^[a-f0-9]{64}$ ]]
-          {
-            printf 'ALIASMODE_FIREFOX_BINARY_PATH=%s\n' "$browser"
-            printf 'ALIASMODE_FIREFOX_BINARY_SHA256=%s\n' "$sha256"
-          } >> "$GITHUB_ENV"
+          test -x "$browser"
+          printf 'ALIASMODE_FIREFOX_BINARY_PATH=%s\n' "$browser" >> "$GITHUB_ENV"
+          printf 'ALIASMODE_FIREFOX_BINARY_SHA256=%s\n' "$(shasum -a 256 "$browser" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Verify native browser architecture and version
         shell: bash
         run: |
@@ -435,6 +425,15 @@ jobs:
             ${{ runner.temp }}/firefox-headed-proof/firefox-dock-tabs-*.png
             ${{ runner.temp }}/firefox-headed-proof/firefox-native-buttons-*.txt
           if-no-files-found: warn
+      - name: Badge, keep-active and media
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: node scripts/r3-check.mjs "$ALIASMODE_FIREFOX_BINARY_PATH" "$RUNNER_TEMP/r3"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.platform == 'darwin'
+        with:
+          name: r3-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/r3
       - name: Prove detached Firefox owner lifecycle
         shell: bash
         run: |
