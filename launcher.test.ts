@@ -37,6 +37,7 @@ import {
   platformHomeUrl,
   quoteWindowsCommandArg,
   readSnapshotChildBounded,
+  browserTimezone,
   shouldLaunchViaWindowsSession,
   splitLaunchUrls,
   type SpawnFn,
@@ -5506,6 +5507,39 @@ test("AliasMode Chromium starts without the missing Google API keys bar; CloakBr
   };
   expect(await launchEnv("aliasmode")).toEqual([{ GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }]);
   expect(await launchEnv("cloakbrowser")).toEqual([undefined]);
+});
+
+test("on Linux and macOS an AliasMode Chromium starts with its profile's zone as TZ, on Windows without one", async () => {
+  const launchTz = async (hostPlatform: "win32" | "darwin" | "linux") => {
+    const store = new ProfileStore(":memory:");
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), timezone: "Asia/Tokyo", timezoneManual: true };
+    store.upsertProfile(profile);
+    const f = fleet();
+    const zones: Array<string | undefined> = [];
+    const launcher = newLauncher(store, f, [], undefined, undefined, {
+      hostPlatform,
+      hostArch: hostPlatform === "darwin" ? "arm64" : "x64",
+      chromiumRuntimeRoot: "/fake/runtimes",
+      ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
+      ensureFirefoxFontPack: async () => "/fake/fonts",
+      chromiumSandboxBlocked: () => false,
+      spawn: (bin, args, env) => { zones.push(env?.TZ); return f.spawn(bin, args); },
+    });
+    await launcher.start(profile.id);
+    await launcher.stop(profile.id);
+    store.close();
+    return zones[0];
+  };
+  // Only a zone this computer has a file of.
+  const known = existsSync("/usr/share/zoneinfo/Asia/Tokyo") ? "Asia/Tokyo" : undefined;
+  expect(await launchTz("linux")).toBe(known);
+  expect(await launchTz("darwin")).toBe(known);
+  expect(await launchTz("win32")).toBeUndefined();
+  const has = (path: string) => path === "/usr/share/zoneinfo/America/New_York";
+  expect(browserTimezone("America/New_York", "linux", has)).toBe("America/New_York");
+  expect(browserTimezone("Europe/Berlin", "linux", has)).toBeUndefined();
+  expect(browserTimezone("", "darwin", () => true)).toBeUndefined();
+  expect(browserTimezone(undefined, "linux", () => true)).toBeUndefined();
 });
 
 test("a Chromium 155 profile keeps the display scale of its first open on every Windows computer", async () => {

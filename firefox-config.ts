@@ -13,6 +13,7 @@ import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, Profile
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
+import { isSoftwareRenderer } from "./software-host.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
 import type { ProfileGeolocation } from "./geoip.ts";
 
@@ -70,10 +71,14 @@ function fitThreads(config: Record<string, JsonValue>, os: PersonaOs, intelMac: 
   }
 }
 
+/** The end of every graphics card's name in Firefox (SanitizeRenderer.cpp). */
+const SIMILAR = ", or similar";
+
 /**
  * Real graphics identities per system from the engine's data set, weighted by how
  * common they are. Each has the vendor, the renderer and the matching WebGL limits.
- * Software renderers are left out: they are no device identity. On macOS only Apple's:
+ * Software renderers are left out: they are no device identity. So are names without
+ * ", or similar", recorded with an old or changed Firefox. On macOS only Apple's:
  * stock Firefox names every Apple Silicon GPU "Apple M1, or similar" (SanitizeRenderer.cpp),
  * and the set's Intel, AMD and Direct3D rows are no current Mac. Its 8192 texture limits are
  * the ones stock Firefox reports and enforces on every Mac (GLContext.cpp, bug 1544446).
@@ -87,7 +92,7 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
   database.close();
   const forSystem = (column: "win" | "mac" | "lin", accept = (_keys: Record<string, JsonValue>) => true) => rows.flatMap((row) => {
     const { webGl2Enabled, ...keys } = JSON.parse(row.data) as Record<string, JsonValue>;
-    return row[column] > 0 && webGl2Enabled === true && !/SwiftShader|Basic Render/i.test(row.renderer) && accept(keys)
+    return row[column] > 0 && webGl2Enabled === true && row.renderer.endsWith(SIMILAR) && !isSoftwareRenderer(row.renderer) && accept(keys)
       ? [{ weight: row[column], keys }]
       : [];
   });
@@ -130,6 +135,46 @@ function pickGraphics(options: GraphicsIdentity[], seed: number): Record<string,
     if (remaining < 0) return structuredClone(option.keys);
   }
   return structuredClone(options.at(-1)!.keys);
+}
+
+/** Extensions no release Firefox shows: drafts, and one for phones. */
+const NEVER_SHOWN_EXTENSIONS = new Set(["WEBGL_multi_draw", "WEBGL_clip_cull_distance", "WEBGL_compressed_texture_etc1"]);
+const MAX_UNIFORM_BLOCK_SIZE = "35376";
+
+/**
+ * Bring a stored graphics identity to what stock Firefox 159 shows on that card. The data set was
+ * recorded with Firefox 146 and older, and stored profiles keep its values. Since then Firefox:
+ * - shows EXT_depth_clamp, EXT_polygon_offset_clamp, EXT_clip_control and EXT_texture_mirror_clamp_to_edge
+ *   with Direct3D 11 and with the OpenGL drivers of Linux. OpenGL 4.1 of macOS has only the first.
+ * - shows EXT_texture_norm16 on WebGL2.
+ * - makes WebGL1 on the same OpenGL profile as WebGL2, so both show the same line and point sizes.
+ * - caps the uniform block size at 64 KiB.
+ * - ends every card's name in ", or similar" (SanitizeRenderer.cpp).
+ * The same rules as in the engine's own launcher (aliasmode-firefox typescript/src/webgl.ts).
+ */
+function currentWebGl(config: Record<string, JsonValue>, os: PersonaOs): void {
+  const renderer = config["webGl:renderer"];
+  if (typeof renderer === "string" && renderer && !renderer.endsWith(SIMILAR)) {
+    config["webGl:renderer"] = renderer.replace(/\/PCIe?\/SSE2$/, "") + SIMILAR;
+  }
+  const added = os === "macos" ? [] : ["EXT_depth_clamp", "EXT_polygon_offset_clamp", "EXT_clip_control", "EXT_texture_mirror_clamp_to_edge"];
+  for (const [context, own] of [["webGl", []], ["webGl2", ["EXT_texture_norm16"]]] as const) {
+    const list = config[`${context}:supportedExtensions`];
+    if (!isStrings(list)) continue;
+    const shown = new Set([...list.filter((name) => !NEVER_SHOWN_EXTENSIONS.has(name)), ...added, ...own]);
+    // Firefox lists them by name, ignoring case.
+    config[`${context}:supportedExtensions`] = [...shown].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+  }
+  const one = config["webGl:parameters"], two = config["webGl2:parameters"];
+  if (!isRecord(one) || !isRecord(two)) return;
+  const second = { ...two } as Record<string, JsonValue>;
+  if (Number(second[MAX_UNIFORM_BLOCK_SIZE]) > 65536) second[MAX_UNIFORM_BLOCK_SIZE] = 65536;
+  const first = { ...one } as Record<string, JsonValue>;
+  for (const [name, value] of Object.entries(second)) {
+    if (first[name] != null && value != null && typeof value !== "string") first[name] = value;
+  }
+  config["webGl:parameters"] = first;
+  config["webGl2:parameters"] = second;
 }
 
 function isAppleGraphics(config: Record<string, JsonValue>): boolean {
@@ -346,6 +391,7 @@ export function firefoxLaunchConfig(
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     Object.assign(config, graphics);
   }
+  currentWebGl(config, os);
   fitThreads(config, os, !!intelMac, (key) => seedFraction(seed(key)));
   // A count the user set wins, even one no real desktop of this card shows.
   if (profile.hardware) config["navigator.hardwareConcurrency"] = profile.hardware.cores;

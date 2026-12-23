@@ -5,6 +5,7 @@ import {
 } from "./firefox-config.ts";
 import macVoiceLists from "./firefox-data/mac-voices.json";
 import { encodePortableProfile, decodePortableProfile } from "./portable-profile.ts";
+import { isSoftwareRenderer } from "./software-host.ts";
 import type { FirefoxProfileConfig, JsonValue, Profile } from "./types.ts";
 
 function profile(fingerprintSeed: number, config: Record<string, JsonValue> = {}, runtimeVersion = "156.0.1-beta.36"): Profile {
@@ -530,6 +531,90 @@ test("a macOS profile on another computer keeps its Hiragino faces: the font pac
   expect(firefoxLaunchConfig(mac).fonts).toEqual(stockMac);
 });
 
+/** A graphics identity without its extension lists, which a launch brings to the current Firefox. */
+const withoutLists = (keys: Record<string, JsonValue>) =>
+  Object.fromEntries(Object.entries(keys).filter(([key]) => !key.endsWith(":supportedExtensions")));
+
+/** Read from stock Firefox 159.0.1 on GitHub runners: Windows with Direct3D 11, and macOS on Apple silicon. */
+const STOCK_WEBGL_LISTS = {
+  windows: {
+    webGl: [
+      "ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_clip_control", "EXT_color_buffer_half_float", "EXT_depth_clamp", "EXT_float_blend",
+      "EXT_frag_depth", "EXT_polygon_offset_clamp", "EXT_shader_texture_lod", "EXT_sRGB", "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "EXT_texture_mirror_clamp_to_edge", "OES_element_index_uint",
+      "OES_fbo_render_mipmap", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float",
+      "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers",
+      "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+    webGl2: [
+      "EXT_clip_control", "EXT_color_buffer_float", "EXT_depth_clamp", "EXT_float_blend", "EXT_polygon_offset_clamp", "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "EXT_texture_mirror_clamp_to_edge", "EXT_texture_norm16",
+      "OES_draw_buffers_indexed", "OES_texture_float_linear", "OVR_multiview2", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+  },
+  macos: {
+    webGl: [
+      "ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_color_buffer_half_float", "EXT_depth_clamp", "EXT_float_blend", "EXT_frag_depth",
+      "EXT_shader_texture_lod", "EXT_sRGB", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "OES_element_index_uint",
+      "OES_fbo_render_mipmap", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float",
+      "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers",
+      "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+    webGl2: [
+      "EXT_color_buffer_float", "EXT_depth_clamp", "EXT_float_blend", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic",
+      "EXT_texture_norm16", "OES_draw_buffers_indexed", "OES_texture_float_linear", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+  },
+};
+
+test("a launch shows the WebGL lists and values of stock Firefox 159 for the stored card", () => {
+  const platform = { windows: "Win32", macos: "MacIntel", linux: "Linux x86_64" };
+  for (const os of ["windows", "macos", "linux"] as const) {
+    for (let seed = 1; seed <= 120; seed++) {
+      const card = graphicsIdentity(os, seed);
+      const stored = profile(seed, { "navigator.platform": platform[os], ...card });
+      const saved = structuredClone(stored.firefox);
+      const shown = firefoxLaunchConfig(stored) as Record<string, any>;
+      // Direct3D 11 gives every card of feature level 11 the same lists, and a Mac has one set.
+      if (os === "macos" || (os === "windows" && String(card["webGl:renderer"]).includes("vs_5_0"))) {
+        for (const context of ["webGl", "webGl2"] as const) expect(shown[`${context}:supportedExtensions`]).toEqual(STOCK_WEBGL_LISTS[os][context]);
+      }
+      for (const context of ["webGl", "webGl2"]) {
+        const list = shown[`${context}:supportedExtensions`] as string[];
+        expect(list).toContain("EXT_depth_clamp");
+        expect(list.includes("EXT_texture_norm16")).toBe(context === "webGl2");
+        for (const name of ["EXT_clip_control", "EXT_polygon_offset_clamp", "EXT_texture_mirror_clamp_to_edge"]) {
+          expect(list.includes(name)).toBe(os !== "macos");
+        }
+        expect(new Set(list).size).toBe(list.length);
+      }
+      // One driver value for both contexts: 33901 point sizes, 33902 line widths.
+      for (const name of [3379, 33901, 33902]) expect(shown["webGl:parameters"][name]).toEqual(shown["webGl2:parameters"][name]);
+      expect(shown["webGl2:parameters"][35376]).toBe(65536);
+      expect(stored.firefox).toEqual(saved);
+    }
+  }
+  // Every name ends as in stock Firefox, also one an older version stored.
+  for (const [name, expected] of [
+    ["NVIDIA GeForce GTX 980/PCIe/SSE2", "NVIDIA GeForce GTX 980, or similar"], ["Intel(R) HD Graphics 400", "Intel(R) HD Graphics 400, or similar"],
+    ["Radeon R9 200 Series, or similar", "Radeon R9 200 Series, or similar"],
+  ]) expect(onLinux(profile(1, { "navigator.platform": "Linux x86_64", "webGl:vendor": "x", "webGl:renderer": name! }))["webGl:renderer"]).toBe(expected!);
+});
+
+test("a new profile never gets a software renderer or a name stock Firefox does not show", () => {
+  for (const os of ["windows", "macos", "linux"] as const) {
+    for (let seed = 1; seed <= 500; seed++) {
+      const name = String(graphicsIdentity(os, seed)["webGl:renderer"]);
+      expect(name).toEndWith(", or similar");
+      expect(isSoftwareRenderer(name)).toBe(false);
+    }
+  }
+});
+
 test("a macOS profile shows Apple graphics only, with the texture limits stock Firefox reports on a Mac", () => {
   for (let seed = 1; seed <= 500; seed++) {
     const keys = graphicsIdentity("macos", seed);
@@ -545,13 +630,13 @@ test("a macOS profile shows Apple graphics only, with the texture limits stock F
   for (const card of [graphicsIdentity("windows", 7), intel]) {
     const stored = profile(8, { "navigator.platform": "MacIntel", ...card });
     const saved = structuredClone(stored.firefox);
-    expect(firefoxLaunchConfig(stored)).toMatchObject(apple);
+    expect(firefoxLaunchConfig(stored)).toMatchObject(withoutLists(apple));
     expect(firefoxGraphicsRenderer(stored)).toBe("Apple M1, or similar");
     expect(stored.firefox).toEqual(saved);
   }
   // A Windows profile keeps its card, and a profile without a stored card gets none.
   const windows = profile(8, graphicsIdentity("windows", 7));
-  expect(firefoxLaunchConfig(windows)).toMatchObject(graphicsIdentity("windows", 7));
+  expect(firefoxLaunchConfig(windows)).toMatchObject(withoutLists(graphicsIdentity("windows", 7)));
   expect(firefoxGraphicsRenderer(windows)).toBe(graphicsIdentity("windows", 7)["webGl:renderer"]!);
   expect(firefoxLaunchConfig(profile(8, { "navigator.platform": "MacIntel" }))).not.toHaveProperty("webGl:vendor");
   expect(firefoxGraphicsRenderer(profile(8, { "navigator.platform": "MacIntel" }))).toBeUndefined();
@@ -590,7 +675,7 @@ test("on an Intel Mac a macOS profile shows an Intel or AMD Mac card of that Mac
   const kept = profile(4, { "navigator.platform": "MacIntel", ...Object.fromEntries(Object.entries(radeon).filter(([key]) => /^webGl2?:/.test(key))) });
   expect(firefoxLaunchConfig(kept, undefined, undefined, undefined, { vendor: "amd" })).toMatchObject({ "webGl:renderer": radeon["webGl:renderer"] });
   expect(firefoxGraphicsRenderer(profile(3, { "navigator.platform": "MacIntel", ...apple }), { vendor: "amd" })).toBe(radeon["webGl:renderer"]);
-  expect(firefoxLaunchConfig(profile(8, graphicsIdentity("windows", 7)), undefined, undefined, undefined, {})).toMatchObject(graphicsIdentity("windows", 7));
+  expect(firefoxLaunchConfig(profile(8, graphicsIdentity("windows", 7)), undefined, undefined, undefined, {})).toMatchObject(withoutLists(graphicsIdentity("windows", 7)));
 });
 
 test("the Intel Mac GPU vendor comes from system_profiler, Intel first on a Mac with both", () => {

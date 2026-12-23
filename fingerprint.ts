@@ -100,10 +100,12 @@ const CHROMIUM_GPU_ANCHORS: Record<string, string> = {
   "windows-nvidia": "windows-d3d11-nvidia-0947761dfbe9",
   "windows-qualcomm": "windows-d3d11-qualcomm-6388f9914f3f",
   "macos-apple": "macos-metal-apple-850a91233555",
-  "linux-nvidia": "linux-vulkan-nvidia-adf287b8f0ee",
 };
-/** Host GPUs with no measured family that the engine shows as they are, on their own system. */
-const CHROMIUM_HOST_GPU_FAMILIES = new Set(["windows-amd", "linux-intel", "linux-amd", "macos-intel", "macos-amd"]);
+/**
+ * Host GPUs that the engine shows as they are, on their own system: those with no measured family, and
+ * NVIDIA on Linux, where the measured family names Vulkan while Chrome draws with OpenGL there.
+ */
+const CHROMIUM_HOST_GPU_FAMILIES = new Set(["windows-amd", "linux-intel", "linux-amd", "linux-nvidia", "macos-intel", "macos-amd"]);
 /** Selects a GPU family by its full id. */
 export const CHROMIUM_ANCHOR_SWITCH = "--fingerprint-anchor";
 /** The stored anchor for the engine's host-GPU switch. */

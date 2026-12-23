@@ -373,6 +373,16 @@ export type SpawnFn = (binary: string, args: string[], env?: Record<string, stri
 export const ALIASMODE_CHROMIUM_ENV: Readonly<Record<string, string>> = {
   GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no",
 };
+/**
+ * The TZ of a profile's browser on Linux and macOS: the profile's zone. The engines give page scripts
+ * that zone, but the times the browser makes with the C library follow TZ (document.lastModified, say).
+ * Windows has no such variable. Undefined for a zone this computer has no file of: the C library would
+ * then use UTC.
+ */
+export function browserTimezone(timezone: string | undefined, platform: NodeJS.Platform, exists: (path: string) => boolean = existsSync): string | undefined {
+  const zone = canonicalTimezone(timezone);
+  return platform !== "win32" && zone && exists(`/usr/share/zoneinfo/${zone}`) ? zone : undefined;
+}
 export type FetchFn = (url: string) => Promise<{ ok: boolean; json(): Promise<any> }>;
 export type LaunchNavigator = (ws: string, urls: string[], replacePages?: boolean) => Promise<void>;
 export interface BrowserProcessIdentity {
@@ -2444,11 +2454,14 @@ export class Launcher {
       this.store.recordLaunch(provisionalLaunch);
       this.autofill?.install(provisionalLaunch);
       spawnAttempted = true;
+      const timezone = browserTimezone(profile.timezone, this.hostPlatform);
       try {
         proc = this.spawnFn(
           spawnVerifiedBinary.path,
           args,
-          profile.chromiumRuntime ? { ...ALIASMODE_CHROMIUM_ENV, ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}) } : undefined,
+          profile.chromiumRuntime
+            ? { ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}) }
+            : undefined,
         );
       } catch {
         throw new BrowserLaunchError("process_spawn");
@@ -2877,6 +2890,7 @@ export class Launcher {
           this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform), softwareHost),
         // On a computer that draws in software, the profile's text bucket (real-variation.ts).
         ...(softwareHost && this.hostPlatform === "linux" ? { fontconfigFile: this.textBucketFontconfig(profile) } : {}),
+        timezone: browserTimezone(profile.timezone, this.hostPlatform),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),

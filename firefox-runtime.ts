@@ -39,6 +39,8 @@ export interface StartFirefoxOwnerInput {
   prefs?: Record<string, JsonValue>;
   /** The browser's FONTCONFIG_FILE on Linux: the profile's text bucket (real-variation.ts). */
   fontconfigFile?: string;
+  /** The browser's TZ on Linux and macOS: the profile's zone (launcher.ts browserTimezone). */
+  timezone?: string;
   proxy?: { server: string; username?: string; password?: string; bypass?: string };
   headless?: boolean;
   args?: string[];

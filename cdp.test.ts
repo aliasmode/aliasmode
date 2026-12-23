@@ -306,7 +306,7 @@ test("mandatory CDP probe preserves its operation error over cleanup failure", a
 });
 
 /** A browser over plain CDP with the given page targets; it records every command. */
-function fakeChromium(pages: Array<{ targetId: string; url: string; browserContextId?: string }>, failUrl?: string) {
+function fakeChromium(pages: Array<{ targetId: string; url: string; browserContextId?: string }>, failUrl?: string, windowState = "normal") {
   const calls: string[] = [];
   let created = 0;
   const server = Bun.serve({
@@ -319,6 +319,7 @@ function fakeChromium(pages: Array<{ targetId: string; url: string; browserConte
         calls.push(`${method}${params?.targetId ? ` ${params.targetId}` : ""}${params?.url ? ` ${params.url}` : ""}`);
         if (method === "Target.getBrowserContexts") return reply({ browserContextIds: ["isolated"] });
         if (method === "Target.getTargets") return reply({ targetInfos: [...pages.map((page) => ({ type: "page", ...page })), { targetId: "sw", type: "service_worker", url: "https://a.example/sw.js" }] });
+        if (method === "Browser.getWindowForTarget") return reply({ windowId: 1, bounds: { windowState } });
         if (method === "Target.createTarget") return reply({ targetId: `new${++created}` });
         if (method === "Target.attachToTarget") return reply({ sessionId: `s-${params.targetId}` });
         if (method === "Page.navigate") {
@@ -371,6 +372,24 @@ test("raw CDP keeps open user pages and closes a stray first-run tab", async () 
   } finally {
     browser.stop();
   }
+});
+
+test("raw CDP gives one start page in the empty tab the focus before it loads", async () => {
+  const empty = { targetId: "blank", url: "chrome://newtab/" };
+  const run = async (urls: string[], pages = [empty], windowState = "normal") => {
+    const browser = fakeChromium(pages, undefined, windowState);
+    try {
+      await openChromiumPages(browser.endpoint, urls);
+      return browser.calls.filter((call) => /^Page\.(bringToFront|navigate)/.test(call));
+    } finally {
+      browser.stop();
+    }
+  };
+  expect(await run(["https://a.example/"])).toEqual(["Page.bringToFront", "Page.navigate https://a.example/"]);
+  // The last of several pages opens in front with the focus. A minimized window stays minimized.
+  expect((await run(["https://a.example/", "https://b.example/"])).sort()).toEqual(["Page.navigate https://a.example/", "Page.navigate https://b.example/"]);
+  expect(await run(["https://a.example/"], [empty], "minimized")).toEqual(["Page.navigate https://a.example/"]);
+  expect(await run(["https://a.example/"], [{ targetId: "user", url: "https://x.com/home" }])).toEqual(["Page.navigate https://a.example/"]);
 });
 
 test("raw CDP loads every page and then reports the first failed one", async () => {
