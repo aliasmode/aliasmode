@@ -16,6 +16,50 @@
     "creepjs/emoji-glyph-metrics-vs-os": {
       "reason": "Per-profile canvas noise changes the emoji pixel hash; the glyph metrics themselves must equal stock.",
       "compare": ["smile", "melting", "newest", "colour"]
+    },
+    "academic/screen-frame-missing-taskbar-or-menubar": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["width", "height", "availWidth", "availHeight", "availLeft", "availTop", "colorDepth", "pixelDepth", "dpr", "fullscreen", "orientation"]
+    },
+    "antidetect-tells/screen-avail-reserve": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["w", "h", "aw", "ah", "at", "al", "reserveX", "reserveY", "colorDepth", "pixelDepth", "dpr", "orientation", "isExtended"]
+    },
+    "creepjs/viewport-equals-screen-no-browser-chrome": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["screen", "avail", "availPos", "chromeHeight", "noChrome", "noTaskbar", "equalsScreen", "orientation", "dpr", "colorDepth"]
+    },
+    "evasion-negative-space/automation-viewport": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["dpr", "fullscreen", "chromeDelta", "defaultViewport", "outerEqInner", "screenEqViewport", "screen800"]
+    },
+    "fpjs-botd-vastel/window-larger-than-screen": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["screen", "avail", "isExtended", "dpr", "bad"]
+    },
+    "fpjs-botd-vastel/default-automation-geometry": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["warns", "screen", "chromeHeight", "chromeWidth", "fullscreenLike"]
+    },
+    "gecko-webkit/gecko-canvas-placeholder-without-rfp": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["gecko", "solidFillBadPixels", "twoIdenticalDrawsDiffer", "timerMin", "hardwareConcurrency", "maxTouchPoints", "screen", "timeZone"]
+    },
+    "gecko-webkit/firefox-headless-signature": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["gecko", "anyPointerNone", "anyHoverNone", "pointerFine", "anyPointerFine", "hoverHover", "screen", "scrollbarPx"]
+    },
+    "own-engines/scrollbar-width": {
+      "reason": "zoomHint follows the width of the profile's own window.",
+      "compare": ["w", "h", "thin", "none", "dpr"]
+    },
+    "creepjs/media-devices-empty-on-desktop": {
+      "reason": "The profile's own media devices; a runner without a sound card has none, so stock shows none there.",
+      "compare": ["labelsEmpty"]
+    },
+    "own-engines/media-devices-desktop": {
+      "reason": "The profile's own media devices; a runner without a sound card has none, so stock shows none there.",
+      "compare": ["labelsHidden", "ids", "groups"]
     }
   }
 }

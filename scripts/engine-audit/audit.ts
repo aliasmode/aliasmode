@@ -37,7 +37,7 @@ import { completeProfileFingerprint, firefoxLaunchConfig, firefoxStartupPrefs, F
 import { firefoxFontPackFontsDir, firefoxFontPackFor, firefoxFontPackPrefs } from "../../firefox-fonts.ts";
 import { firefoxBuildForHost, firefoxReleaseArchiveUrl } from "../../firefox-install.ts";
 import { firefoxLaunchOptions } from "../../firefox-worker.mjs";
-import { Launcher } from "../../launcher.ts";
+import { ALIASMODE_CHROMIUM_ENV, Launcher } from "../../launcher.ts";
 import { ensureDuckDuckGoDefault } from "../../search-provider.ts";
 import { ProfileStore } from "../../store.ts";
 import type { Profile } from "../../types.ts";
@@ -88,9 +88,11 @@ export async function open(specFile: string, dir: string, url: string): Promise<
     const software = HOST_OS !== "macos" && spec.profile.platformOs === HOST_OS
       && await drawsInSoftware(spec, "chromium", spec.chromium, HOST_OS) === true;
     const args = l.buildArgs(spec.profile, PORTS.end, l.userDataDir(id), [], undefined, false, false, spec.webRtcIp, false, undefined, software);
-    const env = software && HOST_OS === "linux"
-      ? { ...process.env, FONTCONFIG_FILE: writeTextBucketFontconfig(join(dir, "text-buckets"), textBucket(spec.profile.fingerprintSeed, "linux"), process.env.FONTCONFIG_FILE || undefined) }
-      : process.env;
+    const env = {
+      ...process.env, ...ALIASMODE_CHROMIUM_ENV,
+      ...(software && HOST_OS === "linux"
+        ? { FONTCONFIG_FILE: writeTextBucketFontconfig(join(dir, "text-buckets"), textBucket(spec.profile.fingerprintSeed, "linux"), process.env.FONTCONFIG_FILE || undefined) } : {}),
+    };
     process.stderr.write(`plain: software host ${software}\n`);
     const child = spawn(spec.chromium, [...args, url], { stdio: "ignore", detached: !WIN, env });
     writeFileSync(spec.pidFile, JSON.stringify([child.pid]));
