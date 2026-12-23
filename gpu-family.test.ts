@@ -3,12 +3,16 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildNewProfile, freshIdentity, withDefaultBrowser } from "./create.ts";
-import { chromiumGpuArgs, chromiumHasExitSwitches, chromiumMediaArgs, deriveFingerprintFlags, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
+import { chromiumGpuArgs, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
 import { createFirefoxProfileConfig } from "./firefox-config.ts";
 import { detectHostGpu, hostGpuVendor, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpuVendor } from "./host-gpu.ts";
 import { parseExport, serializeAdsTxt, serializeXlsxRows } from "./parse.ts";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
+import { Launcher } from "./launcher.ts";
 import { ProfileStore } from "./store.ts";
+
+/** What a new profile of this computer's own system stores about its release. Linux has none. */
+const ownRelease = hostOsRelease() ? { osRelease: hostOsRelease() } : {};
 
 test("Windows takes the GPU that drives a display, and skips virtual adapters", () => {
   const nvidia = { PNPDeviceID: "PCI\\VEN_10DE&DEV_2482&SUBSYS_00000000&REV_A1\\4&1", CurrentHorizontalResolution: 2560 };
@@ -93,10 +97,10 @@ test("New identity makes the GPU decision again on this computer and drops the o
   };
   const expected = newProfileGpuIdentity(host, host, "nvidia");
   // A new identity is a new profile: it also takes the second media device table.
-  const fresh = { ...(expected ? { gpu: expected } : {}), mediaCatalogue: 2 };
+  const fresh = { ...(expected ? { gpu: expected } : {}), mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease };
   expect(freshIdentity(old, () => false, "nvidia").identity).toEqual(fresh);
   // This computer's GPU is not read: the profile stores no decision, not the old one.
-  expect(freshIdentity(old, () => false, undefined).identity).toEqual({ mediaCatalogue: 2 });
+  expect(freshIdentity(old, () => false, undefined).identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
   // A profile made before identities existed gets this computer's decision.
   const { identity: _identity, ...older } = old;
   expect(freshIdentity(older, () => false, "nvidia").identity).toEqual(fresh);
@@ -104,7 +108,7 @@ test("New identity makes the GPU decision again on this computer and drops the o
   const store = new ProfileStore(":memory:");
   store.upsertProfile(old);
   store.resetIdentity(freshIdentity(store.getProfile(old.id)!, () => false, undefined));
-  expect(store.getProfile(old.id)?.identity).toEqual({ mediaCatalogue: 2 });
+  expect(store.getProfile(old.id)?.identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
   store.resetIdentity(freshIdentity(store.getProfile(old.id)!, () => false, "nvidia"));
   expect(store.getProfile(old.id)?.identity).toEqual(fresh);
   // CloakBrowser stores no GPU decision.
@@ -175,16 +179,16 @@ test("new AliasMode Chromium profiles store the host GPU; CloakBrowser and hosts
     linux: { anchor: "host", flag: "--fingerprint-gpu-host" },
   }[host as "windows" | "linux"];
   if (nvidiaGpu) {
-    expect(nvidia.identity).toEqual({ gpu: { vendor: "nvidia", anchor: nvidiaGpu.anchor }, mediaCatalogue: 2 });
+    expect(nvidia.identity).toEqual({ gpu: { vendor: "nvidia", anchor: nvidiaGpu.anchor }, mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
     expect(deriveFingerprintFlags(nvidia)).toContain(nvidiaGpu.flag);
   }
-  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "amd").identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2 });
-  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2 });
-  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "windows" ? "linux" : "windows" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2 });
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "amd").identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "windows" ? "linux" : "windows" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2 });
   expect(buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   expect(buildNewProfile({ engine: "firefox", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   const imported = withDefaultBrowser({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false), engine: undefined, extensions: ["abcdefghijklmnopabcdefghijklmnop"] }, "amd");
-  if (imported.chromiumRuntime) expect(imported.identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2 });
+  if (imported.chromiumRuntime) expect(imported.identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
 });
 
 test("new Firefox profiles get a card of the host GPU vendor where their system has one", () => {
@@ -275,30 +279,79 @@ test("only AliasMode Chromium profiles made with the second media table launch w
   expect(chromiumMediaArgs(buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false))).toEqual(["--fingerprint-media-catalogue=2"]);
 });
 
-test("the second media table is stored and sent only where the engine has it: Windows and Linux, not the macOS 159 build", () => {
-  expect(["win32", "linux", "darwin"].map((platform) => chromiumHasExitSwitches(platform as NodeJS.Platform))).toEqual([true, true, false]);
+test("new AliasMode Chromium profiles store the second media table on every system, a Mac too", () => {
   const gpu = { vendor: "apple", anchor: "macos-metal-apple-850a91233555" };
-  expect(newChromiumIdentity(gpu, "win32")).toEqual({ gpu, mediaCatalogue: 2 });
-  expect(newChromiumIdentity(undefined, "linux")).toEqual({ mediaCatalogue: 2 });
-  expect(newChromiumIdentity(gpu, "darwin")).toEqual({ gpu });
-  expect(newChromiumIdentity(undefined, "darwin")).toBeUndefined();
-  // A profile made on Windows with the second table launches on a Mac without the flag.
-  expect(chromiumMediaArgs({ chromiumRuntime: "aliasmode", identity: { mediaCatalogue: 2 } }, "darwin")).toEqual([]);
-  expect(chromiumMediaArgs({ chromiumRuntime: "aliasmode", identity: { mediaCatalogue: 2 } }, "linux")).toEqual(["--fingerprint-media-catalogue=2"]);
-  // A new profile made on a Mac stores no media table, so it keeps its devices when the Mac engine gets the table.
+  expect(newChromiumIdentity(gpu, undefined)).toEqual({ gpu, mediaCatalogue: 2, gpuCatalogue: 2 });
+  expect(newChromiumIdentity(undefined, undefined)).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2 });
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
   const arch = Object.getOwnPropertyDescriptor(process, "arch")!;
   Object.defineProperty(process, "platform", { value: "darwin" });
   Object.defineProperty(process, "arch", { value: "arm64" });
   try {
-    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "apple").identity?.mediaCatalogue).toBeUndefined();
-    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity).toBeUndefined();
+    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "apple").identity?.mediaCatalogue).toBe(2);
+    expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity).toMatchObject({ mediaCatalogue: 2, gpuCatalogue: 2 });
     // An Intel Mac whose GPU read failed still stores the host GPU switch.
     Object.defineProperty(process, "arch", { value: "x64" });
     expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "").identity)
-      .toEqual({ gpu: { vendor: "unknown", anchor: "host" } });
+      .toMatchObject({ gpu: { vendor: "unknown", anchor: "host" }, mediaCatalogue: 2, gpuCatalogue: 2 });
   } finally {
     Object.defineProperty(process, "platform", platform);
     Object.defineProperty(process, "arch", arch);
+  }
+});
+
+test("only AliasMode Chromium profiles made with the second GPU table launch with it", () => {
+  expect(chromiumGpuCatalogueArgs({ chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2 } })).toEqual(["--fingerprint-gpu-catalogue=2"]);
+  expect(chromiumGpuCatalogueArgs({ chromiumRuntime: "aliasmode", identity: { mediaCatalogue: 2 } })).toEqual([]);
+  expect(chromiumGpuCatalogueArgs({ chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 3 } })).toEqual([]);
+  expect(chromiumGpuCatalogueArgs({ identity: { gpuCatalogue: 2 } })).toEqual([]);
+  const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "linux", hostArch: "x64" });
+  const profile = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false, undefined, "");
+  const args = (identity: typeof profile.identity) => launcher.buildArgs({ ...profile, identity }, 9444, "/data/profile", [])
+    .filter((arg) => /^--fingerprint-(media|gpu)-catalogue=/.test(arg));
+  expect(args(profile.identity)).toEqual(["--fingerprint-media-catalogue=2", "--fingerprint-gpu-catalogue=2"]);
+  expect(args({ mediaCatalogue: 2 })).toEqual(["--fingerprint-media-catalogue=2"]);
+});
+
+test("new AliasMode Chromium profiles store the second GPU table and the system release from Chromium 160 only", () => {
+  expect(newChromiumIdentity(undefined, 11, "159.0.0.0")).toEqual({ mediaCatalogue: 2 });
+  expect(newChromiumIdentity(undefined, 11, "160.0.0.0")).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, osRelease: 11 });
+  expect(newChromiumIdentity(undefined, undefined, "161.0.0.0")).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2 });
+});
+
+test("a profile of this computer's own system launches with the release it was made on", () => {
+  expect(hostOsRelease("win32", "10.0.26100")).toBe(11);
+  expect(hostOsRelease("win32", "10.0.22000")).toBe(11);
+  expect(hostOsRelease("win32", "10.0.19045")).toBe(10);
+  expect(hostOsRelease("darwin", "24.6.0")).toBe(15);
+  expect(hostOsRelease("darwin", "25.1.0")).toBe(26);
+  expect(hostOsRelease("linux", "6.8.0-138-generic")).toBeUndefined();
+  expect(chromiumOsReleaseArgs({ chromiumRuntime: "aliasmode", identity: { osRelease: 11 } })).toEqual(["--fingerprint-os-release=11"]);
+  expect(chromiumOsReleaseArgs({ chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2 } })).toEqual([]);
+  expect(chromiumOsReleaseArgs({ identity: { osRelease: 11 } })).toEqual([]);
+  const other = hostPlatformOs() === "windows" ? "macos" : "windows";
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: other }, () => false, undefined, "").identity?.osRelease).toBeUndefined();
+  const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64" });
+  const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, ""), identity: { gpuCatalogue: 2, osRelease: 11 } };
+  expect(launcher.buildArgs(profile, 9444, "C:\\data\\profile", [])).toContain("--fingerprint-os-release=11");
+});
+
+test("a GPU catalogue travels in Cloud schema V6, and a profile without it keeps V5", () => {
+  const made = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, "");
+  const payload = encodePortableProfile({ ...made, identity: { ...made.identity, osRelease: 11 } });
+  expect(payload.schemaVersion).toBe(6);
+  expect(decodePortableProfile(payload).profile.identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, osRelease: 11 });
+  const old = encodePortableProfile({ ...made, identity: { mediaCatalogue: 2 } });
+  expect(old.schemaVersion).toBe(5);
+  expect(old.profile).toMatchObject({ identity: { mediaCatalogue: 2 } });
+  for (const invalid of [
+    { ...payload, schemaVersion: 5 },
+    { ...old, schemaVersion: 6 },
+    { ...payload, profile: { ...payload.profile, identity: { gpuCatalogue: 0 } } },
+    { ...payload, profile: { ...payload.profile, identity: { gpuCatalogue: 2.5 } } },
+    { ...payload, profile: { ...payload.profile, identity: { gpuCatalogue: "2" } } },
+    { ...payload, profile: { ...payload.profile, identity: { gpuCatalogue: 2, osRelease: "11" } } },
+  ]) {
+    expect(() => decodePortableProfile(invalid as any)).toThrow("unsupported portable profile payload");
   }
 });

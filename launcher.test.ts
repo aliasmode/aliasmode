@@ -5489,8 +5489,8 @@ test("Chromium 155 keeps WebGL without a graphics card, sharp pages on scaled Wi
   expect(await launchArgs("darwin", "aliasmode")).not.toContain("--force-device-scale-factor=1");
   expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--force-device-scale-factor=1");
   // Each Chromium 155 profile draws its own canvas image. CloakBrowser varies it by itself.
-  // Text keeps its stock widths where the engine takes an amount per surface; the Mac build does not.
-  const noise = { win32: "2,fonts=0", darwin: "2", linux: "2,fonts=0" };
+  // Text keeps its stock widths. On a Mac the emoji keep their stock drawing too.
+  const noise = { win32: "2,fonts=0", darwin: "2,fonts=0,emoji=0", linux: "2,fonts=0" };
   for (const host of ["win32", "darwin", "linux"] as const) {
     const args = await launchArgs(host, "aliasmode");
     expect(args).toContain(`--fingerprint-noise=${noise[host]}`);
@@ -5589,6 +5589,22 @@ test("a Chromium 155 profile keeps the display scale of its first open on every 
   store.upsertProfile({ ...edited, name: "renamed" });
   expect(store.getProfile(profile.id)!.displayScale).toBe(1.25);
   store.close();
+});
+
+test("a scaled screen is as large as in Chrome for profiles made from Chromium 160 on", () => {
+  const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64" });
+  const screen = (identity: ReturnType<typeof buildNewProfile>["identity"], size: string, displayScale: number) => {
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", screen: size }, () => false), identity, displayScale };
+    return launcher.buildArgs(profile, 9444, "C:\\data\\profile", []).filter((arg) => /^--fingerprint-screen-(width|height)=/.test(arg)).map((arg) => Number(arg.split("=")[1]));
+  };
+  const now = { gpuCatalogue: 2 };
+  // As ScaleToEnclosingRect does in Chrome's own ui/display/win/screen_win.cc.
+  expect(screen(now, "1920x1080", 1.75)).toEqual([1098, 618]);
+  expect(screen(now, "1280x720", 1.5)).toEqual([854, 480]);
+  expect(screen(now, "1920x1080", 1.25)).toEqual([1536, 864]);
+  expect(screen(now, "1920x1080", 1.5)).toEqual([1280, 720]);
+  // An older profile does not change.
+  expect(screen({ mediaCatalogue: 2 }, "1920x1080", 1.75)).toEqual([1097, 617]);
 });
 
 test("a Chromium 155 profile keeps the processor count of its first open", async () => {
@@ -5817,7 +5833,7 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
     .rejects.toEqual(new BrowserLaunchError("preflight", "firefox_fonts_download"));
 });
 
-test("AliasMode Chromium gets a location near the proxy exit, closed loopback ports and its media table on Windows and Linux; CloakBrowser and the Mac build get none", async () => {
+test("AliasMode Chromium gets a location near the proxy exit, closed loopback ports and its media table on every system; CloakBrowser gets none", async () => {
   const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
   const launch = async (engine: "aliasmode" | "cloakbrowser", profileProxy: typeof proxy | null, hostPlatform: NodeJS.Platform = "win32") => {
     const store = new ProfileStore(":memory:");
@@ -5849,10 +5865,7 @@ test("AliasMode Chromium gets a location near the proxy exit, closed loopback po
   expect((await launch("aliasmode", null)).args).toEqual(["--fingerprint-media-catalogue=2", "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070"]);
   expect((await launch("cloakbrowser", proxy)).args).toEqual([]);
   expect((await launch("aliasmode", proxy, "linux")).args).toHaveLength(3);
-  // The macOS 159 build has none of these switches yet; even a profile with the second table gets none.
-  const mac = await launch("aliasmode", proxy, "darwin");
-  expect(mac.own.identity?.mediaCatalogue).toBe(2);
-  expect(mac.args).toEqual([]);
+  expect((await launch("aliasmode", proxy, "darwin")).args).toHaveLength(3);
 });
 
 test("Chromium 155 shows the proxy exit IP to WebRTC; CloakBrowser does not", async () => {

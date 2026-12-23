@@ -310,6 +310,10 @@ export class CloudProfileEditor {
     if (authoritative.payload.schemaVersion < 5) {
       const { identity: _identity, ...kept } = next;
       next = kept;
+    } else if (authoritative.payload.schemaVersion === 5 && next.identity) {
+      // Likewise the GPU catalogue and the system release: they need V6.
+      const { gpuCatalogue: _gpuCatalogue, osRelease: _osRelease, ...identity } = next.identity;
+      next = { ...next, identity };
     }
     await prepare(next);
     try {

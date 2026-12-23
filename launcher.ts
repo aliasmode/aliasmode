@@ -42,7 +42,7 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  chromiumHasExitSwitches, chromiumMediaArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
+  chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
   platformFromUA, proxyServerFlag,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
@@ -1580,7 +1580,9 @@ export class Launcher {
       ...(this.hostPlatform !== "win32" || !profile.chromiumRuntime ? []
         : softwareHost ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : chromiumTextCurveArgs(profile.fingerprintSeed)),
       // Only profiles made with the engine's second media device table; the rest keep their devices.
-      ...chromiumMediaArgs(profile, this.hostPlatform),
+      ...chromiumMediaArgs(profile),
+      ...chromiumGpuCatalogueArgs(profile),
+      ...chromiumOsReleaseArgs(profile),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,
     // and macOS stops the second build with a password prompt. The runtimes that the app
@@ -1618,13 +1620,11 @@ export class Launcher {
     // its public address, as a browser at that exit would, in place of no candidate at all.
     if (webRtcIp && this.chromiumWebRtcIp(profile)) args.push(`--fingerprint-webrtc-ip=${webRtcIp}`);
     // navigator.geolocation answers with a place near the proxy exit (profileGeolocation), never this computer's.
-    // The macOS 159 build knows neither flag yet (chromiumHasExitSwitches).
-    const exitSwitches = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform);
-    if (geolocation && exitSwitches) {
+    if (geolocation && profile.chromiumRuntime) {
       args.push(`--fingerprint-geolocation=${geolocation.latitude},${geolocation.longitude},${geolocation.accuracy}`);
     }
     // Pages find the app's own local services and remote-desktop servers on this computer closed.
-    if (exitSwitches) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
+    if (profile.chromiumRuntime) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
     // We launch the raw stealth chromium binary, which behaves like stock
     // Chromium: the PRESENCE of --headless (any value, even "false") turns
     // headless ON. So headful = omit the flag entirely; headless = pass it.
@@ -1748,7 +1748,12 @@ export class Launcher {
   private pageScreen(profile: Profile): Profile {
     const scale = this.deviceScale(profile);
     if (scale === 1) return profile;
-    return { ...profile, screenWidth: Math.round(profile.screenWidth / scale), screenHeight: Math.round(profile.screenHeight / scale) };
+    // Chrome rounds a scaled screen up, in 32-bit floats: 1920x1080 at 1.75 is 1098x618. A profile made
+    // before Chromium 160 keeps the size it always showed.
+    const css = profile.identity?.gpuCatalogue
+      ? (pixels: number) => Math.ceil(Math.fround(pixels * Math.fround(1 / scale)))
+      : (pixels: number) => Math.round(pixels / scale);
+    return { ...profile, screenWidth: css(profile.screenWidth), screenHeight: css(profile.screenHeight) };
   }
 
   /** The display's available area in the CSS pixels of a Chromium launch; hostAvail has the display's own. */
@@ -2275,7 +2280,7 @@ export class Launcher {
       return this.startFreshFirefox(profile, startupUrls, opts, pendingSession, exit, cancel);
     }
     const webRtcIp = this.chromiumWebRtcIp(profile) ? this.webRtcExitIp(profile, exit) : undefined;
-    const geolocation = profile.chromiumRuntime && chromiumHasExitSwitches(this.hostPlatform) ? this.exitGeolocation(profile, exit) : undefined;
+    const geolocation = profile.chromiumRuntime ? this.exitGeolocation(profile, exit) : undefined;
     // Without the fonts of its OS, the browser shows this computer's fonts in place of them.
     const fontPack = this.fontPack(profile);
     let fontconfigFile = fontPack
