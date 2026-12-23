@@ -68,7 +68,7 @@ test("installs AliasMode's own 159 build once, beside any earlier runtime", asyn
     "https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.113-aliasmode.1/aliasmode-chromium-159.0.8154.113-windows-x64.zip",
   );
   expect([WINDOWS_155.archiveSha256, WINDOWS_155.executableSha256]).toEqual([
-    "b4afc4818a4db9a040dce34b47424c042fb3022696effcb83e94d254f766e857",
+    "dddc9f673a6acae1a00e5880fa202e474288ecaed7069d3ed3080daa28615274",
     "14403bc9b5cec3b53c6465f2ba12518bcc4cb2041570b7f3952a96999f96f721",
   ]);
   expect(executable).toBe(join(root, "chromium-159.0.8154.113-aliasmode.1", "chrome.exe"));
@@ -177,7 +177,7 @@ test("a download in progress reports the bytes of its part against the pinned ar
     },
   }, "win32");
   await running;
-  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 215743451 }]);
+  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 215743913 }]);
   finish();
   await installed;
   expect(runtimeDownloads()).toEqual([]);
