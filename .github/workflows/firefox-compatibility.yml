@@ -78,10 +78,10 @@ permissions:
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
 env:
   ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r2
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51302215392"
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51339664211"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
   ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
-  ALIASMODE_FIREFOX_BUILD_SHA: 9badfa0e1888777b46071c745737610781fbde37
+  ALIASMODE_FIREFOX_BUILD_SHA: b02fb2aea8119ff98a7075e76c078d3a902e121c
 
 jobs:
   windows:
