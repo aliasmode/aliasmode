@@ -87,20 +87,61 @@ async function closeWithin(close, timeoutMs = 5_000) {
   } finally { if (timer) clearTimeout(timer); }
 }
 
+/** How long the first connection may take before the new tab pages are checked. */
+const NEW_TAB_CHECK_MS = 5_000;
+
+/**
+ * Replace every new tab page that does not load by the browser's own one. DuckDuckGo, the search engine
+ * of new profiles, has its new tab page on its site. Where that site is blocked, the tab loads for
+ * minutes and answers no page command, and connectOverCDP waits for an answer from each tab.
+ */
+export async function replaceStuckNewTabs(endpoint, waitMs = 1_000) {
+  const url = /^https?:/.test(endpoint)
+    ? (await (await fetch(new URL("/json/version", endpoint), { signal: AbortSignal.timeout(waitMs) })).json()).webSocketDebuggerUrl
+    : endpoint;
+  const socket = new WebSocket(url);
+  const within = (promise) => {
+    let timer;
+    return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(typed("timeout")), waitMs); })])
+      .finally(() => clearTimeout(timer));
+  };
+  const replies = new Map();
+  socket.onmessage = ({ data }) => { const message = JSON.parse(String(data)); replies.get(message.id)?.(message.result); };
+  const send = (method, params = {}, sessionId) => within(new Promise((resolve) => {
+    replies.set(replies.size + 1, resolve);
+    socket.send(JSON.stringify({ id: replies.size, method, params, ...(sessionId ? { sessionId } : {}) }));
+  }));
+  try {
+    await within(new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; }));
+    const { targetInfos = [] } = await send("Target.getTargets");
+    await Promise.all(targetInfos.filter((target) => target.type === "page" && isInternalNewTabUrl(target.url)).map(async ({ targetId }) => {
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+      await send("Page.enable", {}, sessionId)
+        .catch(() => send("Page.navigate", { url: "chrome://new-tab-page-third-party/" }, sessionId));
+      await send("Target.detachFromTarget", { sessionId });
+    }));
+  } finally {
+    socket.close();
+  }
+}
+
 async function withBrowser(chromium, endpoint, timeout, operation, run) {
   const deadline = Date.now() + timeout;
   const sessionOperation = operation === "session-restore" || operation === "session-capture";
   let browser;
   let context;
   let waitingFor = "connect";
+  let checkedTabs = false;
   while (!context) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw sessionOperation
       ? sessionError(waitingFor, "timeout")
       : typed("timeout");
     try {
-      browser = await chromium.connectOverCDP(endpoint, { timeout: remaining });
-    } catch {
+      browser = await chromium.connectOverCDP(endpoint, { timeout: checkedTabs ? remaining : Math.min(remaining, NEW_TAB_CHECK_MS) });
+    } catch (error) {
+      if (!checkedTabs && /Timeout/.test(error?.message)) await replaceStuckNewTabs(endpoint).catch(() => {});
+      checkedTabs = true;
       await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))));
       continue;
     }

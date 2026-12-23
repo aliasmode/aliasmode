@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { openChromiumPages, withCdpPage } from "./cdp.ts";
+import { replaceStuckNewTabs } from "./playwright-worker.mjs";
 
 function stalledBrowser() {
   const never = new Promise<void>(() => {});
@@ -305,9 +306,13 @@ test("mandatory CDP probe preserves its operation error over cleanup failure", a
   expect(fake.closeCalls()).toEqual({ page: 0, browser: 1 });
 });
 
-/** A browser over plain CDP with the given page targets; it records every command. */
-function fakeChromium(pages: Array<{ targetId: string; url: string; browserContextId?: string }>, failUrl?: string, windowState = "normal") {
+/**
+ * A browser over plain CDP with the given page targets; it records every command. A page that is
+ * `loading` answers page commands only after a navigation, as Chromium does while a page loads.
+ */
+function fakeChromium(pages: Array<{ targetId: string; url: string; browserContextId?: string; loading?: boolean }>, failUrl?: string, windowState = "normal") {
   const calls: string[] = [];
+  const held = new Map(pages.filter((page) => page.loading).map((page) => [`s-${page.targetId}`, [] as Array<() => void>]));
   let created = 0;
   const server = Bun.serve({
     port: 0,
@@ -322,7 +327,10 @@ function fakeChromium(pages: Array<{ targetId: string; url: string; browserConte
         if (method === "Browser.getWindowForTarget") return reply({ windowId: 1, bounds: { windowState } });
         if (method === "Target.createTarget") return reply({ targetId: `new${++created}` });
         if (method === "Target.attachToTarget") return reply({ sessionId: `s-${params.targetId}` });
+        if (held.has(sessionId) && /^Page\.(enable|setLifecycleEventsEnabled)$/.test(method)) return void held.get(sessionId)!.push(reply);
         if (method === "Page.navigate") {
+          held.get(sessionId)?.forEach((answer) => answer());
+          held.delete(sessionId);
           if (params.url === failUrl) return reply({ frameId: "f", errorText: "net::ERR_PROXY_CONNECTION_FAILED" });
           const loaderId = `l-${params.url}`;
           // DOMContentLoaded of the old document first, then of the new one after the reply.
@@ -390,6 +398,26 @@ test("raw CDP gives one start page in the empty tab the focus before it loads", 
   expect((await run(["https://a.example/", "https://b.example/"])).sort()).toEqual(["Page.navigate https://a.example/", "Page.navigate https://b.example/"]);
   expect(await run(["https://a.example/"], [empty], "minimized")).toEqual(["Page.navigate https://a.example/"]);
   expect(await run(["https://a.example/"], [{ targetId: "user", url: "https://x.com/home" }])).toEqual(["Page.navigate https://a.example/"]);
+});
+
+test("a new tab page that does not load holds neither a start page nor a Playwright connection", async () => {
+  const stuck = { targetId: "stuck", url: "chrome://newtab/", loading: true };
+  const opening = fakeChromium([stuck]);
+  try {
+    await openChromiumPages(opening.endpoint, ["https://a.example/"], 2_000);
+    expect(opening.calls).toContain("Page.navigate https://a.example/");
+  } finally {
+    opening.stop();
+  }
+  const connecting = fakeChromium([stuck, { targetId: "fine", url: "chrome://newtab/" }, { targetId: "user", url: "https://x.com/home", loading: true }]);
+  try {
+    await replaceStuckNewTabs(connecting.endpoint, 100);
+    // Only the tab without an answer gets the browser's own page; user pages are not touched.
+    expect(connecting.calls.filter((call) => call.startsWith("Page.navigate"))).toEqual(["Page.navigate chrome://new-tab-page-third-party/"]);
+    expect(connecting.calls.filter((call) => call.startsWith("Target.attachToTarget")).sort()).toEqual(["Target.attachToTarget fine", "Target.attachToTarget stuck"]);
+  } finally {
+    connecting.stop();
+  }
 });
 
 test("raw CDP loads every page and then reports the first failed one", async () => {

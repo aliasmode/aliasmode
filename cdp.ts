@@ -342,11 +342,14 @@ export async function openChromiumPages(endpoint: string, urls: string[], timeou
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await page("Page.enable");
-        await page("Page.setLifecycleEventsEnabled", { enabled: true });
+        // A tab whose own page still loads answers these only after the navigation: DuckDuckGo's new tab
+        // page comes from its site, and loads for minutes where that site is blocked.
+        const listening = Promise.all([page("Page.enable"), page("Page.setLifecycleEventsEnabled", { enabled: true })]);
+        listening.catch(() => {});
         if (focus) await page("Page.bringToFront");
         const navigation = await page("Page.navigate", { url });
         if (navigation.errorText) throw new Error(`navigation to ${url} failed: ${navigation.errorText}`);
+        await listening;
         loaderId = navigation.loaderId;
         if (!loaderId || loaded.has(loaderId)) return;
         await new Promise<void>((resolve, reject) => {
