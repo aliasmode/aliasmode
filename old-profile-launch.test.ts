@@ -2,8 +2,10 @@
  * Profiles made before a change keep their stored identity, so a new engine or app version must
  * launch them with the same arguments. The snapshot was recorded with the app before the GPU-family
  * rule (origin/main 3a5a843). Only a Firefox runtime pin may change it (its version numbers), a
- * launch switch that is no stored value (--aliasmode-closed-loopback-ports), and how a Chromium build
- * keeps text as wide as stock (--fingerprint-noise=2,fonts=0; --text-gamma and --text-contrast).
+ * launch switch that is no stored value (--aliasmode-closed-loopback-ports,
+ * CertificateTransparencyAskBeforeEnabling), how a Chromium build keeps text as wide as stock
+ * (--fingerprint-noise=2,fonts=0; --text-gamma and --text-contrast), and the size and place of the
+ * window: every profile opened the same window until each got its own (launchWindow).
  */
 import { expect, test } from "bun:test";
 import { firefoxLaunchConfig } from "./firefox-config.ts";

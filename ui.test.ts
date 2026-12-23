@@ -1455,10 +1455,14 @@ test("a Firefox screen edit saves the screen with its usable area and a window i
   s.clearLaunch("firefox-screen");
   const saved = s.getProfile("firefox-screen")!;
   expect([saved.screenWidth, saved.screenHeight]).toEqual([1366, 768]);
-  expect(saved.firefox!.config).toMatchObject({
-    "screen.width": 1366, "screen.height": 768, "screen.availWidth": 1366, "screen.availHeight": 720,
-    "window.outerWidth": 1024, "window.outerHeight": 691, "window.innerWidth": 1008, "window.innerHeight": 585, timezone: "UTC",
+  const config = saved.firefox!.config as Record<string, number>;
+  expect(config).toMatchObject({
+    "screen.width": 1366, "screen.height": 768, "screen.availWidth": 1366, "screen.availHeight": 720, timezone: "UTC",
   });
+  expect(config["window.screenX"]! + config["window.outerWidth"]!).toBeLessThanOrEqual(1366);
+  expect(config["window.screenY"]! + config["window.outerHeight"]!).toBeLessThanOrEqual(720);
+  // The frame around the page stays as it was.
+  expect([config["window.outerWidth"]! - config["window.innerWidth"]!, config["window.outerHeight"]! - config["window.innerHeight"]!]).toEqual([16, 106]);
   s.close();
 });
 
