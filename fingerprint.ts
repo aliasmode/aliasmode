@@ -342,7 +342,7 @@ export function convertMobilePersonaToDesktop(profile: Profile): MobilePersonaCo
  * kernel version because its APIs, renderer, codecs and network behavior do
  * not change with that cosmetic flag.
  */
-export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false): string[] {
+export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2"): string[] {
   const flags = [
     `--fingerprint=${profile.fingerprintSeed}`,
     `--fingerprint-screen-width=${profile.screenWidth}`,
@@ -381,9 +381,8 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   }
   // Without this flag every Chromium 155 profile on one computer draws the same canvas
   // and WebGL image, so a site can link them. The noise comes from the profile seed,
-  // so each profile keeps its own image on every launch. Version 2 keeps grey pixels grey and also
-  // scales installed font sizes per profile on Linux; the macOS build only reads that the flag is there.
-  if (profile.chromiumRuntime) flags.push("--fingerprint-noise=2");
+  // so each profile keeps its own image on every launch. `noise` is the build's value (chromiumNoise).
+  if (profile.chromiumRuntime) flags.push(`--fingerprint-noise=${noise}`);
   flags.push(...chromiumGpuArgs(profile));
   return flags;
 }

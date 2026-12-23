@@ -72,6 +72,9 @@ const WINDOWS_BUILD = {
   webRtcIp: true,
   // --aliasmode-keep-alive keeps the browser running after its last window closes.
   keepAlive: true,
+  // Installed fonts keep their stock sizes, so text is as wide as in any other browser on the computer;
+  // only how text is drawn differs per profile (real-variation.ts on Windows, the engine on Linux).
+  noise: "2,fonts=0",
 };
 // The Mac build is ad-hoc signed by the linker only (not notarized). The app downloads it with
 // curl, which sets no quarantine mark, so Gatekeeper does not check it.
@@ -82,6 +85,8 @@ const MACOS_BUILD = {
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
+  // This build has no amount per surface and would take any other value as version 1.
+  noise: "2",
 };
 const MACOS_X64_BUILD = {
   ...MACOS_BUILD,
@@ -94,11 +99,16 @@ const LINUX_BUILD = {
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
+  noise: WINDOWS_BUILD.noise,
 };
 // Windows, Linux and macOS (Apple Silicon and Intel) get AliasMode's own builds.
 function chromiumBuild(platform: NodeJS.Platform, arch: string): typeof WINDOWS_BUILD {
   if (platform === "darwin") return arch === "x64" ? MACOS_X64_BUILD : MACOS_BUILD;
   return platform === "linux" ? LINUX_BUILD : WINDOWS_BUILD;
+}
+/** The --fingerprint-noise value of this system's pinned build. */
+export function chromiumNoise(platform: NodeJS.Platform): string {
+  return chromiumBuild(platform, "").noise;
 }
 const BUILD = chromiumBuild(process.platform, process.arch);
 /** This system's pinned AliasMode Chromium version, e.g. "159.0.8154.34". CI reads it. */

@@ -67,7 +67,7 @@ import {
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
 import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
-import { chromiumTextBucketArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
+import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
 import type { EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
@@ -77,6 +77,7 @@ import {
   ALIASMODE_CHROMIUM_WINDOW_LABEL,
   chromiumComponentsDir,
   chromiumDeviceScale,
+  chromiumNoise,
   cloakBrowserExecutableSha256,
   ensureAliasmodeChromium,
   ensureCloakBrowser,
@@ -1590,9 +1591,10 @@ export class Launcher {
       // and across thousands of Cloud profiles that reached 166 GB on one operator's
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
-      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost),
-      // On a computer that draws in software, the profile's Windows text bucket (real-variation.ts).
-      ...(softwareHost && this.hostPlatform === "win32" ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : []),
+      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost, chromiumNoise(this.hostPlatform)),
+      // How this profile draws text on Windows; on a computer that draws in software, its text bucket (real-variation.ts).
+      ...(this.hostPlatform !== "win32" || !profile.chromiumRuntime ? []
+        : softwareHost ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : chromiumTextCurveArgs(profile.fingerprintSeed)),
       // Only profiles made with the engine's second media device table; the rest keep their devices.
       ...chromiumMediaArgs(profile, this.hostPlatform),
     ];

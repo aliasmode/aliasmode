@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { chromiumTextBucketArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
+import { chromiumTextBucketArgs, chromiumTextCurveArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -5480,7 +5480,15 @@ test("Chromium 155 keeps WebGL without a graphics card, sharp pages on scaled Wi
   expect(await launchArgs("darwin", "aliasmode")).not.toContain("--force-device-scale-factor=1");
   expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--force-device-scale-factor=1");
   // Each Chromium 155 profile draws its own canvas image. CloakBrowser varies it by itself.
-  for (const host of ["win32", "darwin", "linux"] as const) expect(await launchArgs(host, "aliasmode")).toContain("--fingerprint-noise=2");
+  // Text keeps its stock widths where the engine takes an amount per surface; the Mac build does not.
+  const noise = { win32: "2,fonts=0", darwin: "2", linux: "2,fonts=0" };
+  for (const host of ["win32", "darwin", "linux"] as const) {
+    const args = await launchArgs(host, "aliasmode");
+    expect(args).toContain(`--fingerprint-noise=${noise[host]}`);
+    // Windows draws text with a gamma and contrast of the profile's own; the Linux engine does it by itself.
+    expect(args.filter((arg) => arg.startsWith("--text-")).length).toBe(host === "win32" ? 2 : 0);
+  }
+  expect((await launchArgs("win32", "cloakbrowser")).some((arg) => arg.startsWith("--text-"))).toBe(false);
   expect((await launchArgs("win32", "cloakbrowser")).some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
 });
 
@@ -6389,9 +6397,9 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   // A GPU, an unknown answer, or a persona of another OS: the launch is as before.
   for (const [host, os, software] of [["win32", "windows", false], ["win32", "windows", undefined], ["linux", "windows", true]] as const) {
     const other = await launch(host, os, software);
-    expect(other.args).toContain("--fingerprint-noise=2");
+    expect(other.args).toContain("--fingerprint-noise=2,fonts=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
-    expect(other.args.some((arg) => arg.startsWith("--text-"))).toBe(false);
+    expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
     expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials");
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
     expect(other.args).not.toContain("--disable-gpu-rasterization");
