@@ -643,7 +643,7 @@
   "Signed in for this run; desktop credential storage is unavailable.": "已在本次執行期間登入；桌面憑證儲存區無法使用。",
   "Enter your email, then select Forgot password.": "請輸入電子郵件，然後選擇「忘記密碼」。",
   "If {email} has an account, a password reset link is on its way. Check spam too.": "如果 {email} 已註冊帳戶，密碼重設連結即將寄出，也請留意垃圾郵件匣。",
-  "Closing\u2026": "關閉中…",
+  "Closing…": "關閉中…",
   "Click to cancel": "點擊取消",
   "Cancel opening {profile}": "取消開啟 {profile}",
   "Opening…": "開啟中…",
@@ -1545,5 +1545,16 @@
   "Servers to run AliasMode on, so your browser automations keep running when your computer is asleep.": "購買伺服器來執行 AliasMode，讓您的瀏覽器自動化在電腦睡眠時持續執行。",
   "SMS verification services for account activations and verifications.": "用於帳號啟用與驗證的簡訊驗證服務。",
   "One of the most trusted and reputable account marketplaces on the internet.": "網路上最受信賴、信譽最好的帳號交易市集之一。",
-  "Static residential proxies. Give each profile its own IP.": "靜態住宅代理。為每個設定檔分配獨立 IP。"
+  "Static residential proxies. Give each profile its own IP.": "靜態住宅代理。為每個設定檔分配獨立 IP。",
+  "Synchronize": "同步操作",
+  "Synchronize profiles": "同步操作設定檔",
+  "Do something in one profile, and the others repeat it": "在一個設定檔中操作，其他設定檔會跟著重複",
+  "Work in the main profile. The other profiles repeat your clicks, typing, scrolling and pages.": "在主設定檔中操作。其他設定檔會重複您的點擊、輸入、捲動和頁面跳轉。",
+  "Main profile": "主設定檔",
+  "The other profiles first open the page that the main profile shows.": "其他設定檔會先開啟主設定檔目前顯示的頁面。",
+  "{name} leads. Profiles that repeat it: {count}": "主設定檔：{name}。跟隨的設定檔：{count} 個",
+  "Actions not repeated: {count}": "未能重複的操作：{count} 個",
+  "Start": "開始",
+  "Arrange windows": "排列視窗",
+  "Arrange windows side by side": "並排排列視窗"
 }

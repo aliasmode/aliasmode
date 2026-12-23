@@ -225,3 +225,44 @@ export function watchWindowFit(ws: string, area: ScreenArea, opts: WindowFitOpti
   socket.onerror = stop;
   return { stop };
 }
+
+/** Give the browser's front window this place on the screen. */
+export async function placeWindow(ws: string, area: ScreenArea): Promise<void> {
+  const socket = new WebSocket(ws);
+  const pending = new Map<number, (message: any) => void>();
+  let nextId = 1;
+  const send = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, (message) => message.error ? reject(new Error(message.error.message)) : resolve(message.result));
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const work = async () => {
+    await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("the browser did not answer")); });
+    socket.onmessage = (event) => { const message = JSON.parse(String(event.data)); pending.get(message.id)?.(message); };
+    const page = (await send("Target.getTargets")).targetInfos.find((target: any) => target.type === "page");
+    if (!page) throw new Error("the browser has no window");
+    const { windowId } = await send("Browser.getWindowForTarget", { targetId: page.targetId });
+    // Chromium ignores bounds for a maximized or minimized window, so restore it first.
+    await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await send("Browser.setWindowBounds", { windowId, bounds: area });
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([work(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("the browser did not answer")), 5_000); })]);
+  } finally { clearTimeout(timer); socket.close(); }
+}
+
+/** Places for `count` windows beside and below each other, the first one at the top left. */
+export function tileWindows(count: number, area: ScreenArea): ScreenArea[] {
+  const columns = Math.min(count, Math.max(Math.ceil(Math.sqrt(count)), area.width > 2 * area.height ? 3 : 2));
+  const rows = Math.ceil(count / columns);
+  // Browsers get no narrower than about 500 px. With many windows they overlap instead.
+  const width = Math.min(area.width, Math.max(500, Math.floor(area.width / columns)));
+  const height = Math.min(area.height, Math.max(400, Math.floor(area.height / rows)));
+  const step = (index: number, steps: number, room: number) => steps > 1 ? Math.round(index * room / (steps - 1)) : 0;
+  return Array.from({ length: count }, (_, index) => ({
+    left: area.left + step(index % columns, columns, area.width - width),
+    top: area.top + step(Math.floor(index / columns), rows, area.height - height),
+    width, height,
+  }));
+}

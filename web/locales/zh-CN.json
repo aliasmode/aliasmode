@@ -643,7 +643,7 @@
   "Signed in for this run; desktop credential storage is unavailable.": "已在本次运行中登录；桌面凭据存储不可用。",
   "Enter your email, then select Forgot password.": "请输入邮箱，然后选择「忘记密码」。",
   "If {email} has an account, a password reset link is on its way. Check spam too.": "如果 {email} 已注册账户，密码重置链接即将送达。也请检查垃圾邮件。",
-  "Closing\u2026": "正在关闭…",
+  "Closing…": "正在关闭…",
   "Click to cancel": "点击取消",
   "Cancel opening {profile}": "取消打开 {profile}",
   "Opening…": "正在打开…",
@@ -1545,5 +1545,16 @@
   "Servers to run AliasMode on, so your browser automations keep running when your computer is asleep.": "购买服务器来运行 AliasMode，让你的浏览器自动化在电脑休眠时继续运行。",
   "SMS verification services for account activations and verifications.": "用于账户激活和验证的短信验证服务。",
   "One of the most trusted and reputable account marketplaces on the internet.": "互联网上最受信赖、口碑最好的账户交易市场之一。",
-  "Static residential proxies. Give each profile its own IP.": "静态住宅代理。为每个环境分配独立 IP。"
+  "Static residential proxies. Give each profile its own IP.": "静态住宅代理。为每个环境分配独立 IP。",
+  "Synchronize": "同步操作",
+  "Synchronize profiles": "同步操作环境",
+  "Do something in one profile, and the others repeat it": "在一个环境中操作，其他环境会跟着重复",
+  "Work in the main profile. The other profiles repeat your clicks, typing, scrolling and pages.": "在主环境中操作。其他环境会重复您的点击、输入、滚动和页面跳转。",
+  "Main profile": "主环境",
+  "The other profiles first open the page that the main profile shows.": "其他环境会先打开主环境当前显示的页面。",
+  "{name} leads. Profiles that repeat it: {count}": "主环境：{name}。跟随的环境：{count} 个",
+  "Actions not repeated: {count}": "未能重复的操作：{count} 个",
+  "Start": "开始",
+  "Arrange windows": "排列窗口",
+  "Arrange windows side by side": "并排排列窗口"
 }

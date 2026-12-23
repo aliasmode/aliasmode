@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { claimedScreenArea, fitWindow, watchWindowFit } from "./window-fit.ts";
+import { claimedScreenArea, fitWindow, watchWindowFit, tileWindows } from "./window-fit.ts";
 import { buildNewProfile } from "./create.ts";
 
 const AREA = { left: 0, top: 0, width: 1440, height: 852 };
@@ -202,4 +202,14 @@ test("the watcher ends when the browser closes its socket", async () => {
   browser.socket().onclose();
   browser.socket().onclose();
   expect(closed).toBe(1);
+});
+
+test("tiles windows without gaps, and overlaps them when the screen is too small", () => {
+  const area = { left: 0, top: 25, width: 1600, height: 900 };
+  expect(tileWindows(2, area)).toEqual([{ left: 0, top: 25, width: 800, height: 900 }, { left: 800, top: 25, width: 800, height: 900 }]);
+  expect(tileWindows(4, area)[3]).toEqual({ left: 800, top: 475, width: 800, height: 450 });
+  for (const tile of tileWindows(30, area)) {
+    expect(tile.width).toBe(500);
+    expect(tile.left + tile.width <= 1600 && tile.top + tile.height <= 925).toBe(true);
+  }
 });

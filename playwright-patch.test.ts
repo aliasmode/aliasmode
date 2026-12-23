@@ -299,3 +299,12 @@ describe("Playwright CDP compatibility patch", () => {
     expect(manager._requests.size).toBe(0);
   });
 });
+
+test("the main frame keeps its session when Chromium shows a page it loaded in advance", () => {
+  const { CRPage } = require(fileURLToPath(new URL("./node_modules/playwright-core/lib/server/chromium/crPage.js", import.meta.url)));
+  const frame = (id: string, parent: unknown) => ({ _id: id, parentFrame: () => parent });
+  const main = frame("new id", null);
+  const page = { _sessions: new Map([["target", "main session"]]), _mainFrameSession: "main session", _page: { frameManager: { mainFrame: () => main } } };
+  expect(CRPage.prototype._sessionForFrame.call(page, frame("child", main))).toBe("main session");
+  expect(() => CRPage.prototype._sessionForFrame.call(page, frame("gone", null))).toThrow("detached");
+});

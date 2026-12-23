@@ -289,7 +289,7 @@ fn raise_window(pid: u32) {
             SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
         };
         struct Search {
-            pid: u32,
+            pids: Vec<u32>,
             found: Option<HWND>,
         }
         // Windows lists top-level windows front to back, so the first match is the one last used.
@@ -299,13 +299,19 @@ fn raise_window(pid: u32) {
             let mut owner = 0;
             unsafe { GetWindowThreadProcessId(window, Some(&mut owner as *mut u32)) };
             let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok();
-            if owner == search.pid && unsafe { IsWindowVisible(window) }.as_bool() && !owned {
+            if search.pids.contains(&owner)
+                && unsafe { IsWindowVisible(window) }.as_bool()
+                && !owned
+            {
                 search.found = Some(window);
                 return false.into();
             }
             true.into()
         }
-        let mut search = Search { pid, found: None };
+        let mut search = Search {
+            pids: with_children(pid),
+            found: None,
+        };
         // SAFETY: the callback reads `search` only during this call.
         let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
         if let Some(window) = search.found {
@@ -320,6 +326,143 @@ fn raise_window(pid: u32) {
     }
     #[cfg(not(windows))]
     let _ = pid;
+}
+
+/// The process and its direct children: Firefox starts through a launcher, and the child owns the window.
+#[cfg(windows)]
+fn with_children(pid: u32) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut pids = vec![pid];
+    // SAFETY: the snapshot is closed below, and the entry carries its size as the API asks.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ParentProcessID == pid {
+                pids.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    pids
+}
+
+/// Places the front window of each process beside and below the others on the app's screen.
+/// tileWindows in window-fit.ts does the same for the other systems.
+#[tauri::command]
+fn tile_windows(window: tauri::WebviewWindow, pids: Vec<u32>) {
+    #[cfg(windows)]
+    {
+        use windows::core::BOOL;
+        use windows::Win32::Foundation::{HWND, LPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, SetWindowPos,
+            ShowWindow, GW_OWNER, HWND_TOP, SWP_NOACTIVATE, SW_RESTORE,
+        };
+        // Windows lists top-level windows front to back, so the first match is the one last used.
+        unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> BOOL {
+            // SAFETY: `data` points at the list below for the whole EnumWindows call.
+            let found = unsafe { &mut *(data.0 as *mut Vec<(Vec<u32>, Option<HWND>)>) };
+            let mut owner = 0;
+            unsafe { GetWindowThreadProcessId(window, Some(&mut owner as *mut u32)) };
+            let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok();
+            if unsafe { IsWindowVisible(window) }.as_bool() && !owned {
+                if let Some(slot) = found
+                    .iter_mut()
+                    .find(|item| item.0.contains(&owner) && item.1.is_none())
+                {
+                    slot.1 = Some(window);
+                }
+            }
+            true.into()
+        }
+        let Ok(app) = window.hwnd() else { return };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain Win32 calls on this app's own window and a sized struct.
+        unsafe {
+            let monitor = MonitorFromWindow(HWND(app.0), MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return;
+            }
+        }
+        let mut found: Vec<(Vec<u32>, Option<HWND>)> = pids
+            .into_iter()
+            .map(|pid| (with_children(pid), None))
+            .collect();
+        // SAFETY: the callback uses `found` only during this call.
+        let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut found as *mut _ as isize)) };
+        let windows: Vec<HWND> = found.into_iter().filter_map(|item| item.1).collect();
+        let area = info.rcWork;
+        let tiles = tile_places(
+            windows.len() as i32,
+            area.right - area.left,
+            area.bottom - area.top,
+        );
+        for (window, (left, top, width, height)) in windows.into_iter().zip(tiles) {
+            // SAFETY: plain Win32 calls on window handles that EnumWindows returned.
+            unsafe {
+                let _ = ShowWindow(window, SW_RESTORE);
+                let _ = SetWindowPos(
+                    window,
+                    Some(HWND_TOP),
+                    area.left + left,
+                    area.top + top,
+                    width,
+                    height,
+                    SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, pids);
+}
+
+/// (left, top, width, height) of each window in an area of this size.
+#[cfg(any(windows, test))]
+fn tile_places(count: i32, area_width: i32, area_height: i32) -> Vec<(i32, i32, i32, i32)> {
+    if count < 1 {
+        return Vec::new();
+    }
+    let least = if area_width > 2 * area_height { 3 } else { 2 };
+    let columns = count.min(((count as f64).sqrt().ceil() as i32).max(least));
+    let rows = (count + columns - 1) / columns;
+    let width = area_width.min((area_width / columns).max(500));
+    let height = area_height.min((area_height / rows).max(400));
+    let step = |index: i32, steps: i32, room: i32| {
+        if steps > 1 {
+            index * room / (steps - 1)
+        } else {
+            0
+        }
+    };
+    (0..count)
+        .map(|index| {
+            (
+                step(index % columns, columns, area_width - width),
+                step(index / columns, rows, area_height - height),
+                width,
+                height,
+            )
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -367,6 +510,18 @@ async fn pick_storage_directory(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tiles_fill_the_screen_and_stay_on_it() {
+        assert_eq!(
+            super::tile_places(2, 1600, 900),
+            vec![(0, 0, 800, 900), (800, 0, 800, 900)]
+        );
+        assert!(super::tile_places(30, 1600, 900)
+            .iter()
+            .all(|(x, y, w, h)| x + w <= 1600 && y + h <= 900));
+        assert!(super::tile_places(0, 1600, 900).is_empty());
+    }
+
     use super::{
         allowed_external_url, background_requested, cli_compatible_windows_path,
         configured_local_mode, parse_cloakpit_import_args, windows_acceptance_browser_args,
@@ -608,6 +763,7 @@ pub fn run() {
             credential_set,
             credential_delete,
             raise_window,
+            tile_windows,
             pick_storage_directory,
             runtime_descriptor::agent_runtime_ready,
             runtime_descriptor::script_capability,

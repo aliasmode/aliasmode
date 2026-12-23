@@ -28,6 +28,7 @@ on:
       - store.ts
       - types.ts
       - firefox-worker.mjs
+      - synchronizer-worker.mjs
       - playwright-runtime.ts
       - playwright-worker.mjs
       - agent/playwright-proxy.mjs
@@ -60,6 +61,7 @@ on:
       - store.ts
       - types.ts
       - firefox-worker.mjs
+      - synchronizer-worker.mjs
       - playwright-runtime.ts
       - playwright-worker.mjs
       - agent/playwright-proxy.mjs
