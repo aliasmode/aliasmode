@@ -43,6 +43,7 @@ function harness(options: {
   let cacheClearing = false;
   const store = {
     getLaunch: (id: string) => id === "profile1" ? launch : null,
+    setProxyCheckProfile: () => {},
     listAgentTemporary: () => temporary ? ["profile1"] : [],
     clearAgentTemporary: (id: string) => {
       events.push(`clear-temp:${id}`);

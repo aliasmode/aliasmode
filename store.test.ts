@@ -739,7 +739,9 @@ test("a proxy's exit country change is kept until it is dismissed or the old cou
   expect(note("US", "203.0.113.1")).toBeUndefined();
   // The same address is the same exit, whatever country another lookup service names.
   expect(note("CA", "203.0.113.1")).toBeUndefined();
+  // An answer without a country says nothing yet: the country that comes later for that address counts.
   expect(note(undefined, "203.0.113.2")).toBeUndefined();
+  expect(note("DE", "203.0.113.2")).toEqual({ from: "US", to: "DE" });
   expect(note("de", "203.0.113.3")).toEqual({ from: "US", to: "DE" });
   expect(note("FR", "203.0.113.4")).toEqual({ from: "US", to: "FR" });
   expect(note("US", "203.0.113.5")).toBeUndefined();
@@ -751,7 +753,24 @@ test("a proxy's exit country change is kept until it is dismissed or the old cou
   expect(note("FR", "203.0.113.9", true)).toBeUndefined();
   expect(note("GB", "203.0.113.10")).toBeUndefined();
   expect(note("US", "203.0.113.11", false)).toEqual({ from: "GB", to: "US" });
+  // One answer cannot show that a rotating proxy stopped rotating.
+  note("FR", "203.0.113.12", true);
+  store.noteProxyExit("p", { country: "GB", ip: "203.0.113.13", rotating: false, successes: 1 });
+  expect(store.listProxyCountryChanges().size).toBe(0);
   store.keepProxyChecks(new Set());
   expect(store.listProxyCountryChanges().size).toBe(0);
   store.close();
+});
+
+test("a country that an earlier version saved with a check is the last known one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "proxy-exits-"));
+  const path = join(dir, "profiles.db");
+  const old = new ProfileStore(path);
+  old.saveProxyCheck("p", { status: "working", country: "US", ip: "203.0.113.1", checkedAt: 1 });
+  old.close();
+  const store = new ProfileStore(path);
+  store.noteProxyExit("p", { country: "DE", ip: "203.0.113.2" });
+  expect(store.listProxyCountryChanges().get("p")).toEqual({ from: "US", to: "DE" });
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
 });

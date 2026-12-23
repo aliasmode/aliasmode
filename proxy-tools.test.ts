@@ -170,7 +170,7 @@ test("Cloud without the inventory endpoint does not fall back to local cached pr
 });
 
 test("Cloud apply preserves preview versions and row indexes across batches", async () => {
-  const { request } = setup();
+  const { request, store } = setup();
   const calls: any[] = [];
   const inventory = Array.from({ length: 35 }, (_, i) => ({ id: `cloud${String(i).padStart(2, "0")}`, name: String(i), group: "folder", proxy, version: i + 5, permission: "edit", activeOpens: [] }));
   const options = cloudOptions({
@@ -195,6 +195,9 @@ test("Cloud apply preserves preview versions and row indexes across batches", as
     expect(row.expectedVersion).toBe(inventory.find((p) => p.id === row.profileId)!.version);
     expect(row.profileId).not.toBe("cloud00");
   }
+  // A replaced profile's proxy marks are those of its new proxy at once.
+  const assigned = store.listProxyCheckProfiles();
+  expect(assigned.get("cloud01")).not.toBe(assigned.get("cloud00"));
 });
 
 test("repeating apply replays completed outcomes without writing twice", async () => {

@@ -4,7 +4,7 @@ import { lookupExitLocation } from "./geoip.ts";
 import { localeAfterProxyExit } from "./profile-locale.ts";
 import { buildProxyPreview, checkProfileProxies, replacementState, selectProxyProfiles, ProxyToolsError, type PlannedProxyReplacement, type ProxyInventoryProfile } from "./proxy-bulk.ts";
 import { normalizeProxySpec, proxyHostPort, proxyIdentityKey } from "./proxy.ts";
-import { parsePoolInput, poolId, poolKey, proxyId, savedProxyViews, usablePoolProxies } from "./proxy-pool.ts";
+import { parsePoolInput, poolId, noteProfileProxy, poolKey, proxyId, savedProxyViews, usablePoolProxies } from "./proxy-pool.ts";
 import { runProxyReplacements } from "./proxy-replacements.ts";
 import type { Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
@@ -175,7 +175,7 @@ export async function handleProxyToolsRequest(
                 onResult(proxy, row, result) {
                   if (row.status !== "working" && row.status !== "failed" && row.status !== "unstable") return;
                   store.saveProxyCheck(proxyId(proxy), { status: row.status, reason: row.reason, ip: row.ip, country: row.country, checkedAt: row.checkedAt });
-                  store.noteProxyExit(proxyId(proxy), { country: row.country, ip: row.ip, rotating: result.rotating });
+                  store.noteProxyExit(proxyId(proxy), { country: row.country, ip: row.ip, rotating: result.rotating, successes: result.successes });
                 },
               });
             }
@@ -207,7 +207,11 @@ export async function handleProxyToolsRequest(
                   const result = await runProxyReplacements({
                     replaceProfileProxies(request) { assertCurrent(); return cloud.replaceProfileProxies(request); },
                   }, { dryRun: false, replacements: ready.map((row) => ({ profileId: row.view.profileId!, expectedVersion: row.expectedVersion!, proxy: row.next! })) });
-                  for (const item of result.results) Object.assign(ready[item.index]!.view, { status: item.status, code: item.code });
+                  for (const item of result.results) {
+                    const row = ready[item.index]!;
+                    Object.assign(row.view, { status: item.status, code: item.code });
+                    if (item.status === "updated") noteProfileProxy(store, { id: row.view.profileId!, proxy: row.next! });
+                  }
                 } catch {
                   for (const row of ready) Object.assign(row.view, { status: "failed", code: "update_unconfirmed" });
                 }

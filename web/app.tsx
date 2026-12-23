@@ -2007,7 +2007,12 @@ function App() {
   // One roster request at a time: on a slow link a large roster takes longer
   // than the poll interval, and stacked requests share the bandwidth until
   // every one of them fails.
-  const { load, poll: pollRoster } = rosterLoader.current;
+  const { load: reloadRoster, poll: pollRoster } = rosterLoader.current;
+  // A change can give a profile another proxy, so its marks are read again with the list.
+  const load = async () => {
+    await reloadRoster();
+    void loadProxyHealth();
+  };
 
   const loadRoster = async () => {
     try {

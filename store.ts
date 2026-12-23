@@ -206,6 +206,9 @@ export class ProfileStore {
         proxy_id TEXT PRIMARY KEY,
         url TEXT NOT NULL
       );
+      -- The countries that earlier checks saved are the last known ones.
+      INSERT OR IGNORE INTO proxy_exits (proxy_id, country, ip)
+        SELECT proxy_id, upper(country), ip FROM proxy_checks WHERE country <> '';
       CREATE TABLE IF NOT EXISTS proxy_check_profiles (
         profile_id TEXT PRIMARY KEY,
         proxy_id TEXT NOT NULL
@@ -1030,9 +1033,10 @@ export class ProfileStore {
   /**
    * Keeps the last known exit country of a proxy, and the country before a change until the user
    * dismisses it or it returns. The same exit address is the same exit: lookup services can name
-   * different countries for one address. `rotating` comes from a check; without it the last one stays.
+   * different countries for one address. `rotating` comes from a check; without it, or from a check with
+   * one answer only, the last one stays.
    */
-  noteProxyExit(id: string, exit: { country?: string; ip?: string; rotating?: boolean }): void {
+  noteProxyExit(id: string, exit: { country?: string; ip?: string; rotating?: boolean; successes?: number }): void {
     const row = this.db
       .query<{ country: string; ip: string | null; previous: string | null; rotating: number }, [string]>(
         `SELECT country, ip, previous, rotating FROM proxy_exits WHERE proxy_id = ?`,
@@ -1041,12 +1045,14 @@ export class ProfileStore {
     const found = exit.country?.toUpperCase();
     const country = row && exit.ip && exit.ip === row.ip ? row.country : found ?? row?.country;
     if (!country) return;
-    const rotating = exit.rotating ?? row?.rotating === 1;
+    // One answer is one address: it cannot show that a proxy does not rotate.
+    const rotating = (exit.successes === 1 ? undefined : exit.rotating) ?? row?.rotating === 1;
     let previous = row?.previous ?? null;
     if (row && country !== row.country) previous = country === previous ? null : previous ?? row.country;
     this.db
       .query(`INSERT OR REPLACE INTO proxy_exits (proxy_id, country, ip, previous, rotating) VALUES (?,?,?,?,?)`)
-      .run(id, country, exit.ip ?? row?.ip ?? null, rotating ? null : previous, rotating ? 1 : 0);
+      // The kept address is the one the kept country belongs to: an answer without a country changes neither.
+      .run(id, country, (found ? exit.ip : row?.ip) ?? null, rotating ? null : previous, rotating ? 1 : 0);
   }
 
   /** Proxies whose exit country changed and whose warning the user has not dismissed. */
@@ -1076,9 +1082,10 @@ export class ProfileStore {
     return this.db.query<{ id: string }, []>(`SELECT proxy_id AS id FROM proxy_links`).all().map((row) => row.id);
   }
 
-  /** The proxy a Cloud profile opened with, so its marks show before the next listing. */
-  setProxyCheckProfile(profileId: string, proxyId: string): void {
-    this.db.query(`INSERT OR REPLACE INTO proxy_check_profiles (profile_id, proxy_id) VALUES (?,?)`).run(profileId, proxyId);
+  /** The proxy of one Cloud profile as this app just saw or saved it, so its marks show before the next listing. */
+  setProxyCheckProfile(profileId: string, proxyId: string | undefined): void {
+    if (proxyId) this.db.query(`INSERT OR REPLACE INTO proxy_check_profiles (profile_id, proxy_id) VALUES (?,?)`).run(profileId, proxyId);
+    else this.db.query(`DELETE FROM proxy_check_profiles WHERE profile_id = ?`).run(profileId);
   }
 
   /** Which proxy each Cloud profile had at the last listing. Local profiles need no such record. */

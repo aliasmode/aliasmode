@@ -50,6 +50,11 @@ export function savedProxyViews(store: ProfileStore): SavedProxyView[] {
   });
 }
 
+/** Records which proxy a Cloud profile has now. */
+export function noteProfileProxy(store: Pick<ProfileStore, "setProxyCheckProfile">, profile: { id: string; proxy: ProxySpec | null; proxyError?: string }): void {
+  store.setProxyCheckProfile(profile.id, profile.proxy && !profile.proxyError ? proxyId(profile.proxy) : undefined);
+}
+
 /** The profiles whose proxy failed its last check, from saved results only: no network use. */
 export function proxyHealth(store: ProfileStore, cloud: boolean): ProxyHealth {
   const saved = store.listProxyChecks();
