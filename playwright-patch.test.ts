@@ -123,7 +123,7 @@ describe("Playwright CDP compatibility patch", () => {
       expect(source).toContain("if (!options.name && !options.domain && !options.path)");
     }
     for (const source of [patch, installedChromium]) {
-      expect(source).toContain('browserContextId: this._browserContextId, background: true');
+      expect(source).toContain('browserContextId: this._browserContextId, background: !this._browser.opensPagesInFront');
     }
     expect(installed.match(/(?:this|transport)\._ws\.close\(\)/g)).toHaveLength(1);
   });
@@ -151,7 +151,7 @@ describe("Playwright CDP compatibility patch", () => {
     expect(calls).toEqual(["attached main to undefined", "attached child to main", "navigated main"]);
   });
 
-  test("creates internal Chromium pages without activating a minimized window", async () => {
+  test("creates Chromium pages without activating a minimized window, and in front for scripts and tools", async () => {
     const { CRBrowserContext } = require(chromiumBrowserPath);
     const sent: Array<{ method: string; params: unknown }> = [];
     const page = {};
@@ -174,6 +174,11 @@ describe("Playwright CDP compatibility patch", () => {
       method: "Target.createTarget",
       params: { url: "about:blank", browserContextId: "context-1", background: true },
     }]);
+
+    sent.length = 0;
+    context._browser.opensPagesInFront = true;
+    expect(await CRBrowserContext.prototype.doCreateNewPage.call(context)).toBe(page);
+    expect(sent[0]?.params).toMatchObject({ background: false });
   });
 
   test("attaching to an open tab never emulates its colour scheme, and AliasMode's helpers not its focus", async () => {
