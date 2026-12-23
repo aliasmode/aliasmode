@@ -205,6 +205,22 @@ export async function saveServicesHidden(hidden: boolean): Promise<void> {
   if (!response.ok || body.ok !== true) throw new Error(body.error || "Could not save the Services setting");
 }
 
+export interface LocalApiKeySettings {
+  required: boolean;
+  key?: string;
+}
+
+/** Reads the Local API key setting; with a change, saves it first. */
+export async function localApiKeySettings(change?: { required: boolean } | { newKey: true }): Promise<LocalApiKeySettings> {
+  const path = "/ui/api/local-api-key";
+  const response = await fetch(path, change
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) }
+    : { cache: "no-store" });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) throw new Error(body.error || "Local API key request failed");
+  return { required: body.required === true, key: body.key };
+}
+
 export async function selectAppMode(mode: "local" | "cloud"): Promise<any> {
   const path = "/ui/api/app-mode";
   const response = await fetch(path, {
@@ -662,7 +678,8 @@ export const restoreParkedSession = (id: string) =>
 export const importInbox = () => post("/ui/api/import");
 
 // ---- Extensions registry ----------------------------------------------------
-export interface Extension { id: string; name: string; engine: "chromium" | "firefox"; }
+/** `controlsProxy`: asks for the proxy permission. `onProxy`: a profile with a proxy on this computer uses it. */
+export interface Extension { id: string; name: string; engine: "chromium" | "firefox"; controlsProxy?: boolean; onProxy?: boolean; }
 /** Firefox add-on IDs are `name@domain` or `{uuid}`; Chrome IDs never contain `@` or braces. */
 export const extensionEngine = (id: string): Extension["engine"] => /@|^\{.*\}$/.test(id) ? "firefox" : "chromium";
 export async function fetchExtensions(): Promise<Extension[]> {

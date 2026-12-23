@@ -99,7 +99,7 @@ function validateDestination(destination: StatePaths): void {
   const allowed = new Set([
     "profiles.sqlite", "profiles.sqlite-wal", "profiles.sqlite-shm", "profiles", "extensions",
     "pending-sync.sqlite", "pending-sync.sqlite-wal", "pending-sync.sqlite-shm", "pending-sync.key", "cloud-cache",
-    "browser", "config.json", ".operator-id", "logs", "inbox", "reports",
+    "browser", "config.json", "local-api-key.json", ".operator-id", "logs", "inbox", "reports",
   ]);
   const allowedName = (name: string) => allowed.has(name)
     || (name.startsWith("pending-sync.key.") && name.endsWith(".tmp"));
@@ -286,7 +286,7 @@ function copyPreservedDestination(destination: StatePaths, staging: StatePaths):
     const source = join(destination.root, name);
     if (existsSync(source)) cpSync(source, join(staging.root, name), { recursive: true, errorOnExist: true });
   }
-  for (const path of [destination.config, destination.operatorId, destination.pendingSyncKey]) {
+  for (const path of [destination.config, destination.operatorId, destination.pendingSyncKey, destination.localApiKey]) {
     if (existsSync(path)) cpSync(path, join(staging.root, basename(path)), { errorOnExist: true });
   }
 }

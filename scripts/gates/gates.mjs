@@ -5,7 +5,8 @@
  *      Firefox on this computer (scripts/engine-audit/audit.ts). Every lab difference beyond stock-vs-stock noise
  *      must be listed in expected.json with a reason.
  *   B  cross-profile linking: 3 profiles with different seeds, opened twice each the app's way; every signal in
- *      linking.json must differ between the profiles and stay the same across restarts. --buckets N instead opens N
+ *      linking.json must differ between the profiles, or equal stock where all computers show the same, and stay
+ *      the same across restarts. --buckets N instead opens N
  *      profiles once and reports how many distinct values each signal takes (real-variation measurement, info).
  *   C  logged-out anti-bot pages (sites.json): stock first, then ours, on the same proxy IP, a fresh profile per
  *      visit, at least 5 minutes between visits to one site from one IP, plain launch and OS-level input only.
@@ -424,14 +425,22 @@ async function probeServer() {
 // ---------- Gate B: cross-profile linking ----------
 async function gateB(E) {
   const linking = readJson(join(HERE, "linking.json"));
-  const n = Number(opts.buckets ?? 3), passes = opts.buckets ? [1] : [1, 2, 3];
+  const n = Number(opts.buckets ?? 3), passes = opts.buckets ? [1] : [1, 2];
   const server = await probeServer();
   const result = { status: "pass", engines: {}, blockers: [] };
   for (const engine of ["chromium", "firefox"].filter((e) => (e === "chromium" ? E.chromium : E.firefox))) {
     const runs = {};
-    if (engine === "firefox") for (const again of ["x", "y", "z"]) {
-      const run = `stock-firefox-${again}`, more = server.wait(run, 180_000), b2 = openStock("firefox", join(WORK, "B", `s-${again}`), server.url("probe.html", run));
-      runs[run] = await more; await b2.stop(); log(`B: ${run} ${runs[run] ? "ok" : "no result"}`);
+    // One stock run: a signal stock reads but ours never does is an API we broke, not a host without it. It goes
+    // first: in the first start on a new Windows computer a browser (stock too) draws Courier New in another way.
+    const stockName = engine === "chromium" ? "chrome" : "firefox", stockRun = `stock-${engine}`;
+    if (!opts.buckets) {
+      const pending = server.wait(stockRun, 180_000);
+      const browser = openStock(stockName, join(WORK, "B", stockRun), server.url("probe.html", stockRun));
+      runs[stockRun] = await pending;
+      await browser.stop();
+      log(`B: ${stockRun} ${runs[stockRun] ? "ok" : "no result"}`);
+      // Without it a signal ours never reads cannot be told from one this host lacks.
+      if (!runs[stockRun]) result.blockers.push({ engine, key: stockRun, detail: "the stock run gave no result: the all-null check is not possible", switchHint: "none" });
     }
     for (const pass of passes) {
       for (let i = 0; i < n; i++) {
@@ -447,21 +456,6 @@ async function gateB(E) {
         log(`B: ${run} ${runs[run] ? "ok" : `no result ${browser.error().slice(-300)}`}`);
       }
     }
-    // One stock run: a signal stock reads but ours never does is an API we broke, not a host without it.
-    const stockName = engine === "chromium" ? "chrome" : "firefox", stockRun = `stock-${engine}`;
-    if (!opts.buckets) {
-      const pending = server.wait(stockRun, 180_000);
-      const browser = openStock(stockName, join(WORK, "B", stockRun), server.url("probe.html", stockRun));
-      runs[stockRun] = await pending;
-      await browser.stop();
-      log(`B: ${stockRun} ${runs[stockRun] ? "ok" : "no result"}`);
-      for (const again of ["b", "c"]) {
-        const run = `${stockRun}-${again}`, more = server.wait(run, 180_000), b2 = openStock(stockName, join(WORK, "B", stockRun), server.url("probe.html", run));
-        runs[run] = await more; await b2.stop(); log(`B: ${run} ${runs[run] ? "ok" : "no result"}`);
-      }
-      // Without it a signal ours never reads cannot be told from one this host lacks.
-      if (!runs[stockRun]) result.blockers.push({ engine, key: stockRun, detail: "the stock run gave no result: the all-null check is not possible", switchHint: "none" });
-    }
     mkdirSync(join(OUT, "B"), { recursive: true });
     writeFileSync(join(OUT, "B", `${engine}-runs.json`), JSON.stringify(runs));
     // Judged from the saved file: Bun (Linux, Windows, macOS) at times read runs it had just stored as missing,
@@ -476,7 +470,10 @@ async function gateB(E) {
       const stable = passes.length < 2 ? null : [...Array(n).keys()].every((i) => value(`${engine}-${i}-1`, key) === value(`${engine}-${i}-2`, key));
       table[key] = { distinct, stable };
     }
-    for (const key of linking.mustDiffer) {
+    const rule = linking[engine], drawn = `${value(`${engine}-0-1`, "webgl.unmaskedRenderer")} ${value(`${engine}-0-1`, "webgl")}`;
+    const software = /llvmpipe|swiftshader|basic render driver|"none"/i.test(drawn);
+    if (software) log(`B: ${engine} draws in software here: its profiles must show stock's values`);
+    for (const key of [...rule.mustDiffer, ...rule.asStock]) {
       const first = [...Array(n).keys()].map((i) => value(`${engine}-${i}-1`, key));
       const distinct = new Set(first).size;
       const stable = passes.length < 2 ? null : [...Array(n).keys()].every((i) => value(`${engine}-${i}-1`, key) === value(`${engine}-${i}-2`, key));
@@ -493,8 +490,12 @@ async function gateB(E) {
         else if (stockValue !== "null" && stockValue !== "<no run>") result.blockers.push({ engine, key, detail: `stock reads a value, ours reads null`, stock: stockValue.slice(0, 60), switchHint: hint });
         else table[key].na = true; // not readable on this host (e.g. no WebGL): cannot link
       } else if (missing.length) result.blockers.push({ engine, key, detail: `no result from ${missing.join(", ")}`, switchHint: "none" });
-      else if (distinct < n) result.blockers.push({ engine, key, detail: `${distinct} distinct values across ${n} profiles (linkable)`, values: first.map((v) => v.slice(0, 60)), switchHint: hint });
-      if (stable === false) result.blockers.push({ engine, key, detail: "changes across restarts", values: [...Array(n).keys()].flatMap((i) => [1, 2].map((p) => value(`${engine}-${i}-${p}`, key).slice(0, 60))), switchHint: hint });
+      else if (rule.mustDiffer.includes(key) && !software) {
+        if (distinct < n) result.blockers.push({ engine, key, detail: `${distinct} distinct values across ${n} profiles (linkable)`, values: first.map((v) => v.slice(0, 60)), switchHint: hint });
+      } else if (!rule.perLaunch.includes(key) && !(software && linking.textDrawn.includes(key)) && first.some((v) => v !== value(stockRun, key))) {
+        result.blockers.push({ engine, key, detail: "differs from stock on this computer", stock: value(stockRun, key).slice(0, 60), values: first.map((v) => v.slice(0, 60)), switchHint: hint });
+      }
+      if (stable === false && !rule.perLaunch.includes(key)) result.blockers.push({ engine, key, detail: "changes across restarts", values: [...Array(n).keys()].flatMap((i) => [1, 2].map((p) => value(`${engine}-${i}-${p}`, key).slice(0, 60))), switchHint: hint });
     }
     result.engines[engine] = table;
   }

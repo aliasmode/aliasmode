@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { CloudApiError } from "./cloud-client.ts";
 import { CloudProfileEditor } from "./cloud-profile-editor.ts";
+import { proxyId } from "./proxy-pool.ts";
 import type { PortableProfileV1, PortableProfileV2 } from "./contracts/cloud-v1.ts";
 import { completeProfileFingerprint } from "./firefox-config.ts";
+import { launchWindow } from "./fingerprint.ts";
 import { decodePortableProfile } from "./portable-profile.ts";
 import { localeForTimezone } from "./profile-locale.ts";
 import { sessionBundleSignature } from "./session.ts";
@@ -196,9 +198,10 @@ test("a Firefox Cloud screen edit saves the screen with its usable area and a wi
   } as any, readOnlyStore());
   await editor.save("cloud1", 7, { resolution: "1536x864" });
   expect([updated.payload.profile.screenWidth, updated.payload.profile.screenHeight]).toEqual([1536, 864]);
+  const window = launchWindow(updated.payload.profile, "windows");
   expect(updated.payload.profile.firefox.config).toMatchObject({
     "screen.width": 1536, "screen.height": 864, "screen.availWidth": 1536, "screen.availHeight": 816,
-    "window.outerWidth": 1024, "window.outerHeight": 778,
+    "window.outerWidth": window.width, "window.outerHeight": window.height,
   });
   expect(updated.payload.session).toEqual(authoritative.payload.session);
 });
@@ -236,15 +239,16 @@ function response(version = 7, activeOpens: unknown[] = []) {
   } as any;
 }
 
-function readOnlyStore(launch: unknown = null) {
+function readOnlyStore(launch: unknown = null, proxies = new Map<string, string | undefined>()) {
   return new Proxy({
+    setProxyCheckProfile(profileId: string, id: string | undefined) { proxies.set(profileId, id); },
     getLaunch(profileId: string) {
       expect(profileId).toBe("cloud1");
       return launch;
     },
   }, {
     get(target, property, receiver) {
-      if (property !== "getLaunch") throw new Error(`local store method ${String(property)} must not be used`);
+      if (property !== "getLaunch" && property !== "setProxyCheckProfile") throw new Error(`local store method ${String(property)} must not be used`);
       return Reflect.get(target, property, receiver);
     },
   }) as any;
@@ -323,9 +327,10 @@ test("Cloud editor save forwards the version once and preserves session and uned
     },
   }) as any;
 
+  const proxies = new Map<string, string | undefined>();
   await new CloudProfileEditor(
     cloud,
-    readOnlyStore(),
+    readOnlyStore(null, proxies),
     timezoneFetch({ "next-proxy.example": "Europe/Paris" }),
   ).save("cloud1", 7, {
     name: "Renamed",
@@ -334,6 +339,8 @@ test("Cloud editor save forwards the version once and preserves session and uned
     proxy: "next-proxy.example:8443:next-user:next-pass",
   });
 
+  // The proxy marks follow the saved proxy without a new Cloud listing.
+  expect(proxies.get("cloud1")).toBe(proxyId(updateRequest.payload.profile.proxy));
   expect(updateCalls).toBe(1);
   expect(updateRequest.expectedVersion).toBe(7);
   expect(updateRequest.payload.profile).toMatchObject({

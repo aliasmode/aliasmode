@@ -194,27 +194,44 @@ export function editedProfileHardware(profile: Profile, cores: number | undefine
   return (profile.engine ?? "chromium") === "chromium" && !profile.chromiumRuntime ? generateProfileHardware(profile.fingerprintSeed) : undefined;
 }
 
-/** Default launch window as fractions of the profile's screen: a tall two-thirds-width window. */
-export const DEFAULT_WINDOW_WIDTH_SCALE = 0.65;
-export const DEFAULT_WINDOW_HEIGHT_SCALE = 0.9;
+/** A window's place on its screen and its size, as pages measure them. */
+export interface WindowPlace {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 /**
- * The OS window size for a screen. The floors stop a small screen (e.g. 1024 -> 666px)
- * from opening as an unusable sliver. The width floor is 1024: below about 960 CSS px of page,
- * fingerprint checks such as iphey.com read a Chrome window that narrow as a different
- * Chromium browser (Naver Whale) and report the profile as inconsistent. The window is never larger than the screen, which
- * Chromium 155 refuses; a scaled display can make the screen smaller than the floors.
+ * The window a profile opens with on a screen of this size. People leave their windows in all sizes
+ * and places, so each profile has its own, drawn from its seed and the same at every start: one size
+ * for all profiles would show pages that they come from one program. The width is 58% to 75% of the
+ * screen, so several profiles fit side by side, and at least 1024: below about 960 CSS px of page,
+ * fingerprint checks such as iphey.com read a Chrome window that narrow as a different Chromium
+ * browser (Naver Whale) and report the profile as inconsistent. The window stays above the taskbar,
+ * on a Mac between the menu bar and the Dock, and is never larger than the screen, which Chromium
+ * 155 refuses; a scaled display can make the screen smaller than the floors. On a smaller display,
+ * `display` (its available area), it is made to fit.
  */
-export function launchWindowSize(
-  screenWidth: number,
-  screenHeight: number,
-  widthScale = DEFAULT_WINDOW_WIDTH_SCALE,
-  heightScale = DEFAULT_WINDOW_HEIGHT_SCALE,
-): [number, number] {
-  return [
-    Math.min(screenWidth, Math.max(1024, Math.round(screenWidth * widthScale))),
-    Math.min(screenHeight, Math.max(480, Math.round(screenHeight * heightScale))),
-  ];
+export function launchWindow(
+  profile: Pick<Profile, "fingerprintSeed" | "screenWidth" | "screenHeight">,
+  os: string,
+  display?: { width: number; height: number } | null,
+): WindowPlace {
+  const { screenWidth, screenHeight } = profile;
+  const draw = (name: string, from: number, to: number) =>
+    Math.round(from + Math.max(0, to - from) * seedFraction(deterministicSeed(`${profile.fingerprintSeed}:window:${name}`)));
+  const barTop = os === "macos" ? 25 : 0;
+  const areaWidth = Math.min(screenWidth, display?.width ?? screenWidth);
+  const areaHeight = Math.min(screenHeight - (os === "macos" ? 76 : 48), display?.height ?? screenHeight);
+  const width = Math.min(areaWidth, draw("width", Math.max(1024, screenWidth * 0.58), Math.max(1200, screenWidth * 0.75)));
+  const height = Math.min(areaHeight, draw("height", Math.max(480, screenHeight * 0.82), screenHeight * 0.92));
+  return {
+    left: draw("left", 0, Math.min(areaWidth - width, screenWidth * 0.12)),
+    top: barTop + draw("top", 0, areaHeight - height),
+    width,
+    height,
+  };
 }
 
 /** Parse AdsPower "1680*1050" (or "1680x1050") → width/height; default 1920x1080. */

@@ -4,6 +4,7 @@ import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, 
 import { join, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { proxyId } from "./proxy-pool.ts";
 import { ProfileStore } from "./store.ts";
 import { AutofillBridge } from "./autofill-bridge.ts";
 import { CloudBrowserCoordinator } from "./cloud-browser.ts";
@@ -46,6 +47,7 @@ import {
   type SearchProviderEnsurer,
   type HostProcessSnapshot,
 } from "./launcher.ts";
+import { hostPlatformOs, launchWindow } from "./fingerprint.ts";
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { parseExport } from "./parse.ts";
 import { buildNewProfile } from "./create.ts";
@@ -2224,6 +2226,10 @@ test("buildArgs keeps Chromium 155 Google logins off the TPM binding and merges 
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", ["--disable-features=BackForwardCache"])))
     .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,BackForwardCache"]);
   expect(features(launcher.buildArgs(cloak, 9333, "/data", []))).toEqual([]);
+  // Chrome itself refuses a certificate that is in no public log.
+  const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling";
+  expect(launcher.buildArgs(chromium155, 9333, "/data", [])).toContain(logged);
+  expect(launcher.buildArgs(cloak, 9333, "/data", [])).not.toContain(logged);
   store.close();
 });
 
@@ -4957,36 +4963,54 @@ test("buildWindowLabel formats name + serial, with fallbacks", () => {
   expect(buildWindowLabel("acct", null)).toBe("acct — "); // serial unknown → no number
 });
 
-test("window opens at 65% width / 90% height by default (tall & narrow, not full-screen)", async () => {
-  const store = seeded(); // SAMPLE resolution=1680*1050
+test("each profile opens in its own window, the same at every start", async () => {
+  const store = seeded();
   const f = fleet();
-  const args: string[][] = [];
-  await newLauncher(store, f, args).start("k1d0cd11");
-  expect(args[0]).toContain("--window-size=1092,945"); // 1680*0.65, 1050*0.9
+  const profile = { ...store.getProfile("k1d0cd11")!, screenWidth: 1920, screenHeight: 1080 };
+  const launcher = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn, ensureCookies: async () => ({ injected: true }) });
+  const window = (fingerprintSeed: number) => launcher.buildArgs({ ...profile, fingerprintSeed }, 9333, "/data", [])
+    .filter((arg) => /^--window-(size|position)=/.test(arg));
+  const windows = Array.from({ length: 20 }, (_, index) => window(index + 1));
+  expect(window(1)).toEqual(windows[0]!);
+  expect(new Set(windows.map(([size]) => size)).size).toBe(20);
+  expect(new Set(windows.map(([, position]) => position)).size).toBeGreaterThan(15);
+  for (const [size, position] of windows) {
+    const [width, height] = size!.split("=")[1]!.split(",").map(Number) as [number, number];
+    const [left, top] = position!.split("=")[1]!.split(",").map(Number) as [number, number];
+    // Room for a second profile beside it, and all of it above the taskbar.
+    expect(width).toBeGreaterThanOrEqual(1114);
+    expect(width).toBeLessThanOrEqual(1440);
+    expect(height).toBeGreaterThanOrEqual(886);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + width).toBeLessThanOrEqual(1920);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + height).toBeLessThanOrEqual(1032);
+  }
   store.close();
 });
 
-test("windowWidthScale / windowHeightScale control the launched window size", async () => {
+test("a window fits a display smaller than the profile's screen, in the pixels of its launch", () => {
+  const place = (screenWidth: number, screenHeight: number, os: string, display?: { width: number; height: number }) =>
+    launchWindow({ fingerprintSeed: 7, screenWidth, screenHeight }, os, display);
+  expect(place(2560, 1440, "windows", { width: 1366, height: 728 })).toEqual({ left: 0, top: 0, width: 1366, height: 728 });
+  // On a Mac it stays below the menu bar and above the Dock.
+  expect(place(2560, 1440, "macos", { width: 1440, height: 801 })).toEqual({ left: 0, top: 25, width: 1440, height: 801 });
+  // A display that holds the screen changes nothing.
+  expect(place(1920, 1080, "windows", { width: 2560, height: 1392 })).toEqual(place(1920, 1080, "windows"));
+  // A small screen keeps a page wide enough for a desktop site, and a screen smaller than that is filled.
+  expect(place(1366, 768, "windows").width).toBeGreaterThanOrEqual(1024);
+  expect(place(864, 486, "windows")).toMatchObject({ left: 0, width: 864 });
+
+  // The desktop app measures the display at its own scale (1.5); CloakBrowser draws at 1, and this profile was first opened at 1.25.
   const store = seeded();
   const f = fleet();
-  const spawnedArgs: string[][] = [];
   const launcher = new Launcher({
-    store,
-    binaryPath: "/fake/cloak",
-    dataRoot: testDataRoot(store),
-    portProbe: () => true,
-    spawn: (bin, a) => { spawnedArgs.push(a); return f.spawn(bin, a); },
-    fetch: f.fetchFn,
-    ensureCookies: async () => ({ injected: false }),
-    navigate: async () => {},
-    killPid: async () => {},
-    browserClose: async () => false,
-    windowWidthScale: 0.7,
-    windowHeightScale: 1.0,
-    cdpReadyTimeoutMs: 1000,
+    store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn, ensureCookies: async () => ({ injected: true }),
+    hostPlatform: "win32", hostScale: 1.5, hostAvail: { width: 911, height: 485 },
   });
-  await launcher.start("k1d0cd11");
-  expect(spawnedArgs[0]).toContain("--window-size=1176,1050"); // 1680*0.7, 1050*1.0 (above the 1024 width floor)
+  const cloak = { ...store.getProfile("k1d0cd11")!, screenWidth: 2560, screenHeight: 1440 };
+  expect(launcher.buildArgs(cloak, 9333, "/data", [])).toContain("--window-size=1366,727");
+  expect(launcher.buildArgs({ ...cloak, chromiumRuntime: "aliasmode", displayScale: 1.25 }, 9333, "/data", [])).toContain("--window-size=1093,582");
   store.close();
 });
 
@@ -5005,21 +5029,6 @@ test("buildArgs keeps a minimized window's renderer priority but Chrome's page t
   expect(args).not.toContain("--disable-background-timer-throttling");
   expect(args).not.toContain("--disable-backgrounding-occluded-windows");
   expect(args).toContain("--disk-cache-size=20971520");
-  store.close();
-});
-
-test("buildArgs floors the window width so small-resolution profiles aren't an unusable sliver", () => {
-  const store = seeded();
-  const f = fleet();
-  // A profile that drew a small seed resolution (1366x768) would otherwise open
-  // too narrow; with the default 65% width it should stay comfortably usable.
-  const small = { ...store.getProfile("k1d0cd11")!, screenWidth: 1366, screenHeight: 768 };
-  const launcher = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn, ensureCookies: async () => ({ injected: true }) });
-  const args = launcher.buildArgs(small, 9333, "/data", []);
-  // round(1366*0.65) = 888 is under the 1024 floor; height round(768*0.9).
-  expect(args).toContain("--window-size=1024,691");
-  const wide = { ...small, screenWidth: 1920, screenHeight: 1080 };
-  expect(launcher.buildArgs(wide, 9334, "/data", [])).toContain("--window-size=1248,972");
   store.close();
 });
 
@@ -5622,7 +5631,7 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
     options: { storedAvailableScreen?: string; capture?: FingerprintSample } = {},
   ) => {
     const store = new ProfileStore(":memory:");
-    const chromium155 = buildNewProfile({ chromiumRuntime: "aliasmode", screen }, () => false);
+    const chromium155 = { ...buildNewProfile({ chromiumRuntime: "aliasmode", screen }, () => false), fingerprintSeed: 7 };
     const { chromiumRuntime: _runtime, identity: _identity, ...cloakbrowser } = chromium155;
     store.upsertProfile(engine === "aliasmode" ? chromium155 : cloakbrowser);
     if (options.storedAvailableScreen) {
@@ -5655,8 +5664,13 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
     };
   };
 
+  const size = (screenWidth: number, screenHeight: number) => {
+    const { width, height } = launchWindow({ fingerprintSeed: 7, screenWidth, screenHeight }, hostPlatformOs());
+    return `--window-size=${width},${height}`;
+  };
+
   expect(await launch("win32", "aliasmode", "1920x1080", 1.25)).toEqual({
-    args: ["--window-size=1024,778", "--fingerprint-screen-width=1536", "--fingerprint-screen-height=864", "--force-device-scale-factor=1.25"],
+    args: [size(1536, 864), "--fingerprint-screen-width=1536", "--fingerprint-screen-height=864", "--force-device-scale-factor=1.25"],
     areas: [{ left: 0, top: 0, width: 1536, height: 864 }],
     // The watcher reads window bounds rounded at that scale.
     scales: [1.25],
@@ -5670,14 +5684,14 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
     .toEqual([{ left: 0, top: 0, width: 1536, height: 816 }]);
   // The window never exceeds a screen that the scale made smaller than the window floors.
   expect((await launch("win32", "aliasmode", "1366x768", 1.75)).args).toEqual([
-    "--window-size=781,439", "--fingerprint-screen-width=781", "--fingerprint-screen-height=439", "--force-device-scale-factor=1.75",
+    "--window-size=781,391", "--fingerprint-screen-width=781", "--fingerprint-screen-height=439", "--force-device-scale-factor=1.75",
   ]);
   // The Mac build and CloakBrowser keep the stored screen and no forced scale.
   expect((await launch("darwin", "aliasmode", "1920x1080", 1.25)).args).toEqual([
-    "--window-size=1248,972", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080",
+    size(1920, 1080), "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080",
   ]);
   expect((await launch("win32", "cloakbrowser", "1920x1080", 1.25)).args).toEqual([
-    "--window-size=1248,972", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080",
+    size(1920, 1080), "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080",
   ]);
 });
 
@@ -6046,6 +6060,24 @@ test.each(PROXY_TIMEZONE_CASES)("proxied launch, %s", async (_name, engine, row)
   store.close();
 });
 
+test("the exit lookup at launch marks a proxy whose exit country changed", async () => {
+  const store = new ProfileStore(":memory:");
+  const { chromiumRuntime: _runtime, identity: _identity, ...base } = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);
+  const profile = { ...base, proxy: PROXY_TIMEZONE_PROXY };
+  store.upsertProfile(profile);
+  store.noteProxyExit(proxyId(PROXY_TIMEZONE_PROXY), { country: "US", ip: "198.51.100.1" });
+  const launcher = newLauncher(store, fleet(), [], undefined, undefined, {
+    hostPlatform: "darwin",
+    hostArch: "arm64",
+    lookupExitLocation: async () => PROXY_TIMEZONE_PARIS,
+  });
+  await launcher.start(profile.id);
+  expect(store.listProxyCountryChanges().get(proxyId(PROXY_TIMEZONE_PROXY))).toEqual({ from: "US", to: "FR" });
+  expect(store.listProxyCheckProfiles().get(profile.id)).toBe(proxyId(PROXY_TIMEZONE_PROXY));
+  await launcher.stop(profile.id);
+  store.close();
+});
+
 test("a headed Chromium 155 window is kept on the profile's available screen until the browser stops", async () => {
   const watched = async (engine: "aliasmode" | "cloakbrowser", headless: boolean) => {
     const store = new ProfileStore(":memory:");
@@ -6390,7 +6422,9 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
 
   const windows = await launch("win32", "windows", true);
   expect(windows.args).toContain("--fingerprint-gpu-host");
-  for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).toContain(arg);
+  // As stock Chrome there: WebGL on the Basic Render Driver, with Chrome's blocklist for the rest.
+  for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).not.toContain(arg);
+  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
   expect(windows.args.filter((arg) => arg.startsWith("--text-"))).toEqual(chromiumTextBucketArgs(textBucket(windows.seed, "windows")));
   expect(windows.env?.FONTCONFIG_FILE).toBeUndefined();
 
@@ -6402,7 +6436,6 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
     expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials");
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
-    expect(other.args).not.toContain("--disable-gpu-rasterization");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
 });

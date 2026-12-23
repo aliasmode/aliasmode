@@ -455,21 +455,21 @@ test("an Intel Mac asks its GPU vendor once for macOS profiles and shows a card 
 
 test("a Firefox window opens inside a display smaller than the profile's screen, and the saved screen stays", async () => {
   const f = fixture();
-  const config = { ...f.profile.firefox!.config, "screen.width": 1920, "screen.height": 1080, "window.outerWidth": 1248, "window.outerHeight": 972 };
+  const config = { ...f.profile.firefox!.config, "screen.width": 2560, "screen.height": 1440 };
   f.store.upsertProfile({ ...f.profile, firefox: { ...f.profile.firefox!, config } });
   const profile = f.store.getProfile(f.profile.id)!;
   // 1366x768 at 100%, 1920x1080 at 125% and a 1440x900 Mac, each less its taskbar or menu bar and Dock.
-  for (const [hostAvail, window] of [
-    [{ width: 1366, height: 728 }, [1248, 728]], [{ width: 1536, height: 816 }, [1248, 816]], [{ width: 1440, height: 801 }, [1248, 801]],
-  ] as const) {
+  for (const hostAvail of [{ width: 1366, height: 728 }, { width: 1536, height: 816 }, { width: 1440, height: 801 }]) {
     const launcher = new Launcher({ ...f.options, hostAvail });
     await launcher.start(profile.id);
     expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, undefined, undefined, undefined, hostAvail));
-    expect(f.config()).toMatchObject({ "screen.width": 1920, "screen.height": 1080, "window.outerWidth": window[0], "window.outerHeight": window[1] });
+    expect(f.config()).toMatchObject({
+      "screen.width": 2560, "screen.height": 1440, "window.outerWidth": hostAvail.width, "window.outerHeight": hostAvail.height,
+    });
     expect(await launcher.stop(profile.id)).toBe(true);
   }
   // A display that holds the screen leaves the launch as it was.
-  const launcher = new Launcher({ ...f.options, hostAvail: { width: 2560, height: 1392 } });
+  const launcher = new Launcher({ ...f.options, hostAvail: { width: 3840, height: 2112 } });
   await launcher.start(profile.id);
   expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW));
   expect(await launcher.stop(profile.id)).toBe(true);

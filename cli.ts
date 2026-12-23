@@ -70,6 +70,7 @@ import type { Profile, ProfileEngine } from "./types.ts";
 import { SupabaseAuthClient } from "./supabase-auth.ts";
 import { systemProxyFetch } from "./system-proxy.ts";
 import { runDiagnostics } from "./diagnose.ts";
+import { localApiHeaders } from "./local-api-key.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hostname } from "node:os";
@@ -2814,6 +2815,7 @@ async function main() {
           ? serveDesktopAutomationApi({
               launcher,
               store,
+              paths,
               remote: coord,
               lifecycleAdmission: lifecycleAdmission!,
               appConfig,
@@ -2914,6 +2916,7 @@ async function main() {
           ? serveDesktopAutomationApi({
               launcher,
               store,
+              paths,
               cloudBrowser,
               cloudConnection,
               lifecycleAdmission: lifecycleAdmission!,
@@ -2977,6 +2980,7 @@ async function main() {
         ? serveDesktopAutomationApi({
             launcher,
             store,
+            paths,
             lifecycleAdmission: lifecycleAdmission!,
             appConfig,
             scriptBusy: (id) => server.scriptBusy(id),
@@ -3054,6 +3058,7 @@ async function main() {
         baseUrl: `http://127.0.0.1:${Number(flag(rest, "port") ?? 50400)}`,
         profiles,
         relaunch: has(rest, "relaunch"),
+        headers: localApiHeaders(paths.localApiKey),
         collectLogin: !has(rest, "no-login"),
         onProgress: (r) => writeFileSync(out, JSON.stringify(r, null, 2)),
       });

@@ -92,14 +92,31 @@ export function readManifestName(dir: string, fallback: string): string {
   return fallback;
 }
 
+function asksFor(manifest: any, permission: string): boolean {
+  return ["permissions", "optional_permissions"].some((field) => Array.isArray(manifest?.[field]) && manifest[field].includes(permission));
+}
+
 /** True when the unpacked extension's manifest declares the `userScripts` permission. */
 export function manifestRequestsUserScripts(dir: string): boolean {
   try {
-    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8").replace(/^\uFEFF/, ""));
-    for (const field of ["permissions", "optional_permissions"] as const) {
-      const list = manifest?.[field];
-      if (Array.isArray(list) && list.includes("userScripts")) return true;
-    }
+    return asksFor(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8").replace(/^\uFEFF/, "")), "userScripts");
+  } catch {}
+  return false;
+}
+
+/**
+ * True when the manifest asks for the `proxy` permission: the extension can then choose where the
+ * browser's traffic goes. `loadDir` is an unpacked extension, or a Firefox add-on file.
+ */
+export async function extensionControlsProxy(loadDir: string): Promise<boolean> {
+  try {
+    let text = "";
+    if (loadDir.endsWith(".xpi")) {
+      for await (const entry of zipEntries(readFileSync(loadDir))) {
+        if (entry.name === "manifest.json") text = new TextDecoder().decode(await entry.bytes());
+      }
+    } else text = readFileSync(join(loadDir, "manifest.json"), "utf8");
+    return asksFor(JSON.parse(text.replace(/^\uFEFF/, "")), "proxy");
   } catch {}
   return false;
 }

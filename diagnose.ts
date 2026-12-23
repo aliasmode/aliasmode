@@ -411,6 +411,8 @@ export async function diagnoseOverCDP(
 
 export interface RunDiagnosticsOptions {
   baseUrl: string;
+  /** Sent with every API call, for the Local API key. */
+  headers?: Record<string, string>;
   profiles: Profile[];
   relaunch?: boolean;
   collectLogin?: boolean;
@@ -429,13 +431,13 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   });
 }
 
-async function apiStart(baseUrl: string, id: string): Promise<{ ws: string; port: number } | null> {
-  const r = await (await fetch(`${baseUrl}/api/v1/browser/start?user_id=${encodeURIComponent(id)}`)).json();
+async function apiStart(baseUrl: string, headers: Record<string, string>, id: string): Promise<{ ws: string; port: number } | null> {
+  const r = await (await fetch(`${baseUrl}/api/v1/browser/start?user_id=${encodeURIComponent(id)}`, { headers })).json();
   if (r.code !== 0) return null;
   return { ws: r.data.ws.puppeteer, port: Number(r.data.debug_port) };
 }
-async function apiStop(baseUrl: string, id: string): Promise<void> {
-  await fetch(`${baseUrl}/api/v1/browser/stop?user_id=${encodeURIComponent(id)}`).catch(() => {});
+async function apiStop(baseUrl: string, headers: Record<string, string>, id: string): Promise<void> {
+  await fetch(`${baseUrl}/api/v1/browser/stop?user_id=${encodeURIComponent(id)}`, { headers }).catch(() => {});
 }
 
 /** This machine's own outbound IP (no proxy) — the bypass baseline. */
@@ -457,7 +459,7 @@ export async function runDiagnostics(opts: RunDiagnosticsOptions): Promise<Diagn
     const proxyConfigured = profile.proxy ? { host: profile.proxy.host, port: profile.proxy.port } : null;
     const screenConfigured = { width: profile.screenWidth, height: profile.screenHeight };
     try {
-      const first = await apiStart(opts.baseUrl, profile.id);
+      const first = await apiStart(opts.baseUrl, opts.headers ?? {}, profile.id);
       if (!first) {
         reports.push({ profileId: profile.id, ok: false, error: "browser/start failed", proxyConfigured, screenConfigured, egress: null, fingerprint: null, login: null });
         continue;
@@ -470,8 +472,8 @@ export async function runDiagnostics(opts: RunDiagnosticsOptions): Promise<Diagn
 
       let fingerprintRelaunch: FingerprintSample | null | undefined;
       if (opts.relaunch) {
-        await apiStop(opts.baseUrl, profile.id);
-        const second = await apiStart(opts.baseUrl, profile.id);
+        await apiStop(opts.baseUrl, opts.headers ?? {}, profile.id);
+        const second = await apiStart(opts.baseUrl, opts.headers ?? {}, profile.id);
         if (second) {
           const s2 = await withTimeout(diagnoseOverCDP(second.ws, profile, { collectLogin: false }), timeout, `relaunch ${profile.id}`);
           fingerprintRelaunch = s2.fingerprint;
@@ -488,7 +490,7 @@ export async function runDiagnostics(opts: RunDiagnosticsOptions): Promise<Diagn
       reports.push({ profileId: profile.id, ok: false, error: e instanceof Error ? e.message : String(e), proxyConfigured, screenConfigured, egress: null, fingerprint: null, login: null });
       log(`${profile.id}: FAILED ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      await apiStop(opts.baseUrl, profile.id);
+      await apiStop(opts.baseUrl, opts.headers ?? {}, profile.id);
       opts.onProgress?.(snapshot());
     }
   }

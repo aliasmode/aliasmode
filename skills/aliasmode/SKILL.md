@@ -58,7 +58,7 @@ Restart an active agent harness after `setup` so it loads the `aliasmode` MCP se
 5. **One active Script Library run at a time.**
    - `aliasmode_scripts_run` rejects a second run while one is active. Poll `aliasmode_scripts_status` and stream logs incrementally via `aliasmode_scripts_log` using `offset` = previous `nextOffset`.
 6. **Check `{ code, msg, data }` on Local API calls.**
-   - The Local API returns HTTP `200` even on errors; inspect `body.code === 0` rather than HTTP status alone.
+   - The Local API returns HTTP `200` even on errors; inspect `body.code === 0` rather than HTTP status alone. The one exception is HTTP `401` for a missing or wrong key: while **Require a key** is on (Settings > Developer), send `Authorization: Bearer <key>` with every request.
 7. **Handle credentials and private endpoints safely.**
    - Never log, echo, or commit proxy credentials, saved login passwords (`useCredentials: true`), Remote MCP access keys, cookies from `/api/v1/browser/cookies`, or raw `ws.puppeteer` / `ws.playwright` URLs.
 
