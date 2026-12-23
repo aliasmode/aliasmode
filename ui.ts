@@ -9,7 +9,7 @@
  * cookie values, or proxy credentials. Same rule the `inspect` command follows.
  */
 
-import { BrowserLaunchError, defaultSetCookies, launchIdentityChanged, type Launcher } from "./launcher.ts";
+import { LaunchCancelled, BrowserLaunchError, defaultSetCookies, launchIdentityChanged, type Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
 import type { AutomationHealthStatus } from "./remote-types.ts";
 import type { RemoteCoordinator } from "./remote.ts";
@@ -70,12 +70,23 @@ import { readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { validAgentAuthorization } from "./agent-control.ts";
 import { ScriptError, prefetchPythonFor, type ScriptLibrary, type ScriptSupervisor } from "./scripts.ts";
 import type { Scheduler } from "./scheduler.ts";
+import { type Synchronizer, SynchronizerError } from "./synchronizer.ts";
 import { AgentError, type AgentRunner } from "./agent-runner.ts";
 import type { PythonRuntime } from "./python-runtime.ts";
 import { runtimeDownloads } from "./runtime-download.ts";
 import { loadServices } from "./services-directory.ts";
 import { newIdentityErrorStatus, startNewIdentity } from "./new-identity.ts";
 import { payerDeviceId } from "./payer-device.ts";
+import {
+  getStorageInfo,
+  migrateStorageDirectory,
+  resetStorageDirectory,
+  StorageMigrationError,
+  validateStorageTarget,
+  type MigrateStorageResult,
+  type StorageKind,
+  type StorageRuntimeContext,
+} from "./storage-location.ts";
 
 /** Readiness metadata supplied by the desktop parent process. */
 export interface UiHealthMetadata {
@@ -172,6 +183,7 @@ export function listUiProfiles(store: ProfileStore): UiProfile[] {
       group: p.group,
       platform: p.platform ?? "",
       tags: p.tags ?? [],
+      ...(p.notes ? { notes: p.notes } : {}),
       proxy: p.proxy ? proxyHostPort(p.proxy) : null,
       ...(p.proxyError ? { proxyError: p.proxyError } : {}),
       timezone: p.timezone,
@@ -505,6 +517,7 @@ function profileEditView(p: Profile) {
     resolution: `${p.screenWidth}*${p.screenHeight}`,
     extensions: p.extensions ?? [],
     tags: (p.tags ?? []).join(", "),
+    notes: p.notes ?? "",
     customNo: p.customNo ?? "",
     platformOs: p.platformOs ?? "",
     timezone: p.timezone,
@@ -607,6 +620,7 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
       ? set.tags.map(String)
       : String(set.tags ?? "").split(",").map((t) => t.trim()).filter(Boolean);
   }
+  if ("notes" in set) p.notes = String(set.notes ?? "").trim();
   if ("customNo" in set) p.customNo = parseStrictCustomNo(set.customNo);
   return proxyChanged;
 }
@@ -625,8 +639,10 @@ export interface UiRuntimeOptions {
   scripts?: { library: ScriptLibrary; runner: ScriptSupervisor; scheduler?: Scheduler; nonce: string; python?: PythonRuntime };
   /** The in-app AI agent; desktop only, authorized like scripts. */
   agent?: AgentRunner;
+  synchronizer?: Synchronizer;
   appConfig?: AppConfigStore;
   paths?: StatePaths;
+  storage?: StorageRuntimeContext;
   defaultCloudUrl?: string;
   cloudAuth?: CloudAuthRuntime;
   cloudConnection?: CloudConnectionRuntime;
@@ -672,11 +688,16 @@ export async function handleUiRequest(
     }
     try {
       if (pathname === "/ui/api/scripts/run") {
-        if (req.method === "GET") return noStoreJson({ ok: true, run: scripts.runner.status() });
+        if (req.method === "GET") {
+          const runId = new URL(req.url).searchParams.get("runId") ?? undefined;
+          return noStoreJson({ ok: true, run: scripts.runner.status(runId), runs: scripts.runner.listRuns() });
+        }
         if (req.method === "POST") return noStoreJson({ ok: true, run: scripts.runner.start(await req.json()) });
       }
       if (pathname === "/ui/api/scripts/stop" && req.method === "POST") {
-        return noStoreJson({ ok: true, run: await scripts.runner.stop() });
+        const body = await req.json().catch(() => ({})) as { runId?: unknown };
+        const runId = typeof body?.runId === "string" && body.runId ? body.runId : undefined;
+        return noStoreJson({ ok: true, run: await scripts.runner.stop(runId), runs: scripts.runner.listRuns() });
       }
       if (pathname === "/ui/api/scripts/schedules" || pathname.startsWith("/ui/api/scripts/schedules/") || pathname.startsWith("/ui/api/scripts/on-open/")) {
         const scheduler = scripts.scheduler;
@@ -816,10 +837,31 @@ export async function handleUiRequest(
       if (pathname === "/ui/api/agent/settings" && req.method === "POST") {
         return noStoreJson({ ok: true, settings: agent.saveSettings(await req.json()) });
       }
+      if (pathname === "/ui/api/agent/secrets" && req.method === "GET") {
+        return noStoreJson({ ok: true, secrets: agent.listSecrets() });
+      }
+      if (pathname === "/ui/api/agent/secrets" && req.method === "POST") {
+        return noStoreJson({ ok: true, secret: agent.saveSecret(await req.json()) });
+      }
+      if (pathname === "/ui/api/agent/secrets/batch" && req.method === "POST") {
+        return noStoreJson({ ok: true, secrets: agent.saveSecrets((await req.json())?.secrets) });
+      }
+      if (pathname === "/ui/api/agent/models" && req.method === "POST") {
+        return noStoreJson({ ok: true, models: await agent.ownModels(await req.json()) });
+      }
+      if (pathname === "/ui/api/agent/settings/test" && req.method === "POST") {
+        await agent.testOwnModel(await req.json());
+        return noStoreJson({ ok: true });
+      }
+      const secretMatch = pathname.match(/^\/ui\/api\/agent\/secrets\/([^/]+)$/);
+      if (secretMatch && req.method === "DELETE") {
+        agent.deleteSecret(decodeURIComponent(secretMatch[1]!));
+        return noStoreJson({ ok: true });
+      }
       if (pathname === "/ui/api/agent/conversations" && req.method === "POST") {
         return noStoreJson({ ok: true, conversation: agent.start((await req.json())?.prompt) });
       }
-      const match = pathname.match(/^\/ui\/api\/agent\/conversations\/([^/]+)(?:\/(messages|resume|stop))?$/);
+      const match = pathname.match(/^\/ui\/api\/agent\/conversations\/([^/]+)(?:\/(messages|resume|stop|secret))?$/);
       if (match) {
         const id = decodeURIComponent(match[1]!);
         const action = match[2];
@@ -830,6 +872,9 @@ export async function handleUiRequest(
         }
         if (action === "messages" && req.method === "POST") {
           return noStoreJson({ ok: true, conversation: agent.send(id, (await req.json())?.prompt) });
+        }
+        if (action === "secret" && req.method === "POST") {
+          return noStoreJson({ ok: true, conversation: agent.answerSecretRequest(id, await req.json()) });
         }
         if (action === "resume" && req.method === "POST") return noStoreJson({ ok: true, conversation: agent.resume(id) });
         if (action === "stop" && req.method === "POST") return noStoreJson({ ok: true, conversation: await agent.stop(id) });
@@ -856,6 +901,143 @@ export async function handleUiRequest(
   if (pathname === "/ui/api/disk-space" && req.method === "GET") {
     const freeBytes = launcher.dataDriveFreeBytes();
     return noStoreJson({ ok: true, freeBytes, low: freeBytes !== null && freeBytes < LOW_DISK_SPACE_BYTES });
+  }
+
+  if (pathname === "/ui/api/storage" || pathname.startsWith("/ui/api/storage/")) {
+    const storageContext: StorageRuntimeContext | null = options.storage
+      ?? (options.paths
+        ? {
+            defaultDataDir: options.paths.root,
+            activeDataDir: options.paths.root,
+            activeRuntimesDir: options.paths.runtimes,
+            warning: null,
+          }
+        : null);
+    if (!storageContext) {
+      return noStoreJson({ ok: false, error: "Storage configuration is unavailable" }, 503);
+    }
+    const runningBrowsers = () => store.listLaunches().length;
+
+    if (pathname === "/ui/api/storage" && req.method === "GET") {
+      return noStoreJson({ ok: true, ...getStorageInfo(storageContext, runningBrowsers()) });
+    }
+
+    if (pathname === "/ui/api/storage/validate" && req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => null)) as { path?: unknown; kind?: unknown } | null;
+      if (!body || typeof body !== "object") {
+        return noStoreJson({ ok: false, error: "Invalid validation request" }, 400);
+      }
+      const kind: StorageKind = body.kind === "runtimes" ? "runtimes" : "data";
+      const targetPath = typeof body.path === "string" ? body.path : "";
+      const currentRoot = kind === "runtimes" ? storageContext.activeRuntimesDir : storageContext.activeDataDir;
+      const validation = validateStorageTarget(targetPath, currentRoot, kind);
+      return noStoreJson({ ok: true, validation });
+    }
+
+    if (pathname === "/ui/api/storage/migrate" && req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => null)) as {
+        dataDir?: unknown;
+        runtimesDir?: unknown;
+        keepBackup?: unknown;
+      } | null;
+      if (!body || typeof body !== "object") {
+        return noStoreJson({ ok: false, error: "Invalid migration request" }, 400);
+      }
+      const nextDataDir = typeof body.dataDir === "string" && body.dataDir.trim() ? body.dataDir.trim() : undefined;
+      const nextRuntimesDir = typeof body.runtimesDir === "string" && body.runtimesDir.trim() ? body.runtimesDir.trim() : undefined;
+      if (!nextDataDir && !nextRuntimesDir) {
+        return noStoreJson({ ok: false, error: "Provide a target data directory or browser runtimes directory." }, 400);
+      }
+      const keepBackup = body.keepBackup !== false;
+      const hasRunningBrowsers = () => runningBrowsers() > 0;
+      if (hasRunningBrowsers()) {
+        return noStoreJson(
+          { ok: false, error: "Close all running browser profiles before changing the storage directory." },
+          409,
+        );
+      }
+      try {
+        if (nextDataDir) {
+          const check = validateStorageTarget(nextDataDir, storageContext.activeDataDir, "data");
+          if (!check.ok) return noStoreJson({ ok: false, error: check.error ?? "Invalid data directory." }, 400);
+        }
+        if (nextRuntimesDir) {
+          const check = validateStorageTarget(nextRuntimesDir, storageContext.activeRuntimesDir, "runtimes");
+          if (!check.ok) return noStoreJson({ ok: false, error: check.error ?? "Invalid browser runtimes directory." }, 400);
+        }
+        const results: MigrateStorageResult[] = [];
+        if (nextDataDir) {
+          results.push(await migrateStorageDirectory({
+            fromDir: storageContext.activeDataDir,
+            toDir: nextDataDir,
+            defaultStateRoot: storageContext.defaultDataDir,
+            kind: "data",
+            keepBackup,
+            hasRunningBrowsers,
+            hasSeparateRuntimesDir: Boolean(nextRuntimesDir) ||
+              storageContext.activeRuntimesDir !== join(storageContext.activeDataDir, "runtimes"),
+          }));
+        }
+        if (nextRuntimesDir) {
+          results.push(await migrateStorageDirectory({
+            fromDir: storageContext.activeRuntimesDir,
+            toDir: nextRuntimesDir,
+            defaultStateRoot: storageContext.defaultDataDir,
+            kind: "runtimes",
+            keepBackup,
+            hasRunningBrowsers,
+          }));
+        }
+        return noStoreJson({
+          ok: true,
+          results,
+          storage: getStorageInfo(storageContext, runningBrowsers()),
+          restartRequired: true,
+        });
+      } catch (error) {
+        const status = error instanceof StorageMigrationError ? error.status : 500;
+        return noStoreJson({ ok: false, error: msg(error) }, status);
+      }
+    }
+
+    if (pathname === "/ui/api/storage/reset" && req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => ({}))) as {
+        kind?: unknown;
+        migrate?: unknown;
+        keepBackup?: unknown;
+      };
+      const kind = body?.kind === "data" || body?.kind === "runtimes" || body?.kind === "all"
+        ? body.kind
+        : "all";
+      try {
+        const result = await resetStorageDirectory({
+          defaultStateRoot: storageContext.defaultDataDir,
+          activeDataDir: storageContext.activeDataDir,
+          activeRuntimesDir: storageContext.activeRuntimesDir,
+          kind,
+          migrate: body?.migrate === true,
+          keepBackup: body?.keepBackup !== false,
+          hasRunningBrowsers: () => runningBrowsers() > 0,
+        });
+        return noStoreJson({
+          ok: true,
+          config: result.config,
+          storage: getStorageInfo(storageContext, runningBrowsers()),
+          restartRequired: true,
+        });
+      } catch (error) {
+        const status = error instanceof StorageMigrationError ? error.status : 500;
+        return noStoreJson({ ok: false, error: msg(error) }, status);
+      }
+    }
+
+    return noStoreJson({ ok: false, error: "Unknown storage operation" }, 404);
   }
 
   if (pathname === "/ui/api/logs" && req.method === "GET") {
@@ -2524,6 +2706,35 @@ export async function handleUiRequest(
     }
   }
 
+  if (pathname === "/ui/api/synchronizer/arrange" && options.synchronizer && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    const body = await req.json().catch(() => null);
+    if (body?.native) return noStoreJson({ ok: true, pids: options.synchronizer.windows() });
+    const area = body?.area;
+    if (![area?.left, area?.top, area?.width, area?.height].every(Number.isFinite) || area.width <= 0 || area.height <= 0) return noStoreJson({ ok: false, error: "Invalid screen" }, 400);
+    try { await options.synchronizer.arrange(area); return noStoreJson({ ok: true }); }
+    catch (error) { return noStoreJson({ ok: false, error: msg(error) }, 500); }
+  }
+  if (pathname === "/ui/api/synchronizer" && options.synchronizer) {
+    const { synchronizer } = options;
+    if (req.method === "GET") return noStoreJson({ ok: true, sync: synchronizer.status() });
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    if (req.method === "DELETE") {
+      await synchronizer.stop();
+      return noStoreJson({ ok: true, sync: null });
+    }
+    if (req.method === "POST") {
+      const body = await req.json().catch(() => null);
+      if (!isSafeProfileId(body?.leader) || !Array.isArray(body.followers) || !body.followers.every(isSafeProfileId)) {
+        return noStoreJson({ ok: false, error: "Choose the profiles to synchronize." }, 400);
+      }
+      try { return noStoreJson({ ok: true, sync: await synchronizer.start(body.leader, body.followers) }); }
+      catch (error) { return noStoreJson({ ok: false, error: msg(error) }, error instanceof SynchronizerError ? 409 : 500); }
+    }
+  }
+
   // Bring a running profile's browser window to the foreground.
   const raise = pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/raise$/);
   if (raise && req.method === "POST") {
@@ -2740,7 +2951,7 @@ export async function handleUiRequest(
           if (result.ok) options.scripts?.scheduler?.enqueueOpen(id);
           return result.ok
             ? openResponse(store.getProfile(id), result)
-            : Response.json({ ok: false, error: result.error ?? "open failed" }, { status: 500 });
+            : Response.json({ ok: false, error: result.error ?? "open failed", ...(result.cancelled ? { cancelled: true } : {}) }, { status: result.cancelled ? 409 : 500 });
         }
         if (action[2] === "close") {
           return cloudCloseResponse(await options.cloudBrowser.close(id));
@@ -2795,6 +3006,7 @@ export async function handleUiRequest(
       const r = await launcher.clearCache(id);
       return Response.json({ ok: true, cleared: r.cleared });
     } catch (e) {
+      if (e instanceof LaunchCancelled) return Response.json({ ok: false, cancelled: true, error: e.message }, { status: 409 });
       // A preflight refusal says what happened and what to do instead of its bare code.
       return Response.json({ ok: false, error: e instanceof BrowserLaunchError && e.guidance ? e.guidance : msg(e) }, { status: 500 });
     }

@@ -140,6 +140,8 @@ export interface Profile {
   extensions?: string[];
   /** Free-form custom tags/labels for this profile. Optional so older literals stay valid; treated as []. */
   tags?: string[];
+  /** The user's own text. Empty after the user removed it, so Cloud removes it too; absent keeps Cloud's. */
+  notes?: string;
   /**
    * Operator-chosen serial ("custom NO.") shown in the roster and prefixed onto
    * the launched browser's window title / identity bookmark. Digits only, so it

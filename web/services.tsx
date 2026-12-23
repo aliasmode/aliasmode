@@ -3,6 +3,18 @@ import { useTranslation } from "./i18n.tsx";
 import { fetchServices } from "./api.ts";
 import type { ServiceListing } from "../services-directory.ts";
 
+/** Texts of the listed services. The list comes from aliasmode.com; a text that is changed there shows in English until it is translated. */
+export const SERVICE_TEXTS = [
+  "Private Residential and Mobile proxies. Give each profile its own IP.",
+  "AliasMode users pay 40% less than the public price.",
+  "Cold outreach campaigns on X, LinkedIn and Telegram from many accounts at once.",
+  "30% Lifetime discount for all Aliasmode users",
+  "Servers to run AliasMode on, so your browser automations keep running when your computer is asleep.",
+  "SMS verification services for account activations and verifications.",
+  "One of the most trusted and reputable account marketplaces on the internet.",
+  "Static residential proxies. Give each profile its own IP.",
+] as const;
+
 /** Category ids used by the admin list, in display order. Unknown ids still show, last, by their id. */
 const CATEGORY_LABELS: Record<string, string> = {
   proxies: "Proxies",
@@ -73,9 +85,9 @@ export function ServicesPage({ active }: { active: boolean }) {
           <div className="service-title"><h3>{service.name}</h3><span>{label(service.category)}</span></div>
           {service.badge && <span className={`service-badge ${service.badge}`}>{service.badge === "pick" ? t("Our pick") : t("Sponsored")}</span>}
         </div>
-        <p className="service-description">{service.description}</p>
+        <p className="service-description">{t(service.description)}</p>
         {(service.deal || service.code) && <div className="service-deal">
-          {service.deal && <span>{service.deal}</span>}
+          {service.deal && <span>{t(service.deal)}</span>}
           {service.code && <button type="button" className="service-code" title={t("Copy code")} onClick={() => void copy(service.slug, service.code!)}>
             <code>{service.code}</code><span>{copied === service.slug ? t("Copied") : t("Copy")}</span>
           </button>}

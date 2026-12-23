@@ -1,5 +1,6 @@
-import { randomBytes, createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { randomBytes, randomInt, createHash } from "node:crypto";
+import { closeSync, createReadStream, openSync, readFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -46,8 +47,18 @@ export interface StartFirefoxOwnerInput {
 
 export interface FirefoxOwnerCallbacks {
   reservation?: FirefoxReservation;
+  /** Ends a start that is not ready yet. */
+  signal?: AbortSignal;
   onSpawn?: (owner: FirefoxOwner) => void | Promise<void>;
   onReady?: (owner: FirefoxOwner) => void | Promise<void>;
+  /** The worker ended on its own or was stopped: exit code, signal and the last lines it wrote to stderr. */
+  onExit?: (info: { code: number | null; signal: string | null; stderrTail: string }) => void;
+}
+
+/** One log line for an ended worker. The tail is the worker's own error text, never page data. */
+export function firefoxOwnerExitLine(info: { code: number | null; signal: string | null; stderrTail: string }): string {
+  const tail = info.stderrTail.trim().split(/\r?\n/).slice(-6).join(" | ").slice(-600);
+  return `Firefox owner exited code=${info.code ?? "none"} signal=${info.signal ?? "none"}${tail ? ` stderr: ${tail}` : ""}`;
 }
 
 export interface FirefoxOwnerErrorDetails {
@@ -137,22 +148,13 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-async function freeLoopbackPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  if (!address || typeof address === "string" || !Number.isSafeInteger(address.port)) {
-    throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner port is unavailable");
-  }
-  return address.port;
-}
+// Only a number: this process must not open the port to test it. On Windows a browser that started at
+// that moment inherited the open port and kept it, so Firefox could not have it. The worker takes
+// another port when this one is in use. No system hands out ports in this range by itself.
+const OWNER_PORTS = { from: 21_000, count: 11_000 };
 
 export async function reserveFirefoxOwner(): Promise<FirefoxReservation> {
-  const port = await freeLoopbackPort();
+  const port = OWNER_PORTS.from + randomInt(OWNER_PORTS.count);
   return {
     endpoint: `http://127.0.0.1:${port}/`,
     token: randomBytes(32).toString("hex"),
@@ -176,7 +178,7 @@ export function firefoxOwnerReady(response: unknown): FirefoxOwner {
   return value.result;
 }
 
-function readReady(child: ChildProcess, timeoutMs?: number): Promise<FirefoxOwner> {
+export function readReady(child: ChildProcess, timeoutMs?: number, signal?: AbortSignal): Promise<FirefoxOwner> {
   return new Promise((resolve, reject) => {
     let output = "";
     let settled = false;
@@ -184,18 +186,26 @@ function readReady(child: ChildProcess, timeoutMs?: number): Promise<FirefoxOwne
       try { child.kill(); } catch {}
       fail(new FirefoxOwnerError("timeout", "Firefox owner readiness timed out"));
     }, timeoutMs);
+    const abort = () => {
+      try { child.kill(); } catch {}
+      fail(new FirefoxOwnerError("operation_failed", "Firefox start was cancelled"));
+    };
     const fail = (error: Error) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       reject(error);
     };
     const succeed = (owner: FirefoxOwner) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       resolve(owner);
     };
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
     child.once("error", () => fail(new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start")));
     child.once("close", () => fail(new FirefoxOwnerError("runtime_unavailable", "Firefox owner stopped before ready")));
     child.stdout?.on("data", (chunk: Buffer | string) => {
@@ -242,16 +252,33 @@ export async function startFirefoxOwner(
     ? join(import.meta.dir, "firefox-worker.mjs")
     : join(runtime.root, "firefox-worker.mjs");
   let child: ChildProcess;
+  // A file, not a pipe: the worker outlives this app on a restart, and a closed stderr pipe would fault it.
+  let stderrPath: string | undefined;
+  let stderrFd: number | "ignore" = "ignore";
+  try {
+    stderrPath = join(tmpdir(), `aliasmode-firefox-owner-${randomBytes(8).toString("hex")}.log`);
+    stderrFd = openSync(stderrPath, "a");
+  } catch { stderrPath = undefined; }
   try {
     child = spawn(runtime.nodeExecutable, [workerPath, `--aliasmode-firefox-owner=${reservation.generation}`], {
       detached: true,
       windowsHide: true,
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", stderrFd],
       env: playwrightWorkerEnvironment(),
     });
   } catch {
     throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start");
+  } finally {
+    if (typeof stderrFd === "number") try { closeSync(stderrFd); } catch {}
   }
+  child.once("exit", (code, signal) => {
+    let stderrTail = "";
+    if (stderrPath) {
+      try { stderrTail = readFileSync(stderrPath, "utf8").slice(-2000); } catch {}
+      try { unlinkSync(stderrPath); } catch {}
+    }
+    try { callbacks.onExit?.({ code, signal, stderrTail }); } catch {}
+  });
   if (!child.pid || !child.stdin) {
     child.kill();
     throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start");
@@ -270,16 +297,17 @@ export async function startFirefoxOwner(
     child.kill();
     throw new FirefoxOwnerError("operation_failed", "Firefox owner reservation was not saved");
   }
-  const ready = readReady(child, input.timeoutMs);
+  const ready = readReady(child, input.timeoutMs, callbacks.signal);
   child.stdin.on("error", () => {});
   child.stdin.end(JSON.stringify({ version: PLAYWRIGHT_PROTOCOL_VERSION, ...input, owner: reservation }));
   let owner: FirefoxOwner;
   try {
     const result = await ready;
-    if (result.endpoint !== reservation.endpoint || result.generation !== reservation.generation || result.pid !== child.pid) {
+    if (result.generation !== reservation.generation || result.pid !== child.pid) {
       throw new FirefoxOwnerError("invalid_response", "Firefox owner readiness is invalid");
     }
-    owner = { ...provisional, browserPid: result.browserPid };
+    endpointUrl(result.endpoint);
+    owner = { ...provisional, endpoint: result.endpoint, browserPid: result.browserPid };
     firefoxEndpoint(owner);
     await callbacks.onReady?.(owner);
   } catch (error) {

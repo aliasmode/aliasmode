@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  updateSuccessAlreadyShown,
   describeDesktopUpdateResult,
   NATIVE_UPDATE_ERRORS,
   parseDesktopUpdateResult,
@@ -135,3 +136,13 @@ test("translates the download progress size and reconnect texts", () => {
   expect(translate(tables, "ru-RU", "Connection lost. Reconnecting…")).toBe("Соединение прервано. Повторное подключение…");
   expect(translate(tables, "zh-CN", "Connection lost. Reconnecting…")).toBe("连接中断。正在重新连接…");
 });
+
+test("a successful update shows once per version; warnings and failures always show", () => {
+  const success = { state: "succeeded", fromVersion: "0.1.0-beta.79", version: "0.1.0-beta.80" } as const;
+  expect(updateSuccessAlreadyShown(success, null)).toBe(false);
+  expect(updateSuccessAlreadyShown(success, "0.1.0-beta.79")).toBe(false);
+  expect(updateSuccessAlreadyShown(success, "0.1.0-beta.80")).toBe(true);
+  expect(updateSuccessAlreadyShown({ state: "installedRelaunchUnconfirmed", version: "0.1.0-beta.80" }, "0.1.0-beta.80")).toBe(false);
+  expect(updateSuccessAlreadyShown(null, "0.1.0-beta.80")).toBe(false);
+});
+

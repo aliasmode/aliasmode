@@ -173,6 +173,9 @@ jobs:
               const app = events.applicationProcesses.whose({ unixId: Number($.getenv("DESKTOP_PID")) })[0];
               app.frontmost = true;
               delay(1);
+              // The Telegram invitation opens 1.5 s after the dashboard is ready and covers the page: close it.
+              const later = app.windows[0].entireContents().find((candidate) => Automation.getDisplayString(candidate).includes("buttons.byName(\"Not now\")"));
+              if (later) { later.click(); delay(1); }
               const elements = app.windows[0].entireContents();
               const element = elements.find((candidate) => Automation.getDisplayString(candidate).includes(wanted));
               if (!element) throw new Error(wanted + " was not found among " + elements.length + " elements");
@@ -551,6 +554,9 @@ jobs:
             const events = Application("System Events");
             const app = events.applicationProcesses.whose({ unixId: Number($.getenv("OLD_PID")) })[0];
             app.frontmost = true;
+            // The Telegram invitation opens 1.5 s after the dashboard is ready and covers the banner: close it.
+            const later = app.windows[0].entireContents().find((element) => Automation.getDisplayString(element).includes("buttons.byName(\"Not now\")"));
+            if (later) { later.click(); delay(1); }
             const elements = app.windows[0].entireContents();
             const button = elements.find((element) => Automation.getDisplayString(element).includes("buttons.byName(\"Update now\")"));
             if (!button) throw new Error("the Update now button was not found among " + elements.length + " elements");

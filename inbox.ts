@@ -131,6 +131,7 @@ function mergeExisting(existing: Profile, incoming: SourcedImport): Profile {
   if (present.has("platform_os") && p.platformOs) out.platformOs = p.platformOs;
   if (present.has("extensions")) out.extensions = [...(p.extensions ?? [])];
   if (present.has("tags")) out.tags = [...(p.tags ?? [])];
+  if (present.has("notes")) out.notes = p.notes ?? "";
   if (FP_BLOCK_KEYS.some((key) => present.has(key))) {
     if (p.fpExpected) out.fpExpected = { ...p.fpExpected };
     else delete out.fpExpected;

@@ -4,12 +4,13 @@ import {
   callFirefoxOwner,
   firefoxEndpoint,
   firefoxOwnerReady,
+  readReady,
   forgetFirefoxOwner,
   reserveFirefoxOwner,
   type FirefoxOwner,
 } from "./firefox-runtime.ts";
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
-import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages } from "./firefox-worker.mjs";
+import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages, waitForProfileUnlocked } from "./firefox-worker.mjs";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -127,6 +128,35 @@ test("Firefox owner preserves pre-readiness worker error codes", () => {
     }
   })();
   expect(error).toMatchObject({ name: "FirefoxOwnerError", code: "runtime_unavailable", message: "Firefox owner failed before ready" });
+});
+
+test("a cancelled Firefox start ends its worker instead of waiting for it", async () => {
+  const start = () => {
+    let kills = 0;
+    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill: () => { kills++; return true; } });
+    return { child: child as any, kills: () => kills };
+  };
+  const waiting = start();
+  const cancel = new AbortController();
+  const ready = readReady(waiting.child, 60_000, cancel.signal);
+  expect(waiting.kills()).toBe(0);
+  cancel.abort();
+  await expect(ready).rejects.toThrow("Firefox start was cancelled");
+  expect(waiting.kills()).toBe(1);
+
+  const late = start();
+  await expect(readReady(late.child, undefined, cancel.signal)).rejects.toThrow("Firefox start was cancelled");
+  expect(late.kills()).toBe(1);
+
+  // A browser that was ready before the cancel stays: the launcher closes it cleanly.
+  const started = start();
+  const later = new AbortController();
+  const owner = readReady(started.child, undefined, later.signal);
+  const result = { endpoint: "http://127.0.0.1:1234/", generation: "generation-1", pid: 12, browserPid: 34 };
+  started.child.stdout.emit("data", `${JSON.stringify({ version: 1, ok: true, result })}\n`);
+  await owner;
+  later.abort();
+  expect(started.kills()).toBe(0);
 });
 
 test("Firefox owner endpoints are opaque and route worker operations privately", async () => {
@@ -263,4 +293,39 @@ test("a failed download leaves no file in the Downloads folder", async () => {
 test("the Zone.Identifier mark names the source", () => {
   expect(zoneIdentifier("https://a.test/f")).toBe("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://a.test/f\r\n");
   expect(zoneIdentifier("blob:https://a.test/1")).toContain("HostUrl=about:internet");
+});
+
+test("a worker exit is logged with its code, signal and last stderr lines", async () => {
+  const { firefoxOwnerExitLine } = await import("./firefox-runtime.ts");
+  const line = firefoxOwnerExitLine({ code: 1, signal: null, stderrTail: "a\nb\nError: boom\n" });
+  expect(line).toContain("code=1");
+  expect(line).toContain("signal=none");
+  expect(line).toContain("Error: boom");
+  expect(firefoxOwnerExitLine({ code: null, signal: "SIGKILL", stderrTail: "" })).toBe("Firefox owner exited code=none signal=SIGKILL");
+});
+
+test("a Windows Firefox start waits for a closing instance's profile lock and fails fast when it stays held", async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "aliasmode-lock-"));
+  try {
+    await waitForProfileUnlocked(dir, { platform: "win32", timeoutMs: 50 }); // no lock file: free
+    const lock = join(dir, "parent.lock");
+    writeFileSync(lock, "");
+    chmodSync(lock, 0o000); // stands in for Windows' EBUSY: the open fails while the lock is held
+    if (process.getuid?.() === 0) return;
+    await waitForProfileUnlocked(dir, { platform: "linux", timeoutMs: 50 }); // other systems do not wait
+    await expect(waitForProfileUnlocked(dir, { platform: "win32", timeoutMs: 100, intervalMs: 20 })).rejects.toThrow();
+    const released = waitForProfileUnlocked(dir, { platform: "win32", timeoutMs: 5_000, intervalMs: 20 });
+    setTimeout(() => chmodSync(lock, 0o600), 100);
+    await released;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reserves a port that the system does not hand out by itself", async () => {
+  const ports = await Promise.all(Array.from({ length: 5 }, async () => Number(new URL((await reserveFirefoxOwner()).endpoint).port)));
+  for (const port of ports) expect(port >= 21_000 && port < 32_000).toBe(true);
 });

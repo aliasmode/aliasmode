@@ -4,6 +4,7 @@ mod releases;
 mod runtime_descriptor;
 mod shutdown;
 mod sidecar;
+mod storage_location;
 mod tray;
 mod update_attempt;
 mod update_download;
@@ -30,7 +31,7 @@ use tauri_plugin_shell::ShellExt;
 
 const IMPORT_RESTRICTION: &str = "Windows DPAPI protects persisted browser secrets, so this import works only for the same Windows machine and account. Persisted persona fields are preserved, but runtime or browser differences can change the account-visible fingerprint.";
 
-const ALLOWED_EXTERNAL_URLS: [&str; 10] = [
+const ALLOWED_EXTERNAL_URLS: [&str; 17] = [
     "https://aliasmode.com/support/",
     "https://aliasmode.com/supporters/",
     "https://aliasmode.com/terms/",
@@ -38,9 +39,16 @@ const ALLOWED_EXTERNAL_URLS: [&str; 10] = [
     "https://aliasmode.com/acceptable-use/",
     "https://nobleproxy.com/t/aliasmode",
     "https://t.me/aliasmode",
+    "https://t.me/aliasmodeZH",
+    "https://t.me/aliasmodeRU",
     "https://github.com/aliasmode/aliasmode",
     "https://xreacher.com/",
     "https://xreacher.com/?utm_source=aliasmode&utm_medium=app&utm_campaign=outreach&utm_content=profile-editor",
+    "https://platform.openai.com/api-keys",
+    "https://platform.claude.com/keys/api-keys",
+    "https://aistudio.google.com/apikey",
+    "https://openrouter.ai/settings/keys",
+    "https://platform.deepseek.com/api_keys",
 ];
 
 const WINDOWS_ACCEPTANCE_BROWSER_ARGS: &str =
@@ -281,7 +289,7 @@ fn raise_window(pid: u32) {
             SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE,
         };
         struct Search {
-            pid: u32,
+            pids: Vec<u32>,
             found: Option<HWND>,
         }
         // Windows lists top-level windows front to back, so the first match is the one last used.
@@ -291,13 +299,19 @@ fn raise_window(pid: u32) {
             let mut owner = 0;
             unsafe { GetWindowThreadProcessId(window, Some(&mut owner as *mut u32)) };
             let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok();
-            if owner == search.pid && unsafe { IsWindowVisible(window) }.as_bool() && !owned {
+            if search.pids.contains(&owner)
+                && unsafe { IsWindowVisible(window) }.as_bool()
+                && !owned
+            {
                 search.found = Some(window);
                 return false.into();
             }
             true.into()
         }
-        let mut search = Search { pid, found: None };
+        let mut search = Search {
+            pids: with_children(pid),
+            found: None,
+        };
         // SAFETY: the callback reads `search` only during this call.
         let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
         if let Some(window) = search.found {
@@ -314,8 +328,200 @@ fn raise_window(pid: u32) {
     let _ = pid;
 }
 
+/// The process and its direct children: Firefox starts through a launcher, and the child owns the window.
+#[cfg(windows)]
+fn with_children(pid: u32) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut pids = vec![pid];
+    // SAFETY: the snapshot is closed below, and the entry carries its size as the API asks.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ParentProcessID == pid {
+                pids.push(entry.th32ProcessID);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    pids
+}
+
+/// Places the front window of each process beside and below the others on the app's screen.
+/// tileWindows in window-fit.ts does the same for the other systems.
+#[tauri::command]
+fn tile_windows(window: tauri::WebviewWindow, pids: Vec<u32>) {
+    #[cfg(windows)]
+    {
+        use windows::core::BOOL;
+        use windows::Win32::Foundation::{HWND, LPARAM};
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, SetWindowPos,
+            ShowWindow, GW_OWNER, HWND_TOP, SWP_NOACTIVATE, SW_RESTORE,
+        };
+        // Windows lists top-level windows front to back, so the first match is the one last used.
+        unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> BOOL {
+            // SAFETY: `data` points at the list below for the whole EnumWindows call.
+            let found = unsafe { &mut *(data.0 as *mut Vec<(Vec<u32>, Option<HWND>)>) };
+            let mut owner = 0;
+            unsafe { GetWindowThreadProcessId(window, Some(&mut owner as *mut u32)) };
+            let owned = unsafe { GetWindow(window, GW_OWNER) }.is_ok();
+            if unsafe { IsWindowVisible(window) }.as_bool() && !owned {
+                if let Some(slot) = found
+                    .iter_mut()
+                    .find(|item| item.0.contains(&owner) && item.1.is_none())
+                {
+                    slot.1 = Some(window);
+                }
+            }
+            true.into()
+        }
+        let Ok(app) = window.hwnd() else { return };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: plain Win32 calls on this app's own window and a sized struct.
+        unsafe {
+            let monitor = MonitorFromWindow(HWND(app.0), MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return;
+            }
+        }
+        let mut found: Vec<(Vec<u32>, Option<HWND>)> = pids
+            .into_iter()
+            .map(|pid| (with_children(pid), None))
+            .collect();
+        // SAFETY: the callback uses `found` only during this call.
+        let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut found as *mut _ as isize)) };
+        let windows: Vec<HWND> = found.into_iter().filter_map(|item| item.1).collect();
+        let area = info.rcWork;
+        let tiles = tile_places(
+            windows.len() as i32,
+            area.right - area.left,
+            area.bottom - area.top,
+        );
+        for (window, (left, top, width, height)) in windows.into_iter().zip(tiles) {
+            // SAFETY: plain Win32 calls on window handles that EnumWindows returned.
+            unsafe {
+                let _ = ShowWindow(window, SW_RESTORE);
+                let _ = SetWindowPos(
+                    window,
+                    Some(HWND_TOP),
+                    area.left + left,
+                    area.top + top,
+                    width,
+                    height,
+                    SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, pids);
+}
+
+/// (left, top, width, height) of each window in an area of this size.
+#[cfg(any(windows, test))]
+fn tile_places(count: i32, area_width: i32, area_height: i32) -> Vec<(i32, i32, i32, i32)> {
+    if count < 1 {
+        return Vec::new();
+    }
+    let least = if area_width > 2 * area_height { 3 } else { 2 };
+    let columns = count.min(((count as f64).sqrt().ceil() as i32).max(least));
+    let rows = (count + columns - 1) / columns;
+    let width = area_width.min((area_width / columns).max(500));
+    let height = area_height.min((area_height / rows).max(400));
+    let step = |index: i32, steps: i32, room: i32| {
+        if steps > 1 {
+            index * room / (steps - 1)
+        } else {
+            0
+        }
+    };
+    (0..count)
+        .map(|index| {
+            (
+                step(index % columns, columns, area_width - width),
+                step(index / columns, rows, area_height - height),
+                width,
+                height,
+            )
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn pick_storage_directory(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    origin: tauri::State<'_, CredentialOrigin>,
+    initial_dir: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    credentials::authorize(&window, &origin)?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(title.as_deref().unwrap_or("Choose storage folder"));
+    if let Some(dir) = initial_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let path = PathBuf::from(dir);
+        if path.is_dir() {
+            dialog = dialog.set_directory(path);
+        }
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    dialog.pick_folder(move |folder| {
+        let _ = tx.send(folder);
+    });
+    let picked = rx
+        .await
+        .map_err(|_| "folder picker dialog did not return a result".to_owned())?;
+    let Some(folder) = picked else {
+        return Ok(None);
+    };
+    let path = folder
+        .into_path()
+        .map_err(|_| "selected folder path is unavailable".to_owned())?;
+    Ok(Some(
+        cli_compatible_windows_path(&path)
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tiles_fill_the_screen_and_stay_on_it() {
+        assert_eq!(
+            super::tile_places(2, 1600, 900),
+            vec![(0, 0, 800, 900), (800, 0, 800, 900)]
+        );
+        assert!(super::tile_places(30, 1600, 900)
+            .iter()
+            .all(|(x, y, w, h)| x + w <= 1600 && y + h <= 900));
+        assert!(super::tile_places(0, 1600, 900).is_empty());
+    }
+
     use super::{
         allowed_external_url, background_requested, cli_compatible_windows_path,
         configured_local_mode, parse_cloakpit_import_args, windows_acceptance_browser_args,
@@ -383,6 +589,8 @@ mod tests {
             "https://aliasmode.com/acceptable-use/",
             "https://nobleproxy.com/t/aliasmode",
             "https://t.me/aliasmode",
+            "https://t.me/aliasmodeZH",
+            "https://t.me/aliasmodeRU",
             "https://github.com/aliasmode/aliasmode",
             "https://xreacher.com/",
             "https://xreacher.com/?utm_source=aliasmode&utm_medium=app&utm_campaign=outreach&utm_content=profile-editor",
@@ -395,6 +603,11 @@ mod tests {
             "https://nobleproxy.com/continue/aliasmode?h=Ab3_x-Yz09Ab3_x-Yz09",
             "https://nobleproxy.com/continue/aliasmode?h=hJ8kQ2mN5pR7sT9vW1xY3zA6bC8dE0fG",
             "https://aliasmode.com/go/nobleproxy",
+            "https://platform.openai.com/api-keys",
+            "https://platform.claude.com/keys/api-keys",
+            "https://aistudio.google.com/apikey",
+            "https://openrouter.ai/settings/keys",
+            "https://platform.deepseek.com/api_keys",
             "https://aliasmode.com/go/sms-activate-2",
         ] {
             assert!(allowed_external_url(url));
@@ -550,6 +763,8 @@ pub fn run() {
             credential_set,
             credential_delete,
             raise_window,
+            tile_windows,
+            pick_storage_directory,
             runtime_descriptor::agent_runtime_ready,
             runtime_descriptor::script_capability,
             shutdown::restart_after_mode_change,
@@ -562,7 +777,13 @@ pub fn run() {
             releases::update_now,
         ])
         .setup(move |app| {
-            let data_dir = app.path().app_data_dir()?;
+            let default_data_dir = app.path().app_data_dir()?;
+            fs::create_dir_all(&default_data_dir)?;
+            let storage = storage_location::resolve_storage_paths(&default_data_dir);
+            if let Some(warning) = storage.warning.as_deref() {
+                eprintln!("AliasMode storage location fallback: {warning}");
+            }
+            let data_dir = storage.data_dir.clone();
             match import_request {
                 Err(error) => {
                     present_import_result(
@@ -601,7 +822,7 @@ pub fn run() {
             fs::create_dir_all(data_dir.join("profiles"))?;
             fs::create_dir_all(data_dir.join("inbox"))?;
             #[cfg(not(windows))]
-            credentials::set_secret_dir(&data_dir);
+            credentials::set_secret_dir(&default_data_dir);
 
             let resource_dir = app.path().resource_dir()?;
             let mut firefox = browser::verify_firefox_resource(&resource_dir).map_err(boxed)?;
@@ -671,7 +892,10 @@ pub fn run() {
             let handle = app.handle().clone();
             let (sidecar, port) = tauri::async_runtime::block_on(sidecar::launch_and_verify(
                 &handle,
+                &default_data_dir,
                 &data_dir,
+                storage.runtimes_dir.as_deref(),
+                storage.warning.as_deref(),
                 &firefox,
                 &playwright_runtime,
                 &nonce,
@@ -685,7 +909,7 @@ pub fn run() {
             });
 
             let runtime_descriptor = runtime_descriptor::RuntimeDescriptorState::new(
-                &data_dir,
+                &default_data_dir,
                 nonce,
                 agent_nonce,
                 port,
@@ -697,7 +921,7 @@ pub fn run() {
             let origin = format!("http://127.0.0.1:{port}");
             app.manage(CredentialOrigin(origin.clone()));
             app.manage(sidecar.clone());
-            app.manage(tray::TrayState::new(&data_dir));
+            app.manage(tray::TrayState::new(&default_data_dir));
             if let Err(error) = app.add_capability(
                 CapabilityBuilder::new(format!("loopback-{port}"))
                     .local(false)
@@ -708,7 +932,8 @@ pub fn run() {
                     .permission("allow-script-capability")
                     .permission("allow-update-bridge")
                     .permission("allow-raise-window")
-                    .permission("allow-close-to-tray"),
+                    .permission("allow-close-to-tray")
+                    .permission("allow-storage-picker"),
             ) {
                 return Err(error.into());
             }
@@ -809,7 +1034,8 @@ pub fn run() {
             } else if background {
                 window.hide()?;
             }
-            if let Err(error) = update_attempt::reconcile_after_startup(&data_dir, &update_relaunch)
+            if let Err(error) =
+                update_attempt::reconcile_after_startup(&default_data_dir, &update_relaunch)
             {
                 eprintln!("AliasMode could not reconcile the previous update result: {error}");
             }

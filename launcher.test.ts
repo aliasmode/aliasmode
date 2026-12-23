@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { chromiumTextBucketArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
-import { closeSync, fstatSync, mkdirSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -11,9 +11,10 @@ import { PendingSyncQueue } from "./pending-sync.ts";
 import { profileGeolocation, type ExitLocation } from "./geoip.ts";
 import { autofillExtensionDir } from "./autofill-extension.ts";
 import {
-  BrowserLaunchError,
+  LaunchCancelled, BrowserLaunchError,
   Launcher as ProductionLauncher,
   buildWindowLabel,
+  profileBadge,
   profileDisplayNo,
   collectLinuxProcessTree,
   createInFlightSnapshotReader,
@@ -2633,6 +2634,27 @@ test("fresh production launches require and verify the pinned CloakBrowser SHA-2
   rmSync(root, { recursive: true, force: true });
 });
 
+test("a browser file touched during its check is read again; a replaced one is refused", async () => {
+  const root = join(tmpdir(), `kernel-touch-${crypto.randomUUID()}`);
+  mkdirSync(root, { recursive: true });
+  const binary = join(root, "chrome.exe");
+  writeFileSync(binary, "approved kernel");
+  const approved = createHash("sha256").update("approved kernel").digest("hex");
+  const store = new ProfileStore(":memory:");
+  const verify = () => (new ProductionLauncher({ store, binaryPath: binary, expectedBinarySha256: approved }) as any)
+    .verifyConfiguredBinary(true) as Promise<{ sha256: string }>;
+
+  const touched = verify();
+  utimesSync(binary, new Date(1_000), new Date(1_000));
+  expect((await touched).sha256).toBe(approved);
+
+  const replaced = verify();
+  writeFileSync(binary, "another kernel!");
+  await expect(replaced).rejects.toThrow();
+  store.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("missing Firefox kernel pin has an engine-specific preflight reason before owner startup", async () => {
   const root = join(tmpdir(), `firefox-kernel-pin-${crypto.randomUUID()}`);
   mkdirSync(root, { recursive: true });
@@ -3112,14 +3134,16 @@ test("stop-start-stop preserves generation order and tears down the queued repla
   const firstStop = launcher.stop("k1d0cd11");
   await firstKillEntered;
   const restart = launcher.start("k1d0cd11");
+  restart.catch(() => {});
   const secondStop = launcher.stop("k1d0cd11");
   releaseFirstKill();
 
   expect(await firstStop).toBe(true);
-  await restart;
+  // The stop ends the queued start before it spawns a browser.
+  await expect(restart).rejects.toBeInstanceOf(LaunchCancelled);
   expect(await secondStop).toBe(true);
-  expect(spawns).toBe(2);
-  expect(kills).toBe(2);
+  expect(spawns).toBe(1);
+  expect(kills).toBe(1);
   expect(store.getLaunch("k1d0cd11")).toBeNull();
   store.close();
 });
@@ -3279,7 +3303,7 @@ test("a synchronously reentrant start sees the registered single-flight transiti
   store.close();
 });
 
-test("stop waits for an in-flight proxied start and tears down what it creates", async () => {
+test("stop cancels an in-flight proxied start and leaves no browser", async () => {
   const store = seeded();
   const f = fleet();
   const args: string[][] = [];
@@ -3289,11 +3313,67 @@ test("stop waits for an in-flight proxied start and tears down what it creates",
   // SAMPLE uses an authenticated proxy, so start() yields while its loopback
   // relay begins listening — before the process handle/launch row exist.
   const starting = launcher.start("k1d0cd11");
+  starting.catch(() => {});
   const stopping = launcher.stop("k1d0cd11");
-  await Promise.all([starting, stopping]);
+  await expect(starting).rejects.toBeInstanceOf(LaunchCancelled);
+  expect(await stopping).toBe(true);
 
-  expect(args.length).toBe(1);
-  expect(killed.length).toBe(1);
+  expect(killed.length).toBe(args.length);
+  expect(store.getLaunch("k1d0cd11")).toBeNull();
+  store.close();
+});
+
+test("stop closes a browser whose first page still loads, cleanly and at once; the profile opens again", async () => {
+  const store = seeded();
+  makeDirect(store);
+  const f = fleet();
+  const args: string[][] = [];
+  const killed: number[] = [];
+  const closed: string[] = [];
+  let pageLoading!: () => void;
+  const loading = new Promise<void>((resolve) => { pageLoading = resolve; });
+  let hang = true;
+  const launcher = newLauncher(store, f, args, killed, undefined, {
+    hostPlatform: "win32",
+    navigate: () => hang ? (pageLoading(), new Promise<void>(() => {})) : Promise.resolve(),
+    browserClose: async (ws) => { closed.push(ws); f.crash(store.getLaunch("k1d0cd11")!.debugPort); return true; },
+  });
+  const starting = launcher.start("k1d0cd11", ["https://example.com/"]);
+  starting.catch(() => {});
+  await loading;
+  // The dashboard passes the launch it sees, as here.
+  expect(await launcher.stop("k1d0cd11", store.getLaunch("k1d0cd11")!)).toBe(true);
+  await expect(starting).rejects.toBeInstanceOf(LaunchCancelled);
+  expect(closed).toHaveLength(1);
+  expect(killed).toEqual([]);
+  expect(store.getLaunch("k1d0cd11")).toBeNull();
+
+  hang = false;
+  await launcher.start("k1d0cd11", ["https://example.com/"]);
+  expect(args).toHaveLength(2);
+  expect(store.getLaunch("k1d0cd11")).not.toBeNull();
+  store.close();
+});
+
+test("a browser the user closes during its open ends that open", async () => {
+  const store = seeded();
+  makeDirect(store);
+  const f = fleet();
+  let pageLoading!: () => void;
+  const loading = new Promise<void>((resolve) => { pageLoading = resolve; });
+  const launcher = newLauncher(store, f, [], [], undefined, {
+    hostPlatform: "win32",
+    navigate: () => { pageLoading(); return new Promise<void>(() => {}); },
+    browserClose: async () => true,
+  });
+  const starting = launcher.start("k1d0cd11", ["https://example.com/"]);
+  starting.catch(() => {});
+  await loading;
+  const launch = store.getLaunch("k1d0cd11")!;
+  store.recordLaunch({ ...launch, startedAt: launch.startedAt - 10_000 });
+  f.crash(launch.debugPort);
+  await launcher.reconcileOrphans();
+  await expect(starting).rejects.toBeInstanceOf(LaunchCancelled);
   expect(store.getLaunch("k1d0cd11")).toBeNull();
   store.close();
 });
@@ -4853,6 +4933,17 @@ test("profileDisplayNo prefers the operator's custom NO. over the store serial",
   expect(profileDisplayNo("", null)).toBe(null); // neither is known
 });
 
+test("profileBadge names a profile in at most three characters", () => {
+  expect(["7", "42", "318"].map((no) => profileBadge("sophie", no))).toEqual(["7", "42", "318"]);
+  expect(profileBadge("sophie", "907341")).toBe("341"); // a long number: its last digits, which differ between neighbours
+  expect(profileBadge("sophie", "A7")).toBe("A7"); // a short identifier as typed
+  expect(profileBadge("sophie", "shop-1204")).toBe("204");
+  expect(profileBadge("sophie", "Ventas USA")).toBe("VU");
+  expect(profileBadge("sophie", "marketing")).toBe("MA");
+  expect(profileBadge("Sophie Miller", null)).toBe("SM"); // no number known: the name
+  expect(profileBadge("", null)).toBeUndefined();
+});
+
 test("buildWindowLabel carries a custom NO. into the window title", () => {
   expect(buildWindowLabel("sophie", "907341")).toBe("sophie · #907341 — ");
   expect(buildWindowLabel("sophie", "")).toBe("sophie — "); // empty is not a number
@@ -5321,6 +5412,9 @@ test("at app start, stopped Chromium 155 profiles share their components; CloakB
   const { chromiumRuntime: _runtime, identity: _identity, ...cloak } = buildNewProfile({ engine: "chromium" }, () => false);
   store.upsertProfile(chromium155);
   store.upsertProfile(cloak);
+  // A Cloud profile never opened here has no folder: the sweep skips it without a log line.
+  const neverOpened = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);
+  store.upsertProfile(neverOpened);
   const runtimes = join(testDataRoot(store), "runtimes");
   const executable = aliasmodeChromiumExecutable(runtimes, "win32");
   mkdirSync(join(executable, ".."), { recursive: true });
@@ -5346,7 +5440,8 @@ test("at app start, stopped Chromium 155 profiles share their components; CloakB
   });
   launcher.prefetchBrowserRuntimes(store.listProfiles());
   for (let i = 0; i < 100 && !logs.some((line) => line.startsWith("Chromium 155 components shared")); i++) await Bun.sleep(10);
-  expect(logs.find((line) => line.startsWith("Chromium 155 components shared"))).toContain(": 1 stopped profiles checked");
+  expect(logs.find((line) => line.startsWith("Chromium 155 components shared"))).toContain(": 2 stopped profiles checked");
+  expect(logs.filter((line) => line.includes("sharing Chromium components failed"))).toEqual([]);
   expect(existsSync(join(executable, "..", "WidevineCdm", "manifest.json"))).toBe(true);
   expect(existsSync(join(testDataRoot(store), chromium155.id, "WidevineCdm"))).toBe(false);
   expect(existsSync(join(testDataRoot(store), chromium155.id, "component_crx_cache"))).toBe(false);
@@ -5545,7 +5640,7 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
   ]);
 });
 
-test("only Chromium 155 gets a window label and taskbar badge, through launch switches", async () => {
+test("only Chromium 155 gets a window label and icon badge, through launch switches", async () => {
   const launch = async (hostPlatform: NodeJS.Platform, engine: "aliasmode" | "cloakbrowser") => {
     const store = new ProfileStore(":memory:");
     const chromium155 = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), name: "sophie" };
@@ -5802,6 +5897,33 @@ test("every proxied Chromium launch takes the proxy exit's timezone, and no answ
     expect(await launch("win32", engine, tokyo, true))
       .toEqual({ stored: "Europe/London", flags: ["--fingerprint-timezone=Europe/London"] });
   }
+});
+
+test("a manual non-canonical timezone launches Chromium with canonical IANA casing", async () => {
+  const store = new ProfileStore(":memory:");
+  const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
+  const profile = {
+    ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false),
+    proxy,
+    timezone: "america/los_angeles",
+    timezoneManual: true,
+  };
+  store.upsertProfile(profile);
+  const spawnedArgs: string[][] = [];
+  const launcher = newLauncher(store, fleet(), spawnedArgs, undefined, undefined, {
+    hostPlatform: "darwin",
+    hostArch: "arm64",
+    chromiumRuntimeRoot: "/fake/runtimes",
+    ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
+    chromiumSandboxBlocked: () => false,
+    captureFingerprint: async () => null,
+    lookupExitLocation: async () => ({ timezone: "America/Chicago", country: "US", ip: "45.58.227.192" }),
+  });
+  await launcher.start(profile.id);
+  expect(spawnedArgs[0]!.filter((arg) => arg.startsWith("--fingerprint-timezone="))).toEqual(["--fingerprint-timezone=America/Los_Angeles"]);
+  expect(store.getProfile(profile.id)!.timezone).toBe("america/los_angeles");
+  await launcher.stop(profile.id);
+  store.close();
 });
 
 test("a proxied Chromium launch moves the default language to the proxy exit's, and keeps a typed language or the saved one without an answer", async () => {
@@ -6239,4 +6361,116 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     expect(other.args).not.toContain("--disable-gpu-rasterization");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
+});
+
+test("start() persists extensions.ui.developer_mode for local uploads and userScripts extensions without clobbering existing prefs", async () => {
+  const store = seeded();
+  makeDirect(store);
+  const f = fleet();
+  const launcher = newLauncher(store, f, []);
+  const extRoot = mkdtempSync(join(tmpdir(), "aliasmode-ext-devmode-"));
+  const localDir = join(extRoot, "ext0123456789ab");
+  mkdirSync(localDir, { recursive: true });
+  writeFileSync(join(localDir, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Local Ext", version: "1" }));
+  store.addExtension({ id: "ext0123456789ab", name: "Local Ext", loadDir: localDir });
+  const profile = store.getProfile("k1d0cd11")!;
+  store.upsertProfile({ ...profile, extensions: ["ext0123456789ab"] });
+
+  const defaultDir = join(launcher.userDataDir(profile.id), "Default");
+  const prefsFile = join(defaultDir, "Preferences");
+  mkdirSync(defaultDir, { recursive: true });
+  writeFileSync(prefsFile, JSON.stringify({
+    extensions: {
+      settings: { keepme: { state: 1 } },
+      ui: { other_flag: true },
+    },
+    unrelated: "preserved",
+  }));
+
+  try {
+    await launcher.start(profile.id);
+    const prefs = JSON.parse(readFileSync(prefsFile, "utf8"));
+    expect(prefs).toEqual({
+      extensions: {
+        settings: { keepme: { state: 1 } },
+        ui: { other_flag: true, developer_mode: true },
+      },
+      unrelated: "preserved",
+    });
+    expect(readdirSync(defaultDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(await launcher.stop(profile.id)).toBe(true);
+
+    // Re-launching when developer_mode is already true avoids unnecessary rewrites.
+    const beforeIno = process.platform === "win32" ? undefined : statSync(prefsFile).ino;
+    await launcher.start(profile.id);
+    if (beforeIno !== undefined) expect(statSync(prefsFile).ino).toBe(beforeIno);
+    expect(await launcher.stop(profile.id)).toBe(true);
+
+    // A Web Store extension requesting userScripts also enables developer_mode, even if extensions.ui was non-object.
+    const userScriptsId = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
+    const userScriptsDir = join(extRoot, userScriptsId);
+    mkdirSync(userScriptsDir, { recursive: true });
+    writeFileSync(join(userScriptsDir, "manifest.json"), JSON.stringify({
+      manifest_version: 3,
+      name: "Script Runner",
+      version: "1",
+      permissions: ["userScripts"],
+    }));
+    store.addExtension({ id: userScriptsId, name: "Script Runner", loadDir: userScriptsDir });
+    store.upsertProfile({ ...store.getProfile(profile.id)!, extensions: [userScriptsId] });
+    writeFileSync(prefsFile, JSON.stringify({ extensions: { settings: { ok: 1 }, ui: "corrupt" } }));
+
+    await launcher.start(profile.id);
+    expect(JSON.parse(readFileSync(prefsFile, "utf8"))).toEqual({
+      extensions: { settings: { ok: 1 }, ui: { developer_mode: true } },
+    });
+    expect(await launcher.stop(profile.id)).toBe(true);
+  } finally {
+    await launcher.stop(profile.id).catch(() => {});
+    rmSync(extRoot, { recursive: true, force: true });
+    rmSync(testDataRoot(store), { recursive: true, force: true });
+    store.close();
+  }
+});
+
+test("start() does not enable or clear extensions.ui.developer_mode for standard Web Store extensions or manual toggles", async () => {
+  const store = seeded();
+  makeDirect(store);
+  const f = fleet();
+  const launcher = newLauncher(store, f, []);
+  const extRoot = mkdtempSync(join(tmpdir(), "aliasmode-ext-nodevmode-"));
+  const storeId = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
+  const storeDir = join(extRoot, storeId);
+  mkdirSync(storeDir, { recursive: true });
+  writeFileSync(join(storeDir, "manifest.json"), JSON.stringify({
+    manifest_version: 3,
+    name: "Store Ext",
+    version: "1",
+    permissions: ["storage"],
+  }));
+  store.addExtension({ id: storeId, name: "Store Ext", loadDir: storeDir });
+  const profile = store.getProfile("k1d0cd11")!;
+  store.upsertProfile({ ...profile, extensions: [storeId] });
+
+  try {
+    // Fresh profile with only a standard Web Store extension: Default/Preferences is not created.
+    await launcher.start(profile.id);
+    const prefsFile = join(launcher.userDataDir(profile.id), "Default", "Preferences");
+    expect(existsSync(prefsFile)).toBe(false);
+    expect(await launcher.stop(profile.id)).toBe(true);
+
+    // If the user manually enabled developer_mode, launch must NOT force it back to false.
+    mkdirSync(join(launcher.userDataDir(profile.id), "Default"), { recursive: true });
+    writeFileSync(prefsFile, JSON.stringify({ extensions: { ui: { developer_mode: true } } }));
+    store.upsertProfile({ ...store.getProfile(profile.id)!, extensions: [] });
+
+    await launcher.start(profile.id);
+    expect(JSON.parse(readFileSync(prefsFile, "utf8")).extensions.ui.developer_mode).toBe(true);
+    expect(await launcher.stop(profile.id)).toBe(true);
+  } finally {
+    await launcher.stop(profile.id).catch(() => {});
+    rmSync(extRoot, { recursive: true, force: true });
+    rmSync(testDataRoot(store), { recursive: true, force: true });
+    store.close();
+  }
 });

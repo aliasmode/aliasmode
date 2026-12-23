@@ -807,6 +807,8 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 .toolbar:not(.active) .btn { height: 24px; padding: 0 6px; margin-left: -6px; color: var(--accent-ink); background: none; border-color: transparent; font-weight: 550; }
 .toolbar:not(.active) .btn:hover:not(:disabled) { background: var(--accent-soft); }
 .toolbar:not(.active) .btn:disabled { color: var(--muted); opacity: 1; }
+.toolbar.syncbar { padding-top: 6px; padding-bottom: 6px; background: var(--accent-soft); border-bottom-color: var(--accent-line); font-size: 13px; }
+.toolbar.syncbar .btn { height: 28px; padding: 0 10px; margin-left: 0; font-weight: 500; }
 .toolbar .selcount {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-right: 2px; padding: 0 4px 0 0;
   color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap;
@@ -908,7 +910,7 @@ button.newgroup:disabled { color: var(--faint); background: none; }
 }
 /* Only the text columns clip: applying this to every cell makes Chrome paint a
    stray ellipsis next to the checkbox cell. */
-td.col-no, td.col-name, td.col-group, td.col-tags, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }
+td.col-no, td.col-name, td.col-group, td.col-tags, td.col-notes, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }
 .profile-table tbody tr { transition: background .1s ease; }
 .profile-table tbody tr:hover td { background: var(--surface-sunken); }
 .profile-table tbody tr.selected td { background: var(--accent-soft); }
@@ -930,20 +932,24 @@ td.col-no .no-text.custom { color: var(--accent-2-ink); }
 
 .name-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .name-cell .n { color: var(--ink); font-weight: 550; font-size: var(--t-base); letter-spacing: -0.005em; overflow: hidden; text-overflow: ellipsis; }
+/* The note itself is the tooltip; a click opens it in Edit. */
+.note-mark { margin-left: 5px; padding: 0; border: 0; background: none; color: var(--faint); vertical-align: -2px; cursor: pointer; }
+.note-mark:hover:not(:disabled) { color: var(--ink); }
 .name-cell .sub { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 11px; font-family: var(--mono); letter-spacing: -0.01em; }
 /* The engine is a mark beside the id; its name is the tooltip. */
 .name-cell .sub .engine { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font); letter-spacing: 0; }
 .engine-mark { display: block; width: 11px; height: 11px; flex: 0 0 auto; fill: currentColor; }
 .name-cell .sub .live { display: inline-flex; align-items: center; gap: 5px; color: var(--success-ink); font-family: var(--font); font-weight: 550; }
-/* States that need a click (restart to apply, cookies at next start) get their own line, so
-   they stay readable in every language and never widen the row's actions. */
-.name-cell .status { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+/* States that need a click (restart to apply, cookies at next start) stand on the id's line, one
+   line high, so a row never grows and moves the rows below it. A long translation clips; its tooltip says all. */
 .status-chip {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
-  padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-xs);
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0;
+  padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-xs);
   background: var(--surface-sunken); color: var(--muted);
-  font-family: var(--font); font-size: 11px; font-weight: 550; line-height: 1.35; text-align: left; white-space: normal; min-width: 0; cursor: pointer;
+  font-family: var(--font); font-size: 11px; font-weight: 550; line-height: 15px; letter-spacing: 0; white-space: nowrap; cursor: pointer;
 }
+.status-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.name-cell .sub .live, .name-cell .sub .engine { flex: none; }
 .status-chip .icon { flex: none; }
 .status-chip:hover:not(:disabled) { color: var(--ink); }
 .status-chip.warn { color: var(--warn-ink); background: var(--warn-soft); border-color: var(--warn-line); }
@@ -977,7 +983,7 @@ th.col-action, td.col-action {
   pointer-events: none;
   background: linear-gradient(to right, rgba(var(--shadow-rgb), 0), rgba(var(--shadow-rgb), .09));
 }
-/* Four icon buttons plus the verb must fit the column's declared 190px, or a small
+/* Four icon buttons plus the verb must fit the column's declared 208px, or a small
    window clips Open/Close at the pinned edge. */
 .profile-table tbody td.col-action { padding: 0 10px 0 4px; }
 .profile-table tbody td.col-action.menu-open { z-index: 5; }
@@ -993,6 +999,9 @@ th.col-action, td.col-action {
 }
 .rowactions .iconbtn .icon { width: 15px; height: 15px; }
 .rowactions .iconbtn:hover:not(:disabled) { color: var(--ink); background: var(--surface-active); border-color: transparent; }
+/* The empty place of a button that shows only while the browser is open. */
+.rowactions .iconslot { width: 24px; flex: none; }
+.rowactions .btn.verb { width: 92px; overflow: hidden; }
 .rowactions .btn { min-width: 66px; height: 26px; margin-left: 4px; padding: 0 8px; gap: 5px; justify-content: center; border-radius: var(--r-sm); }
 /* Open and Close are outlined at rest and fill on hover: the verb stays easy
    to hit without painting a solid block on every row. */
@@ -1092,6 +1101,13 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
   border-bottom: 1px solid; font-size: 12.5px;
 }
 .error { color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger-line); }
+/* Over the page, not above it: a message must not push the profile list down. */
+.error.floating {
+  position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%); z-index: 60;
+  width: max-content; max-width: min(720px, calc(100vw - 40px));
+  padding: 9px 10px 9px 14px; border: 1px solid var(--danger-line); border-radius: var(--r-lg);
+  box-shadow: var(--sh-pop); overflow-wrap: anywhere;
+}
 .error .icon { color: var(--danger); }
 .error .dismiss {
   display: inline-flex; align-items: center; justify-content: center;
@@ -1278,6 +1294,7 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
   font: 12px/1.6 var(--mono);
   transition: border-color .13s var(--ease), box-shadow .13s var(--ease);
 }
+.fld textarea.notes { min-height: 56px; font: inherit; }
 .fld input:hover:not(:disabled), .fld select:hover, .fld textarea:hover { border-color: var(--line-strong); }
 .fld input:focus, .fld select:focus, .fld textarea:focus { border-color: var(--accent); box-shadow: var(--sh-field), var(--ring); }
 .fld input.ro { color: var(--muted); background: var(--surface-sunken); cursor: default; }
@@ -1330,6 +1347,10 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
   display: flex; align-items: flex-start; gap: 8px;
   padding: 10px 12px; border-radius: var(--r-md); font-size: 12.5px; line-height: 1.55;
 }
+/* Save stopped on a proxy that did not connect: the message, then "Use HTTP" / "Save anyway". */
+.proxy-type-hint { flex-wrap: wrap; }
+.proxy-type-hint > span:first-of-type { flex: 1 1 240px; }
+.proxy-type-actions { display: flex; gap: 8px; margin-left: auto; }
 .modal-err { color: var(--danger-ink); background: var(--danger-soft); border: 1px solid var(--danger-line); }
 .modal-ok { color: var(--success-ink); background: var(--success-soft); border: 1px solid var(--success-line); }
 
@@ -1541,6 +1562,18 @@ td.col-group .chip { display: inline-block; line-height: 18px; vertical-align: m
 .settings-row small { display: block; color: var(--faint); font-size: 10.5px; font-weight: 400; }
 .settings-row .select { height: 28px; font-size: 12px; }
 .update-actions { display: flex; gap: 8px; }
+.storage-summary { display: flex; flex-direction: column; gap: 8px; }
+.storage-path-item { display: flex; flex-direction: column; gap: 3px; }
+.storage-path-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.storage-path-head > span { color: var(--muted); font-size: 12px; }
+.storage-path-meta { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 11px; }
+.storage-path-val {
+  display: block; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface-sunken); color: var(--ink); font-size: 11.5px; word-break: break-all;
+}
+.storage-input-row { display: flex; gap: 6px; align-items: center; }
+.storage-input-row .input { flex: 1; min-width: 0; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .team-code { display: flex; gap: 6px; }
 .team-code .input, .team-code .select { height: 32px; }
 .team-code .input { flex: 1; min-width: 0; }

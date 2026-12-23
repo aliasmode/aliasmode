@@ -1864,11 +1864,19 @@ try {
   }
   if (!page) throw new Error("installed AliasMode dashboard target was not found");
   await page.waitForFunction(() => typeof window.__TAURI_INTERNALS__?.invoke === "function", undefined, { timeout: 30_000 });
-  const waitForText = (values) => page.waitForFunction(
-    (expectedText) => expectedText.every((value) => document.body?.innerText.includes(value)),
-    values,
-    { timeout: 30_000 },
-  );
+  const waitForText = async (values) => {
+    try {
+      await page.waitForFunction(
+        (expectedText) => expectedText.every((value) => document.body?.innerText.includes(value)),
+        values,
+        { timeout: 30_000 },
+      );
+    } catch (error) {
+      // Name the missing text and show what the page shows instead, so a failed run explains itself.
+      const seen = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+      throw new Error(`waiting for ${JSON.stringify(values)}: ${error.message}\nvisible text: ${seen.slice(0, 1500)}`);
+    }
+  };
   const releaseRestore = async (count = 1) => {
     for (let index = 0; index < count; index++) {
       const deadline = Date.now() + 30_000;
@@ -1905,13 +1913,21 @@ try {
       throw new Error("installed Credential Manager persistence did not match the expected structure");
     }
   };
+  const dismissCommunityPrompt = async () => {
+    // The Telegram invitation opens 1.5 s after the dashboard is ready and covers the page.
+    const later = page.locator(".tg-backdrop .tg-later");
+    try { await later.waitFor({ state: "visible", timeout: 5_000 }); } catch { return; }
+    await later.click();
+    await later.waitFor({ state: "hidden", timeout: 5_000 });
+  };
   const openMemberSettings = async () => {
+    await dismissCommunityPrompt();
     await page.getByRole("button", { name: "Open Account and Settings" }).click();
     await waitForText(["Fixture workspace"]);
     await page.getByRole("tab", { name: "Team", exact: true }).click();
-    const roleRow = page.locator(".settings-row").filter({ has: page.getByText("Role", { exact: true }) });
-    await roleRow.waitFor({ state: "visible", timeout: 30_000 });
-    if ((await roleRow.locator(":scope > strong").innerText()).trim() !== "member") {
+    const role = page.locator(".team-role");
+    await role.waitFor({ state: "visible", timeout: 30_000 });
+    if ((await role.innerText()).trim() !== "Your role: member") {
       throw new Error("restored Cloud workspace role was not member");
     }
   };
@@ -2009,9 +2025,13 @@ try {
             throw "installed desktop $Action probe timed out"
           }
           [void]$probeOutput.GetAwaiter().GetResult()
-          [void]$probeError.GetAwaiter().GetResult()
+          $probeErrorText = [string]$probeError.GetAwaiter().GetResult()
           if ($probe.ExitCode -ne 0) {
-            throw "installed desktop $Action probe exited with code $($probe.ExitCode)"
+            foreach ($canary in $acceptanceCredentialCanaries.Values) {
+              $probeErrorText = $probeErrorText.Replace([string]$canary, "<redacted>")
+            }
+            if ($probeErrorText.Length -gt 3000) { $probeErrorText = $probeErrorText.Substring($probeErrorText.Length - 3000) }
+            throw "installed desktop $Action probe exited with code $($probe.ExitCode): $probeErrorText"
           }
         } finally {
           if (-not $probe.HasExited) {

@@ -15,6 +15,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -710,6 +711,13 @@ function queueHasEncryptedState(path: string): boolean {
   }
 }
 
+function setAsideUnreadableQueue(path: string): void {
+  const aside = `${path}.unreadable-${Date.now()}`;
+  for (const suffix of ["", "-wal", "-shm"]) {
+    if (existsSync(path + suffix)) renameSync(path + suffix, aside + suffix);
+  }
+}
+
 function decodeQueueKey(encodedKey: string): Buffer {
   if (!/^[A-Za-z0-9+/]{43}=$/.test(encodedKey)) {
     throw new Error("pending sync encryption key must be base64-encoded AES-256 key material");
@@ -808,7 +816,10 @@ export class PendingSyncRuntime {
     }
     const selectedKey = storedKey ?? encodedKey;
     if (!selectedKey && queueStateExists(this.path) && queueHasEncryptedState(this.path)) {
-      throw new Error("an existing pending queue requires its stored encryption key");
+      // The desktop app keeps this key in the OS credential store, apart from the data folder.
+      // A data folder copied to another machine or account arrives without it. The queue can
+      // never be read again, so keep it aside and start a new one instead of blocking sign-in.
+      setAsideUnreadableQueue(this.path);
     }
 
     const key = selectedKey ? decodeQueueKey(selectedKey) : randomBytes(32);
@@ -916,6 +927,7 @@ async function resaveLapsedClose(
   pending: PendingClose,
   deviceId: string | undefined,
   keepAliveMs: number,
+  onAccepted?: (pending: PendingClose, version: number) => void,
 ): Promise<ResaveOutcome> {
   const keep = (error: string, outcome: ResaveOutcome): ResaveOutcome =>
     queue.setConflictError(pending.id, pending.accountId, error) ? outcome : "gone";
@@ -944,7 +956,11 @@ async function resaveLapsedClose(
       expectedVersion: opened.baseVersion,
       payload: pending.payload,
     }));
-    if (response.ok) return queue.remove(pending.id, pending.accountId) ? "accepted" : "gone";
+    if (response.ok) {
+      if (!queue.remove(pending.id, pending.accountId)) return "gone";
+      onAccepted?.(pending, response.version);
+      return "accepted";
+    }
     return keep(versionConflictError(response.error.currentVersion), "conflict");
   } catch (error) {
     await cloud.abandon(opened.registrationId).catch(() => {});
@@ -964,6 +980,7 @@ export async function retryPendingSync(
   deviceId?: string,
   keepAliveMs = 30_000,
   profileId?: string,
+  onAccepted?: (pending: PendingClose, version: number) => void,
 ): Promise<PendingSyncRetryResult> {
   const result: PendingSyncRetryResult = { accepted: 0, conflicts: 0, failed: 0 };
   /** Count a resave and report whether the pass should stop for transport loss. */
@@ -993,7 +1010,7 @@ export async function retryPendingSync(
     }
     if (!pending) continue;
     if (resavable) {
-      if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs))) break;
+      if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs, onAccepted))) break;
       continue;
     }
     queue.markRetrying(pending.id, accountId);
@@ -1003,7 +1020,10 @@ export async function retryPendingSync(
         payload: pending.payload,
       }));
       if (response.ok) {
-        if (queue.remove(pending.id, accountId)) result.accepted++;
+        if (queue.remove(pending.id, accountId)) {
+          onAccepted?.(pending, response.version);
+          result.accepted++;
+        }
       } else if (pending.cloudVersion !== undefined && response.error.currentVersion >= pending.cloudVersion) {
         // A live checkpoint already saved this exact session, and any newer version continues
         // from it, so Cloud lacks nothing: drop it instead of parking it as a conflict.
@@ -1014,7 +1034,7 @@ export async function retryPendingSync(
           queue.setConflictError(pending.id, accountId, LEASE_EXPIRED);
           break;
         }
-        if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs))) break;
+        if (countResave(await resaveLapsedClose(queue, cloud, pending, deviceId, keepAliveMs, onAccepted))) break;
       } else if (queue.markConflict(
         pending.id,
         accountId,

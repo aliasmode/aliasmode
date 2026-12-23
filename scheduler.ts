@@ -13,6 +13,8 @@ export interface ScheduleJob {
   useCredentials: boolean;
   /** Open the browsers hidden. */
   headless?: boolean;
+  /** Maximum browsers this schedule opens at once; omitted defaults to the runner default (or 1 when configured). */
+  concurrency?: number;
   /** Exactly one of these sets the cadence. */
   everyHours?: number;
   /** "HH:MM" in the computer's local time. */
@@ -45,9 +47,11 @@ export interface ScheduleState {
 
 /** The part of ScriptSupervisor the scheduler drives. */
 export interface ScheduleRunner {
-  start(request: { scriptId: string; profileIds: string[]; inputs: Record<string, unknown>; useCredentials: boolean; headless?: boolean }): ScriptRun;
-  settled(): Promise<void>;
-  status(): ScriptRun | null;
+  start(request: { scriptId: string; profileIds: string[]; inputs: Record<string, unknown>; useCredentials: boolean; headless?: boolean; concurrency?: number }): ScriptRun;
+  settled(id?: string): Promise<void>;
+  status(id?: string): ScriptRun | null;
+  getRun?(id: string): ScriptRun | null;
+  usesProfile?(profileId: string): boolean;
   /** The saved login values of a run's profiles; history keeps them masked. */
   secrets?(id: string): string[];
   /** Abort any run and refuse new ones. */
@@ -61,14 +65,18 @@ export interface SchedulerOptions {
   scope: () => string;
   /** Whether the profile's browser is still open; a run on open is dropped when it is not. */
   isOpen?: (profileId: string) => Promise<boolean>;
+  /** Maximum scheduled jobs or run-on-open runs launched concurrently; defaults to 4. */
+  maxConcurrentJobs?: number;
   now?: () => number;
   tickMs?: number;
   log?: (message: string) => void;
 }
 
 interface OpenItem { scope: string; profileId: string; scriptId: string; at: number }
+interface InflightJob { id: string; profileIds: Set<string>; done: Promise<void> }
 
 const HISTORY_LIMIT = 50;
+const DEFAULT_MAX_CONCURRENT_JOBS = 4;
 const DAILY_AT = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function nextAfter(job: Pick<ScheduleJob, "everyHours" | "dailyAt">, now: number): number {
@@ -80,12 +88,16 @@ function nextAfter(job: Pick<ScheduleJob, "everyHours" | "dailyAt">, now: number
   return next.getTime();
 }
 
-function jobInput(value: any): Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "everyHours" | "dailyAt" | "enabled"> {
-  const hours = value?.everyHours;
-  const daily = value?.dailyAt;
-  if (!value || typeof value.scriptId !== "string" || !value.scriptId
-    || !Array.isArray(value.profileIds) || !value.profileIds.length || !value.profileIds.every((id: unknown) => typeof id === "string" && id)
-    || !value.inputs || typeof value.inputs !== "object" || Array.isArray(value.inputs)) {
+function jobInput(value: unknown): Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "concurrency" | "everyHours" | "dailyAt" | "enabled"> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ScriptError("Choose a script, profiles, and a JSON object for inputs");
+  }
+  const raw = value as Record<string, unknown>;
+  const hours = raw.everyHours;
+  const daily = raw.dailyAt;
+  if (typeof raw.scriptId !== "string" || !raw.scriptId
+    || !Array.isArray(raw.profileIds) || !raw.profileIds.length || !raw.profileIds.every((id): id is string => typeof id === "string" && id.length > 0)
+    || !raw.inputs || typeof raw.inputs !== "object" || Array.isArray(raw.inputs)) {
     throw new ScriptError("Choose a script, profiles, and a JSON object for inputs");
   }
   if ((hours === undefined) === (daily === undefined)
@@ -93,13 +105,18 @@ function jobInput(value: any): Pick<ScheduleJob, "name" | "scriptId" | "profileI
     || (daily !== undefined && !(typeof daily === "string" && DAILY_AT.test(daily)))) {
     throw new ScriptError("Set either a positive number of hours or a daily time as HH:MM");
   }
+  const concurrency = raw.concurrency;
+  if (concurrency !== undefined && (typeof concurrency !== "number" || !Number.isSafeInteger(concurrency) || concurrency < 1)) {
+    throw new ScriptError("Parallel browsers must be a positive whole number");
+  }
   return {
-    ...(typeof value.name === "string" && value.name.trim() ? { name: value.name.trim() } : {}),
-    scriptId: value.scriptId, profileIds: [...new Set<string>(value.profileIds)], inputs: value.inputs,
-    useCredentials: value.useCredentials === true,
-    ...(value.headless === true ? { headless: true } : {}),
-    ...(hours !== undefined ? { everyHours: hours } : { dailyAt: daily }),
-    enabled: value.enabled !== false,
+    ...(typeof raw.name === "string" && raw.name.trim() ? { name: raw.name.trim() } : {}),
+    scriptId: raw.scriptId, profileIds: [...new Set<string>(raw.profileIds)], inputs: raw.inputs as Record<string, unknown>,
+    useCredentials: raw.useCredentials === true,
+    ...(raw.headless === true ? { headless: true } : {}),
+    ...(concurrency !== undefined ? { concurrency } : {}),
+    ...(typeof hours === "number" ? { everyHours: hours } : { dailyAt: daily as string }),
+    enabled: raw.enabled !== false,
   };
 }
 
@@ -111,17 +128,25 @@ function summarize(view: ScriptRun | null): { status: HistoryStatus; profiles: S
 }
 
 /**
- * Runs saved scripts on a timer and when a profile opens. Runs one at a time through the
- * ScriptSupervisor, so a manual run delays a due job. Jobs only run while the app is open.
+ * Runs saved scripts on a timer and when a profile opens. Multiple due jobs targeting different
+ * profiles run concurrently up to `maxConcurrentJobs`, while overlapping profiles wait safely.
+ * Jobs only run while the app is open.
  */
 export class Scheduler {
   private readonly directory: string;
-  private timer?: ReturnType<typeof setInterval>;
+  private readonly maxConcurrentJobs: number;
+  private timer?: NodeJS.Timeout;
   private closed = false;
-  private inflight?: Promise<void>;
+  private dispatching = false;
+  private rescanRequested = false;
+  private readonly inflight = new Map<string, InflightJob>();
   private opens: OpenItem[] = [];
   constructor(private readonly options: SchedulerOptions) {
     this.directory = join(options.root, "schedules");
+    const limit = options.maxConcurrentJobs;
+    this.maxConcurrentJobs = typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 1
+      ? limit
+      : DEFAULT_MAX_CONCURRENT_JOBS;
   }
 
   private now(): number { return (this.options.now ?? Date.now)(); }
@@ -135,9 +160,9 @@ export class Scheduler {
     this.closed = true;
     clearInterval(this.timer);
     this.timer = undefined;
-    // Abort the run first; waiting for it to end on its own could outlast the quit deadline.
+    // Abort all active runs first; waiting for them to end on their own could outlast the quit deadline.
     await this.options.runner.shutdown();
-    await this.inflight;
+    await Promise.all([...this.inflight.values()].map((entry) => entry.done));
   }
 
   private read(scope: string): ScheduleState {
@@ -205,51 +230,120 @@ export class Scheduler {
     }
   }
 
-  /** Start the next due item if the runner is free. */
+  private hasBusyProfile(profileIds: string[]): boolean {
+    for (const id of profileIds) {
+      if (this.options.runner.usesProfile?.(id)) return true;
+      for (const active of this.inflight.values()) {
+        if (active.profileIds.has(id)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Start due items whose profiles are free, up to `maxConcurrentJobs`, and wait for launched runs to settle. */
   async tick(): Promise<void> {
-    if (this.closed || this.inflight) return;
-    let scope: string;
-    try { scope = this.options.scope(); } catch { return; }
-    this.opens = this.opens.filter((item) => item.scope === scope);
-    let state: ScheduleState;
-    try { state = this.read(scope); } catch (error) {
-      this.options.log?.(`schedules unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    if (this.closed) return;
+    if (this.dispatching) {
+      this.rescanRequested = true;
       return;
     }
-    const now = this.now();
-    const due = ([
-      ...this.opens.map((item) => ({ at: item.at, open: item })),
-      ...state.jobs.filter((job) => job.enabled && job.nextRun <= now).map((job) => ({ at: job.nextRun, job })),
-    ] as { at: number; job?: ScheduleJob; open?: OpenItem }[]).sort((a, b) => a.at - b.at)[0];
-    if (!due) return;
-    const id = due.job?.id ?? `open:${due.open!.profileId}`;
-    if (due.open && this.options.isOpen && !await this.options.isOpen(due.open.profileId).catch(() => false)) {
-      this.opens = this.opens.filter((item) => item !== due.open);
-      this.record(scope, undefined, { jobId: id, at: now, status: "skipped", profiles: [], runId: "", error: "skipped: profile closed" });
-      return;
-    }
-    const request = due.job
-      ? { scriptId: due.job.scriptId, profileIds: due.job.profileIds, inputs: due.job.inputs, useCredentials: due.job.useCredentials, ...(due.job.headless ? { headless: true } : {}) }
-      : { scriptId: due.open!.scriptId, profileIds: [due.open!.profileId], inputs: {}, useCredentials: false };
-    let view: ScriptRun;
+    const launched: Promise<void>[] = [];
+    this.dispatching = true;
     try {
-      view = this.options.runner.start(request);
-    } catch (error) {
-      // A busy or paused runner retries on the next tick; anything else is a failed slot.
-      if (error instanceof ScriptError && error.status === 409) return;
-      this.opens = this.opens.filter((item) => item !== due.open);
-      if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, now) }));
-      this.record(scope, due.job, { jobId: id, at: now, status: "failed", profiles: [], runId: "", error: error instanceof Error ? error.message : String(error) });
-      return;
+      do {
+        this.rescanRequested = false;
+        if (this.closed || this.inflight.size >= this.maxConcurrentJobs) break;
+        let scope: string;
+        try { scope = this.options.scope(); } catch { break; }
+        this.opens = this.opens.filter((item) => item.scope === scope);
+        let state: ScheduleState;
+        try { state = this.read(scope); } catch (error) {
+          this.options.log?.(`schedules unreadable: ${error instanceof Error ? error.message : String(error)}`);
+          break;
+        }
+        const now = this.now();
+        const dueItems = ([
+          ...this.opens.map((item) => ({ at: item.at, open: item })),
+          ...state.jobs.filter((job) => job.enabled && job.nextRun <= now).map((job) => ({ at: job.nextRun, job })),
+        ] as { at: number; job?: ScheduleJob; open?: OpenItem }[]).sort((a, b) => a.at - b.at);
+
+        for (const due of dueItems) {
+          if (this.closed || this.inflight.size >= this.maxConcurrentJobs) break;
+          const id = due.job?.id ?? `open:${due.open!.profileId}`;
+          if (this.inflight.has(id)) continue;
+          const targetProfiles = due.job ? due.job.profileIds : [due.open!.profileId];
+          if (this.hasBusyProfile(targetProfiles)) continue;
+
+          if (due.open) {
+            if (!this.opens.includes(due.open)) continue;
+            if (this.options.isOpen && !await this.options.isOpen(due.open.profileId).catch(() => false)) {
+              this.opens = this.opens.filter((item) => item !== due.open);
+              this.record(scope, undefined, { jobId: id, at: now, status: "skipped", profiles: [], runId: "", error: "skipped: profile closed" });
+              continue;
+            }
+            // Re-check after async isOpen() in case another run claimed the profile or scheduler closed.
+            if (this.closed || this.inflight.size >= this.maxConcurrentJobs || this.inflight.has(id) || this.hasBusyProfile(targetProfiles)) {
+              continue;
+            }
+          }
+
+          const request = due.job
+            ? {
+                scriptId: due.job.scriptId,
+                profileIds: due.job.profileIds,
+                inputs: due.job.inputs,
+                useCredentials: due.job.useCredentials,
+                ...(due.job.headless ? { headless: true } : {}),
+                ...(due.job.concurrency !== undefined ? { concurrency: due.job.concurrency } : {}),
+              }
+            : { scriptId: due.open!.scriptId, profileIds: [due.open!.profileId], inputs: {}, useCredentials: false };
+
+          let view: ScriptRun;
+          try {
+            view = this.options.runner.start(request);
+          } catch (error) {
+            // A busy or paused runner retries on the next tick; anything else is a failed slot.
+            if (error instanceof ScriptError && error.status === 409) break;
+            this.opens = this.opens.filter((item) => item !== due.open);
+            if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, now) }));
+            this.record(scope, due.job, { jobId: id, at: now, status: "failed", profiles: [], runId: "", error: error instanceof Error ? error.message : String(error) });
+            continue;
+          }
+
+          this.opens = this.opens.filter((item) => item !== due.open);
+          // A missed run runs once; the next slot counts from now, so no backlog builds up.
+          if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, now) }));
+
+          const entry: InflightJob = {
+            id,
+            profileIds: new Set(targetProfiles),
+            done: Promise.resolve(),
+          };
+          entry.done = this.options.runner.settled(view.id).then(() => {
+            const runView = this.options.runner.getRun ? this.options.runner.getRun(view.id) : this.options.runner.status(view.id);
+            const { status, profiles } = summarize(runView);
+            this.record(scope, due.job, {
+              jobId: id,
+              at: this.now(),
+              status,
+              profiles: maskProfiles(profiles, this.options.runner.secrets?.(view.id) ?? []),
+              runId: view.id,
+              scriptId: request.scriptId,
+              useCredentials: request.useCredentials,
+            });
+          }).finally(() => {
+            if (this.inflight.get(id) === entry) this.inflight.delete(id);
+            // When running on the live scheduler loop, immediately wake waiting jobs as soon as a slot or profile frees.
+            if (!this.closed && this.timer) void this.tick();
+          });
+          this.inflight.set(id, entry);
+          launched.push(entry.done);
+        }
+      } while (this.rescanRequested && !this.closed);
+    } finally {
+      this.dispatching = false;
     }
-    this.opens = this.opens.filter((item) => item !== due.open);
-    // A missed run runs once; the next slot counts from now, so no backlog builds up.
-    if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, now) }));
-    this.inflight = this.options.runner.settled().then(() => {
-      const { status, profiles } = summarize(this.options.runner.status());
-      this.record(scope, due.job, { jobId: id, at: this.now(), status, profiles: maskProfiles(profiles, this.options.runner.secrets?.(view.id) ?? []), runId: view.id, scriptId: request.scriptId, useCredentials: request.useCredentials });
-    }).finally(() => { this.inflight = undefined; });
-    await this.inflight;
+    if (launched.length) await Promise.all(launched);
   }
 
   private update(scope: string, id: string, change: (job: ScheduleJob) => ScheduleJob): void {

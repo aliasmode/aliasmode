@@ -4,7 +4,8 @@ import { mkdtempSync, readdirSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProfileStore } from "./store.ts";
-import { parseExport } from "./parse.ts";
+import { buildNewProfile } from "./create.ts";
+import { parseExport, serializeAdsTxt } from "./parse.ts";
 import type { Profile } from "./types.ts";
 
 const SAMPLE = `id=k1d0cd11
@@ -689,5 +690,42 @@ test("resetIdentity clears the saved session and cookies and keeps the account f
   expect(reset).toMatchObject({ cookies: [], seeded: false, fingerprintSeed: 424242, screenWidth: 1920, screenHeight: 1080 });
   for (const key of ["hardware", "displayScale", "fpObserved", "fpExpected", "fpVerdict"]) expect(reset).not.toHaveProperty(key);
   expect(reset).toMatchObject({ name: saved.name, group: saved.group, password: saved.password, twofa: saved.twofa, proxy: saved.proxy, tags: ["t"], extensions: ["ext"] });
+  store.close();
+});
+
+test("store persists cloudVersion in roster fields and clears displayScale and identity on authoritative restores", () => {
+  const store = memStore();
+  const base = parseExport(SAMPLE).profiles[0]!;
+  store.upsertProfile({
+    ...base,
+    chromiumRuntime: "aliasmode",
+    displayScale: 1.5,
+    identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" }, mediaCatalogue: 2 },
+  });
+  store.setCloudVersion(base.id, 4);
+  expect(store.listRosterFields().get(base.id)?.cloudVersion).toBe(4);
+
+  store.setDisplayScale(base.id, undefined);
+  store.setIdentity(base.id, undefined);
+  store.setCloudVersion(base.id, 5);
+  const reloaded = store.getProfile(base.id)!;
+  expect(reloaded.displayScale).toBeUndefined();
+  expect(reloaded.identity).toBeUndefined();
+  expect(store.listRosterFields().get(base.id)?.cloudVersion).toBe(5);
+  store.close();
+});
+
+test("a note is stored, kept by other edits and removed by an empty one", () => {
+  const store = new ProfileStore(":memory:");
+  const made = buildNewProfile({ name: "Noted", notes: " Warm up\nuntil Friday " }, () => false);
+  store.upsertProfile(made);
+  expect(store.getProfile(made.id)!.notes).toBe("Warm up\nuntil Friday");
+  // The text export has one line per field.
+  expect(serializeAdsTxt([store.getProfile(made.id)!])).toContain("\nnotes=Warm up until Friday\n");
+  store.upsertProfile({ ...store.getProfile(made.id)!, name: "Renamed" });
+  expect(store.getProfile(made.id)).toMatchObject({ name: "Renamed", notes: "Warm up\nuntil Friday" });
+  store.upsertProfile({ ...store.getProfile(made.id)!, notes: "" });
+  // Kept as an empty string, so the next Cloud save removes the note there too.
+  expect(store.getProfile(made.id)!.notes).toBe("");
   store.close();
 });

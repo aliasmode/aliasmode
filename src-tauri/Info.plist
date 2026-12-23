@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- macOS asks for the app that started the browser, and refuses without these texts. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Websites that you allow in your browser profiles can use the camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites that you allow in your browser profiles can use the microphone.</string>
+</dict>
+</plist>

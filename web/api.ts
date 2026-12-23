@@ -16,11 +16,28 @@ import type {
 } from "../contracts/cloud-v1.ts";
 import type { ScriptRun } from "../scripts.ts";
 import type { ScheduleJob, ScheduleState } from "../scheduler.ts";
-import type { AgentConversation, AgentConversationSummary, AgentMessage, AgentSettingsView } from "../agent-runner.ts";
+import type {
+  AgentConversation,
+  AgentConversationSummary,
+  AgentMessage,
+  AgentSecretKind,
+  AgentSecretRequest,
+  AgentSecretSaveInput,
+  AgentSecretSummary,
+  AgentSettingsView,
+} from "../agent-runner.ts";
 import type { PythonRuntimeStatus } from "../python-runtime.ts";
 import type { ServicesResult } from "../services-directory.ts";
 import type { RuntimeDownload } from "../runtime-download.ts";
 import type { FolderInfo } from "../folders.ts";
+import type {
+  StorageInfo,
+  StorageKind,
+  StorageValidationResult,
+  StorageWarning,
+} from "../storage-location.ts";
+
+export type { StorageInfo, StorageKind, StorageValidationResult, StorageWarning };
 import {
   CLOUD_DIAGNOSTIC_TYPES,
   type CloudDiagnosticEvent,
@@ -43,6 +60,7 @@ export interface UiProfile {
   platform: string;
   /** Free-form custom tags. */
   tags: string[];
+  notes?: string;
   proxy: string | null;
   proxyError?: string;
   timezone: string;
@@ -608,6 +626,25 @@ export async function restartProfile(id: string): Promise<any> {
   const opened = await openProfile(id);
   return opened?.ok === false || opened?.warning ? opened : closed;
 }
+export interface SyncState { leader: string; followers: { id: string; missed: number; reason?: string }[] }
+
+async function synchronizer(method: "GET" | "POST" | "DELETE", body?: unknown): Promise<SyncState | null> {
+  const path = "/ui/api/synchronizer";
+  const r = await fetch(path, method === "GET" ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const value = await apiJson(r, path);
+  if (!value.ok) throw new Error(value.error);
+  return value.sync ?? null;
+}
+export const fetchSync = () => synchronizer("GET");
+export const startSync = (leader: string, followers: string[]) => synchronizer("POST", { leader, followers });
+export async function arrangeSync(body: { native: true } | { area: { left: number; top: number; width: number; height: number } }): Promise<number[]> {
+  const path = "/ui/api/synchronizer/arrange";
+  const value = await apiJson(await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), path);
+  if (!value.ok) throw new Error(value.error);
+  return value.pids ?? [];
+}
+export const stopSync = () => synchronizer("DELETE");
+
 export const raiseProfile = (id: string) => post(`/ui/api/profiles/${encodeURIComponent(id)}/raise`);
 /** Delete a profile's cookies, logins and history and give it a new fingerprint. An open profile opens again. */
 export async function newProfileIdentity(id: string): Promise<any> {
@@ -839,6 +876,7 @@ export interface NewProfileInput {
   cores?: string;
   /** Save proxy traffic: no images, no autoplay. */
   blockMedia?: boolean;
+  notes?: string;
   username?: string;
   password?: string;
   email?: string;
@@ -925,6 +963,7 @@ export interface EditProfile {
   extensions: string[];
   /** Comma-separated custom tags. */
   tags: string;
+  notes?: string;
   /** Operator-chosen "custom NO."; "" falls back to the store serial. Local mode only. */
   customNo?: string;
   /** Stored timezone; blank uses the browser default. */
@@ -983,7 +1022,7 @@ export async function updateProfile(id: string, set: Record<string, unknown>, ex
   return { ...body, status: r.status };
 }
 
-export async function refreshProfileTimezone(id: string): Promise<{ timezone: string; locale: string }> {
+export async function refreshProfileTimezone(id: string): Promise<{ timezone: string; locale: string; restartRequired?: boolean }> {
   const path = `/ui/api/profiles/${encodeURIComponent(id)}/timezone`;
   const response = await fetch(path, {
     method: "POST",
@@ -994,7 +1033,11 @@ export async function refreshProfileTimezone(id: string): Promise<{ timezone: st
   if (!response.ok || body.ok !== true || typeof body.timezone !== "string") {
     throw new Error(body.error || "timezone lookup failed");
   }
-  return { timezone: body.timezone, locale: typeof body.locale === "string" ? body.locale : "" };
+  return {
+    timezone: body.timezone,
+    locale: typeof body.locale === "string" ? body.locale : "",
+    ...(body.restartRequired ? { restartRequired: true } : {}),
+  };
 }
 
 export async function convertMobileProfile(id: string): Promise<any> {
@@ -1226,15 +1269,21 @@ export async function fetchScriptRun(): Promise<ScriptRun | null> {
   return body.run === null ? null : body.run as ScriptRun;
 }
 
+export async function fetchScriptRuns(): Promise<ScriptRun[]> {
+  const body = await scriptRequest("/ui/api/scripts/run");
+  if (Array.isArray(body.runs)) return body.runs as ScriptRun[];
+  return body.run === null ? [] : [body.run as ScriptRun];
+}
+
 export async function startScriptRun(input: { scriptId: string; profileIds: string[]; inputs: object; useCredentials: boolean; headless?: boolean; concurrency?: number }): Promise<ScriptRun> {
   return (await scriptRequest("/ui/api/scripts/run", { method: "POST", body: JSON.stringify(input) })).run as ScriptRun;
 }
 
-export async function stopScriptRun(): Promise<ScriptRun> {
-  return (await scriptRequest("/ui/api/scripts/stop", { method: "POST", body: "{}" })).run as ScriptRun;
+export async function stopScriptRun(runId?: string): Promise<ScriptRun> {
+  return (await scriptRequest("/ui/api/scripts/stop", { method: "POST", body: JSON.stringify(runId ? { runId } : {}) })).run as ScriptRun;
 }
 
-export type ScheduleJobInput = Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "everyHours" | "dailyAt" | "enabled">;
+export type ScheduleJobInput = Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "concurrency" | "everyHours" | "dailyAt" | "enabled">;
 
 export async function fetchSchedules(): Promise<ScheduleState> {
   const { ok: _ok, ...state } = await scriptRequest("/ui/api/scripts/schedules");
@@ -1281,7 +1330,16 @@ export async function fetchScriptLog(runId: string, offset: number): Promise<{ t
 }
 
 // ---- AI agent -------------------------------------------------------------------
-export type { AgentConversation, AgentConversationSummary, AgentMessage, AgentSettingsView };
+export type {
+  AgentConversation,
+  AgentConversationSummary,
+  AgentMessage,
+  AgentSecretKind,
+  AgentSecretRequest,
+  AgentSecretSaveInput,
+  AgentSecretSummary,
+  AgentSettingsView,
+};
 
 /** The desktop window sends its script capability; the dashboard in a browser (source checkout) needs none. */
 async function agentRequest(path: string, init: RequestInit = {}): Promise<any> {
@@ -1330,4 +1388,96 @@ export async function stopAgentConversation(id: string): Promise<AgentConversati
 
 export async function deleteAgentConversation(id: string): Promise<void> {
   await agentRequest(`/ui/api/agent/conversations/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+export async function fetchAgentSecrets(): Promise<AgentSecretSummary[]> {
+  return (await agentRequest("/ui/api/agent/secrets")).secrets ?? [];
+}
+
+export async function saveAgentSecret(input: AgentSecretSaveInput): Promise<AgentSecretSummary> {
+  return (await agentRequest("/ui/api/agent/secrets", { method: "POST", body: JSON.stringify(input) })).secret;
+}
+
+export async function saveAgentSecrets(secrets: AgentSecretSaveInput[]): Promise<AgentSecretSummary[]> {
+  return (await agentRequest("/ui/api/agent/secrets/batch", { method: "POST", body: JSON.stringify({ secrets }) })).secrets;
+}
+
+/** Answers the agent's request for a secret; without `secret` or `secretId` the request is skipped. */
+export async function answerAgentSecretRequest(id: string, answer: { callId: string; secret?: AgentSecretSaveInput; secretId?: string }): Promise<AgentConversation> {
+  return (await agentRequest(`/ui/api/agent/conversations/${encodeURIComponent(id)}/secret`, { method: "POST", body: JSON.stringify(answer) })).conversation;
+}
+
+export async function fetchAgentModels(input: { baseUrl: string; apiKey?: string }): Promise<string[]> {
+  return (await agentRequest("/ui/api/agent/models", { method: "POST", body: JSON.stringify(input) })).models ?? [];
+}
+
+export async function testAgentModel(input: { baseUrl: string; model: string; apiKey?: string }): Promise<void> {
+  await agentRequest("/ui/api/agent/settings/test", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function deleteAgentSecret(id: string): Promise<void> {
+  await agentRequest(`/ui/api/agent/secrets/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+}
+
+export async function fetchStorageInfo(): Promise<StorageInfo> {
+  const path = "/ui/api/storage";
+  const response = await fetch(path);
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.error || "Storage information is unavailable");
+  }
+  return body as StorageInfo;
+}
+
+export async function validateStoragePath(
+  targetPath: string,
+  kind: StorageKind,
+): Promise<StorageValidationResult> {
+  const path = "/ui/api/storage/validate";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: targetPath, kind }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true || !body.validation) {
+    throw new Error(body.error || "Could not validate storage folder");
+  }
+  return body.validation as StorageValidationResult;
+}
+
+export async function migrateStorage(input: {
+  dataDir?: string;
+  runtimesDir?: string;
+  keepBackup: boolean;
+}): Promise<{ ok: true; storage: StorageInfo; restartRequired: true }> {
+  const path = "/ui/api/storage/migrate";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.error || "Could not move storage directory");
+  }
+  return body as { ok: true; storage: StorageInfo; restartRequired: true };
+}
+
+export async function resetStorage(input?: {
+  kind?: StorageKind | "all";
+  migrate?: boolean;
+  keepBackup?: boolean;
+}): Promise<{ ok: true; storage: StorageInfo; restartRequired: true }> {
+  const path = "/ui/api/storage/reset";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input ?? { kind: "all" }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.error || "Could not reset storage directory");
+  }
+  return body as { ok: true; storage: StorageInfo; restartRequired: true };
 }

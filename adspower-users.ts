@@ -27,7 +27,9 @@ import type { Profile, ProxySpec } from "./types.ts";
 import { buildNewProfile, type NewProfileInput } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation } from "./geoip.ts";
-import { localeAfterProxyExit } from "./profile-locale.ts";
+import { editedProfileHardware } from "./fingerprint.ts";
+import { parseStrictCores, parseStrictPlatformOs, parseStrictResolution, parseStrictTimezone } from "./parse.ts";
+import { localeAfterProxyExit, normalizeProfileLocale } from "./profile-locale.ts";
 import { normalizeProxySpec, proxyIdentityKey } from "./proxy.ts";
 import { syncFirefoxTimezone } from "./firefox-config.ts";
 import { isValidProfileName } from "./profile-validation.ts";
@@ -69,13 +71,112 @@ function intParam(raw: string | null, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
-/** AdsPower account/proxy/fingerprint fields → aliasmode NewProfileInput. */
-function inputFromCreateBody(body: any): NewProfileInput {
+interface ParsedFingerprintConfig {
+  screen?: string;
+  platformOs?: string;
+  locale?: string;
+  timezone?: string;
+  cores?: number;
+  blockMedia?: boolean;
+}
+
+/** Validate and normalize AdsPower `fingerprint_config` fields. */
+function parseFingerprintConfig(raw: unknown): ParsedFingerprintConfig {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("fingerprint_config must be an object");
+  }
+  const fp = raw as Record<string, unknown>;
+  const out: ParsedFingerprintConfig = {};
+
+  if (fp.screen_resolution !== undefined && fp.screen_resolution !== null && fp.screen_resolution !== "") {
+    if (typeof fp.screen_resolution !== "string") {
+      throw new Error("fingerprint_config.screen_resolution must be a string");
+    }
+    // AdsPower screen_resolution is "1920_1080"; also accept "1920x1080" / "1920*1080".
+    const { width, height } = parseStrictResolution(fp.screen_resolution.replace(/_/g, "x"));
+    out.screen = `${width}x${height}`;
+  }
+
+  const langRaw = fp.language !== undefined ? fp.language : fp.locale;
+  if (langRaw !== undefined && langRaw !== null) {
+    if (Array.isArray(langRaw)) {
+      if (langRaw.some((item) => typeof item !== "string")) {
+        throw new Error("fingerprint_config.language must be a language tag or array of language tags");
+      }
+      const first = (langRaw as string[]).map((item) => item.trim()).find((item) => item.length > 0);
+      if (first && first.toLowerCase() !== "auto") {
+        const locale = normalizeProfileLocale(first);
+        if (locale) out.locale = locale;
+      }
+    } else if (typeof langRaw === "string") {
+      const trimmed = langRaw.trim();
+      if (trimmed && trimmed.toLowerCase() !== "auto") {
+        const locale = normalizeProfileLocale(trimmed);
+        if (locale) out.locale = locale;
+      }
+    } else {
+      throw new Error("fingerprint_config.language must be a language tag or array of language tags");
+    }
+  }
+
+  if (fp.timezone !== undefined && fp.timezone !== null && fp.timezone !== "") {
+    if (typeof fp.timezone !== "string") throw new Error("invalid timezone");
+    const trimmed = fp.timezone.trim();
+    if (trimmed && trimmed.toLowerCase() !== "auto") {
+      out.timezone = parseStrictTimezone(trimmed);
+    }
+  }
+
+  const coresRaw = fp.hardware_concurrency !== undefined ? fp.hardware_concurrency : fp.cores;
+  if (coresRaw !== undefined && coresRaw !== null && coresRaw !== "") {
+    if (typeof coresRaw !== "number" && typeof coresRaw !== "string") {
+      throw new Error("invalid CPU cores: expected a whole number from 1 to 256");
+    }
+    out.cores = parseStrictCores(coresRaw);
+  }
+
+  const osRaw = fp.platform_os !== undefined ? fp.platform_os : fp.os;
+  if (osRaw !== undefined && osRaw !== null && osRaw !== "") {
+    out.platformOs = parseStrictPlatformOs(osRaw);
+  }
+
+  const blockMediaRaw = fp.block_media !== undefined ? fp.block_media : fp.blockMedia;
+  if (blockMediaRaw !== undefined) {
+    if (typeof blockMediaRaw !== "boolean") {
+      throw new Error("fingerprint_config.block_media must be a boolean");
+    }
+    out.blockMedia = blockMediaRaw;
+  }
+
+  return out;
+}
+
+function applyCreationFingerprint(profile: Profile, fp: ParsedFingerprintConfig): void {
+  if (fp.locale) {
+    profile.locale = fp.locale;
+    profile.localeManual = true;
+  }
+  if (fp.timezone) {
+    profile.timezone = fp.timezone;
+    profile.timezoneManual = true;
+    syncFirefoxTimezone(profile);
+  }
+  if (fp.cores !== undefined) {
+    const hardware = editedProfileHardware(profile, fp.cores);
+    if (hardware) profile.hardware = hardware;
+  }
+  if (fp.blockMedia === true) {
+    profile.blockMedia = true;
+  }
+}
+
+/** AdsPower account/proxy/fingerprint fields → aliasmode NewProfileInput + parsed fingerprint overrides. */
+function parseCreateBody(body: any): { input: NewProfileInput; fingerprint: ParsedFingerprintConfig } {
   const px = body?.user_proxy_config;
   const hasProxy = px && px.proxy_host && String(px.proxy_host).trim();
-  // AdsPower screen_resolution is "1920_1080"; aliasmode's create wants "1920x1080".
-  const screenRaw = body?.fingerprint_config?.screen_resolution;
-  return {
+  const fingerprint = parseFingerprintConfig(body?.fingerprint_config);
+  const input: NewProfileInput = {
     name: typeof body?.name === "string" ? body.name : "",
     group: normalizeGroup(body?.group_id),
     platform: typeof body?.domain_name === "string" ? body.domain_name : "",
@@ -97,12 +198,18 @@ function inputFromCreateBody(body: any): NewProfileInput {
           pass: String(px.proxy_password ?? ""),
         }
       : null,
-    screen: typeof screenRaw === "string" ? screenRaw.replace(/_/g, "x") : "",
+    screen: fingerprint.screen ?? "",
+    ...(fingerprint.platformOs ? { platformOs: fingerprint.platformOs } : {}),
+    ...(fingerprint.timezone ? { timezone: fingerprint.timezone } : {}),
+    ...(fingerprint.locale ? { locale: fingerprint.locale } : {}),
+    ...(fingerprint.cores !== undefined ? { cores: String(fingerprint.cores) } : {}),
+    ...(fingerprint.blockMedia ? { blockMedia: true } : {}),
     // AliasMode fields. This API's contract is a CDP WebSocket, so a request that names no
     // engine gets Chromium on every computer.
     engine: body?.engine || "chromium",
     ...(body?.chromium_runtime ? { chromiumRuntime: body.chromium_runtime } : {}),
   };
+  return { input, fingerprint };
 }
 
 function hasCredentialUpdate(body: any): boolean {
@@ -264,8 +371,8 @@ export async function handleUserApi(
     } catch {
       return fail("invalid JSON body");
     }
-    const input = inputFromCreateBody(body);
     try {
+      const { input, fingerprint } = parseCreateBody(body);
       if (remote && input.chromiumRuntime) throw new Error("AliasMode Chromium is unavailable in legacy Remote mode");
       if (remote) {
         // Hub owns id generation, fingerprint seed, and geoip timezone.
@@ -276,10 +383,12 @@ export async function handleUserApi(
       const profile = buildNewProfile(input, (id) => !!store.getProfile(id));
       // Match the browser clock to the proxy's geo, exactly as /ui/api create and
       // AdsPower's automatic_timezone do. Best-effort: never fail create on geoip.
-      if (profile.proxy) {
+      // Explicit timezone/language overrides win over the proxy lookup.
+      if (profile.proxy && !(fingerprint.timezone && fingerprint.locale)) {
         await attachTimezones([profile], geoipFetch, true).catch(() => {});
         syncFirefoxTimezone(profile);
       }
+      applyCreationFingerprint(profile, fingerprint);
       if (roster?.createProfile) return ok(await roster.createProfile(profile));
       store.upsertProfile(profile);
       return ok({ id: profile.id });

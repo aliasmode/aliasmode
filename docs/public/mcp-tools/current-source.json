@@ -1,6 +1,6 @@
 {
   "catalogSchemaVersion": 1,
-  "aliasModeVersion": "0.1.0-beta.77",
+  "aliasModeVersion": "0.1.0-beta.81",
   "status": "source",
   "sourceRef": "source",
   "playwrightMcpVersion": "0.0.56",
@@ -330,6 +330,10 @@
                     }
                   }
                 ]
+              },
+              "notes": {
+                "type": "string",
+                "description": "The user's note on the profile, or an empty string to remove it"
               }
             },
             "additionalProperties": false

@@ -179,6 +179,7 @@ const ALIAS_TOOLS = [
             blockMedia: { type: "boolean", description: "Block images to save proxy traffic (Firefox profiles also stop video autoplay). Takes effect at next open." },
             extensions: { type: "array", items: { type: "string" } },
             tags: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+            notes: { type: "string", description: "The user's note on the profile, or an empty string to remove it" },
           },
           additionalProperties: false,
         },
@@ -433,7 +434,14 @@ export async function createAliasModeMcp(options = {}) {
     });
   discover().catch((error) => console.error(`AliasMode MCP could not reach AliasMode: ${safeError(error)}`));
   const runtime = {
-    call: async (method, params) => (await discover()).client.call(method, params),
+    call: async (method, params) => {
+      let found = await discover();
+      if (found.client.closed) {
+        discovering = undefined;
+        found = await discover();
+      }
+      return found.client.call(method, params);
+    },
     close: async () => { await discovering?.then((found) => found.client.close(), () => {}); },
   };
   const server = new Server(

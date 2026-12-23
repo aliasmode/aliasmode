@@ -6,6 +6,8 @@ Chinese version: [简体中文](README.zh-CN.md)
 
 > **Status:** public beta for Windows, macOS, and Linux. Download the current version from [aliasmode.com/download](https://aliasmode.com/download/).
 
+**Community:** ask questions and get release news on Telegram: [English](https://t.me/aliasmode) · [中文](https://t.me/aliasmodeZH) · [Русский](https://t.me/aliasmodeRU)
+
 ## Quick facts
 
 - **Is AliasMode open source?** Yes, from engine to app. This repository is the complete desktop application — dashboard, local runtime, Local API, and MCP server — under Apache-2.0. The AliasMode Firefox antidetect engine, with every fingerprint patch, is MPL-2.0 at [aliasmode/aliasmode-firefox](https://github.com/aliasmode/aliasmode-firefox). AliasMode Cloud is an optional hosted sync service.
@@ -141,6 +143,8 @@ On macOS the helper is `/Applications/AliasMode.app/Contents/MacOS/aliasmode-mcp
 Setup configures Claude Code, Codex, OpenClaw, and Hermes when installed. Its JSON result also includes generic stdio MCP configuration. Restart an active agent harness after setup so it loads the new server.
 
 Agents can create profiles, open several headful or headless browsers, select one browser, and use the full pinned Playwright MCP tool set. AliasMode remains responsible for browser processes, profile locks, Cloud sessions, capture, and safe close. Local mode needs no account and does not contact AliasMode Cloud.
+
+An agent skill covering AliasMode's MCP tools, JSON CLI, Local API, and Script Library workflows is included at [skills/aliasmode/SKILL.md](skills/aliasmode/SKILL.md).
 
 Cloud mode can also expose one specific Windows installation to a remote Streamable HTTP MCP client. Keep AliasMode open on that Windows device. Open **Account & Settings → Remote MCP** and copy its pinned server URL. Claude.ai and ChatGPT connect through AliasMode sign-in and OAuth. Claude Code and other bearer-capable clients can also use the displayed access key in a secret header. See the [Claude and ChatGPT connector guide](https://aliasmode.com/docs/connectors/) for the complete setup and Playwright workflow.
 

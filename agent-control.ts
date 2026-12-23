@@ -83,6 +83,7 @@ type SafeProfile = {
   group: string;
   platform: string;
   tags: string[];
+  notes?: string;
   /** "host:port" only, never the user or password. */
   proxy?: string | null;
   running: boolean;
@@ -276,13 +277,21 @@ export class AgentControlSession {
           inputs: params.inputs === undefined ? {} : object(params.inputs),
           useCredentials: params.useCredentials === undefined ? false : params.useCredentials as boolean,
           ...(params.headless === undefined ? {} : { headless: params.headless as boolean }),
+          ...(params.concurrency === undefined ? {} : { concurrency: Number(params.concurrency) }),
         }) };
-      case "scripts.status":
-        return { run: this.maskedRun(this.scriptTools().runner.status()) };
+      case "scripts.status": {
+        const runId = typeof params.runId === "string" ? params.runId : undefined;
+        return {
+          run: this.maskedRun(this.scriptTools().runner.status(runId)),
+          runs: this.scriptTools().runner.listRuns().map((r) => this.maskedRun(r)!),
+        };
+      }
       case "scripts.log":
         return this.scriptLog(stringParam(params, "runId"), params.offset === undefined ? 0 : Number(params.offset));
-      case "scripts.stop":
-        return { run: this.maskedRun(await this.scriptTools().runner.stop()) };
+      case "scripts.stop": {
+        const runId = typeof params.runId === "string" ? params.runId : undefined;
+        return { run: this.maskedRun(await this.scriptTools().runner.stop(runId)) };
+      }
       case "scripts.onOpen":
         return await this.setScriptOnOpen(params);
       case "schedules.list": {
@@ -345,7 +354,7 @@ export class AgentControlSession {
   private scriptLog(runId: string, offset: number) {
     const { runner } = this.scriptTools();
     // Read before the log, so output written after this check is never taken for the end.
-    const finished = runner.status()?.status === "finished";
+    const finished = runner.getRun(runId)?.status === "finished";
     const secrets = this.secrets(runId);
     const longest = Math.max(0, ...secrets.map((secret) => Buffer.byteLength(secret)));
     // An offset inside a saved value moves back to the value's start, so no part of it is returned.
@@ -456,7 +465,7 @@ export class AgentControlSession {
       set.proxy = proxy ? proxyLegacyString(proxy) : "";
       if (proxy) set.proxyType = proxy.type;
     }
-    const stringFields = ["name", "group", "platform", "username", "password", "email", "emailPassword", "twofa", "proxy", "proxyType", "resolution"];
+    const stringFields = ["name", "group", "platform", "username", "password", "email", "emailPassword", "twofa", "proxy", "proxyType", "resolution", "notes"];
     if (!Object.keys(set).length) throw agentError("invalid_request", "set must contain an editable field");
     for (const [field, value] of Object.entries(set)) {
       const valid = stringFields.includes(field) ? typeof value === "string"
@@ -523,6 +532,7 @@ export class AgentControlSession {
           group: profile.group,
           platform: profile.platform ?? "",
           tags: profile.tags,
+          ...(profile.notes ? { notes: profile.notes } : {}),
           proxy: profile.proxy,
           expectedVersion: profile.version,
           permission: profile.permission,
@@ -554,6 +564,7 @@ export class AgentControlSession {
         group: profile.group,
         platform: profile.platform ?? "",
         tags: profile.tags ?? [],
+        ...(profile.notes ? { notes: profile.notes } : {}),
         proxy: profile.proxy ? proxyHostPort(profile.proxy) : null,
         running: !!launch,
         ...(launch ? { ...(isFirefoxEngine(launch) ? firefoxPublicFields() : { debugPort: launch.debugPort }), headless: launch.headless } : {}),

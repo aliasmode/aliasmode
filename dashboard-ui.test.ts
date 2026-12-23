@@ -55,7 +55,7 @@ test("dashboard shows curated desktop update notes and live progress", () => {
   expect(app).toContain("desktopUpdateCheckStarted.current = true");
   expect(app).toContain("AliasMode checks for updates when it starts.");
   expect(app).toContain('className="update-highlights"');
-  expect(app).toContain('<summary>What’s new in {version}</summary>');
+  expect(app).toContain('<summary>{t("What’s new in {version}", { version })}</summary>');
   expect(app).toContain('<progress max={100} value={percent ?? undefined}');
   expect(app).toContain("Preparing update…");
   expect(app).toContain("Downloading update…");
@@ -77,7 +77,10 @@ test("dashboard shows curated desktop update notes and live progress", () => {
 test("dashboard shows the durable result in its banner and Updates panel", () => {
   expect(app).toContain('parseDesktopUpdateResult');
   expect(app).toContain('invoke("last_update_result")');
-  expect(app).toContain('setDesktopUpdateResult(parseDesktopUpdateResult(value))');
+  expect(app).toContain('const result = parseDesktopUpdateResult(value);');
+  expect(app).toContain('setDesktopUpdateResult(result);');
+  // The shell returns the last result at every start; a success banner shows at its version's first start only.
+  expect(app).toContain('setDesktopUpdateResultDismissed(updateSuccessAlreadyShown(result, readPref(UPDATE_SUCCESS_SHOWN_KEY)));');
   expect(app).toContain('className={`update-banner update-result ${desktopUpdateResultSummary.tone}`}');
   expect(app).toContain('aria-label={t("Dismiss last update result")}');
   expect(app).toContain('className={`update-last-result ${desktopUpdateResultSummary.tone}`}');
@@ -108,11 +111,11 @@ test("dashboard contains long roster labels inside the window", () => {
   // Every truncatable cell carries its full value as a title, so hovering shows
   // what the ellipsis hid.
   expect(app).toContain('title={`${p.name}\\n${p.id}`}');
-  expect(app).toContain('title={p.tags?.length ? p.tags.join(", ") : "No tags"}');
-  expect(app).toContain('title={p.proxyError || p.proxy || "no proxy"}');
+  expect(app).toContain('title={p.tags?.length ? p.tags.join(", ") : t("No tags")}');
+  expect(app).toContain('title={p.proxyError || p.proxy || t("No proxy")}');
   // Fixed layout plus per-column clipping keeps a long value inside its cell.
   expect(styles).toContain("table-layout: fixed");
-  expect(styles).toContain("td.col-no, td.col-name, td.col-group, td.col-tags, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }");
+  expect(styles).toContain("td.col-no, td.col-name, td.col-group, td.col-tags, td.col-notes, td.col-proxy { overflow: hidden; text-overflow: ellipsis; }");
 });
 
 test("Account settings offers fenced Cloud sign-out and clears account state", () => {
@@ -376,7 +379,7 @@ test("running profile rows expose Bring to front in Local and Cloud mode", () =>
   expect(app).toContain('onClick={() => act(p.id, bringToFront)}');
   // The running-row branch must stay mode-agnostic: raising a window is a local
   // action on a browser this machine already opened, in Cloud mode too.
-  const bringToFrontButton = app.slice(app.indexOf("{p.running && (\n                          <button\n                            className=\"iconbtn tip\"\n                            data-tip={t(\"Bring to front\")}"), app.indexOf('{(canManageCloudFolders && isCloudMode'));
+  const bringToFrontButton = app.slice(app.indexOf("{p.running ? (\n                          <button\n                            className=\"iconbtn tip\"\n                            data-tip={t(\"Bring to front\")}"), app.indexOf('{(canManageCloudFolders && isCloudMode'));
   expect(bringToFrontButton).toContain("Bring to front");
   expect(bringToFrontButton).not.toContain("isCloudMode");
 });
@@ -388,9 +391,7 @@ test("every editable row and the selection bar can add cookies; closed profiles 
   expect(app).toContain("onClick={() => openCookie([p])}");
   expect(app).toContain("openCookie(profiles.filter((profile) => selected.has(profile.id)))");
   // The row button is not limited to running browsers.
-  const runningBranch = app.slice(app.indexOf("{p.running ? ("), app.indexOf(") : p.mobilePersona ? ("));
-  expect(runningBranch).not.toContain("openCookie");
-  expect(app.indexOf("onClick={() => openCookie([p])}")).toBeLessThan(app.indexOf("{p.running ? ("));
+  expect(app.indexOf("onClick={() => openCookie([p])}")).toBeLessThan(app.indexOf("{p.running ? openCloseButton(p) : p.mobilePersona ? ("));
 
   expect(app).toContain('aria-labelledby="add-cookie-title"');
   expect(app).toContain('<span>{t("Paste cookies (JSON export or cookies.txt)")}</span>');
@@ -565,7 +566,7 @@ test("the roster is sortable, pageable and its columns are selectable", () => {
   expect(app).toContain('aria-label={t("Choose visible columns")}');
   expect(app).toContain('aria-label={t("Rows per page")}');
   expect(app).toContain("const PAGE_SIZES = [25, 50, 100, 200];");
-  expect(app).toContain('const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags"];');
+  expect(app).toContain('const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags", "notes"];');
   // Layout preferences are a convenience; disabled storage must not break the roster.
   expect(app).toContain("catch { return new Set(DEFAULT_HIDDEN_COLUMNS); }");
   expect(app).toContain("catch { /* private mode / disabled storage */ }");
@@ -719,7 +720,7 @@ test("export progress banner renders counts, the build phase, and disables compe
   expect(app).toContain('const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);');
   expect(app).toContain('exportProgress.completed >= exportProgress.total');
   expect(app).toContain('"Building export file…"');
-  expect(app).toContain("`Preparing export: ${exportProgress.completed.toLocaleString()} / ${exportProgress.total.toLocaleString()} profiles`");
+  expect(app).toContain('t("Preparing export: {completed} / {total} profiles", { completed: exportProgress.completed.toLocaleString(), total: exportProgress.total.toLocaleString() })');
   expect(app).toContain('disabled={!selected.size || !!exportProgress}'); // export menu + file-update dialog
   // Export formats live in the selection bar's More menu and stay disabled while an export runs.
   expect(app).toContain('disabled={!selected.size || !!exportProgress} onClick={() => { setExportOpen(false); exportSelected("csv"); }}');
@@ -730,7 +731,7 @@ test("header controls stay reachable and dismissable", () => {
   expect(app).toContain('document.addEventListener("mousedown", onDown);');
   expect(app).toContain('if (event.key === "Escape") onClose.current();');
   expect(app).toContain('aria-label={t("Refresh profiles")}');
-  expect(app).toContain('aria-label="Automation node freshness"');
+  expect(app).toContain('aria-label={t("Automation node freshness")}');
   expect(app).toContain('aria-label={t("Open Account and Settings")}');
 });
 
@@ -795,8 +796,9 @@ test("a running row with saved proxy or fingerprint changes offers a restart", (
   expect(app).toContain('{t("Applies at next start")}');
   expect(app).toContain("onClick={() => act(p.id, restartProfile)}");
   expect(app).toContain("if (r.restartRequired) flash(");
-  // The restart is the status chip on its own line in the name cell, so the row actions keep their width.
+  // The restart is a one-line status chip in place of the profile ID, so the row keeps its height and its actions their width.
   expect(app).toContain('className="status-chip warn tip"');
+  expect(styles).toMatch(/\.status-chip > span \{ overflow: hidden; text-overflow: ellipsis; \}/);
   expect(app).not.toContain('{t("Restart now")}');
 });
 
@@ -861,20 +863,38 @@ test("the roster keeps only the columns that matter and stays compact", () => {
     expect(app).not.toContain(`key: "${key}"`);
   }
   expect(app).toContain('{ key: "proxy", label: "Proxy", sort: true, width: 160 }');
-  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 190 }');
+  expect(app).toContain('{ key: "action", label: "Action", sort: false, width: 208 }');
   expect(app).not.toContain("healthFilter");
 });
 
 test("every row action sits beside Open in the Action cell — nothing hides on hover", () => {
   expect(app).toContain('<span className="rowactions">');
-  expect(app).toContain('aria-label={`Open ${p.name}`}');
-  expect(app).toContain('aria-label={`Close ${p.name}`}');
-  expect(app).toContain('aria-label={`Edit ${p.name}`}');
+  expect(app).toContain('aria-label={t("Open {name}", { name: p.name })}');
+  expect(app).toContain('aria-label={t("Close {name}", { name: p.name })}');
+  expect(app).toContain('aria-label={t("Edit {name}", { name: p.name })}');
   expect(app).toContain('aria-label={t("Copy current 2FA code")}');
   // The hover-revealed overlay is gone: it overlapped the profile name.
   expect(app).not.toContain("rowquick");
   expect(styles).not.toContain(".rowquick");
   expect(styles).toContain(".rowactions { display: inline-flex; align-items: center; justify-content: flex-end;");
+});
+
+test("a row's buttons keep their places while its browser opens and closes", () => {
+  // Closed: an empty place stands where Bring to front shows; Open and Close have one width.
+  expect(app).toContain(') : <span className="iconslot" aria-hidden="true" />}');
+  expect(styles).toContain(".rowactions .iconslot { width: 24px; flex: none; }");
+  expect(styles).toContain(".rowactions .btn.verb { width: 92px; overflow: hidden; }");
+  // A message floats over the page instead of pushing the list down.
+  expect(app).toContain('<div className="error floating" role="alert">');
+  expect(styles).toMatch(/\.error\.floating \{\s+position: fixed;/);
+});
+
+test("a row shows what it does now: a close is not 'Opening…', and Close works during an open", () => {
+  const button = app.slice(app.indexOf("const openCloseButton = "), app.indexOf('title={p.lockedBy ? t("Open — session writer'));
+  expect(button.indexOf('t("Closing…")')).toBeLessThan(button.indexOf("if (p.running)"));
+  expect(button).toContain('disabled={kind === "working"} onClick={() => act(p.id, closeProfile, "closing")}');
+  // In a batch each row is ready again when its own browser is.
+  expect(app).toContain("settled.push(load().finally(() => endRow(id, actions.get(id)!)));");
 });
 
 test("the Action column stays reachable while the roster scrolls sideways", () => {
@@ -920,7 +940,7 @@ test("import offers one source at a time and counts what was pasted", () => {
   expect(app).toContain('t("1 record detected — each one starts with its own id= line.")');
   expect(app).toContain('t("{count} records detected — each one starts with its own id= line.", { count: pastedRecordCount })');
   // Chosen files are individually removable rather than a comma-joined string.
-  expect(app).toContain('aria-label={`Remove ${file.name}`}');
+  expect(app).toContain('aria-label={t("Remove {name}", { name: file.name })}');
   expect(app).toContain(">{t(\"Clear all\")}</button>");
   expect(styles).toContain(".filechip");
   expect(styles).toContain(".segmented");
@@ -1163,3 +1183,13 @@ test("a full proxy string pasted into Host, Port or User fills every proxy field
   expect(app).toContain("parsePastedProxy(pasted,");
   expect(app).not.toMatch(/value=\{form\.pass\}[^>]*onPaste=\{onProxyFieldPaste\}/);
 });
+
+test("Create and Save check a new proxy first, and stop with a type hint when it does not connect", () => {
+  // A proxy that does not connect would leave the profile on this computer's timezone and language.
+  expect(app.match(/const verdict = await proxyPreflight\(/g)?.length).toBe(2);
+  expect(app).toContain("if (!verdict.ok) { setCreateProxyHint(verdict); return; }");
+  expect(app).toContain("if (!verdict.ok) { setEditProxyHint(verdict); return; }");
+  expect(app).toContain("onSaveAnyway={() => void submitCreate(true)}");
+  expect(app).toContain("onSaveAnyway={() => void saveEdit(true)}");
+});
+

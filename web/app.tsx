@@ -1,5 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
-import { type CSSProperties, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Bun 1.2.21 bundles a named `Fragment` import next to `<>` into an undefined `FragmentN` (blank page in
+// the installed app), so the keyed fragment uses another name.
+import { type CSSProperties, Fragment as KeyedFragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import "./proxies.css";
@@ -8,7 +10,7 @@ import "./agent.css";
 import "./support.css";
 import "./community.css";
 import { AgentHost } from "./agent.tsx";
-import { TelegramPrompt, useTelegramPrompt } from "./community.tsx";
+import { TelegramPrompt, telegramGroup, useTelegramPrompt } from "./community.tsx";
 import { HeartIcon, SupportPanel, SupportPromptCard, SupporterBadge, DEFAULT_SUPPORT_CENTS, isActiveSupporter, supportBonusCents, supporterOf, tiersOf, useSupportPrompt, useSupportStatus, type SupportSource } from "./support.tsx";
 import { ProxiesPage, proxyProblemCount, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
 import type { ProxyHealth, SavedProxyView } from "../proxy-tools-types.ts";
@@ -18,7 +20,20 @@ import { CartIcon, ProxyProviderOffer, ProxyStoreContext, proxyOfferUrl, type Pr
 import { ReplacementBuy, StorePage, useCloudStore } from "./store.tsx";
 import { trackStoreEvent, useStoreEvents } from "./store-events.ts";
 import { TrashPage } from "./trash.tsx";
-import { parsePastedProxy } from "./proxy-input.ts";
+import {
+  buildBatchProfileInputs,
+  formatProxyDisplay,
+  formatProxyLegacy,
+  parsePastedProxy,
+  parseProxyList,
+  proxyPreflight,
+  proxyTypeLabel,
+  withProxyType,
+  type ParsedProxyInput,
+  type ParsedProxyType,
+  type ProxyKind,
+  type ProxyPreflight,
+} from "./proxy-input.ts";
 import { RunOnOpenField, ScriptRunPanel, ScriptsPage } from "./scripts.tsx";
 import { I18nProvider, availableLanguages, languageNativeName, useTranslation } from "./i18n.tsx";
 import { ConfirmProvider, useConfirm } from "./confirm.tsx";
@@ -29,6 +44,8 @@ import { THEME_KEY, readThemeChoice, themeCookie, type ThemeChoice } from "./the
 import {
   describeDesktopUpdateResult,
   parseDesktopUpdateResult,
+  UPDATE_SUCCESS_SHOWN_KEY,
+  updateSuccessAlreadyShown,
   type DesktopUpdateResult,
 } from "./desktop-update-result.ts";
 import {
@@ -73,6 +90,12 @@ import {
   fetchHealth,
   fetchDiskSpace,
   type DiskSpace,
+  fetchStorageInfo,
+  validateStoragePath,
+  migrateStorage,
+  resetStorage,
+  type StorageInfo,
+  type StorageValidationResult,
   fetchLogs,
   fetchDiagnose,
   checkProxy,
@@ -86,6 +109,11 @@ import {
   closeProfile,
   restartProfile,
   raiseProfile,
+  fetchSync,
+  startSync,
+  stopSync,
+  arrangeSync,
+  type SyncState,
   checkFingerprint,
   restoreParkedSession,
   newProfileIdentity,
@@ -208,10 +236,14 @@ const COLUMNS = [
   { key: "group", label: "Group", sort: true, width: 168 },
   { key: "platform", label: "Platform", sort: true, width: 128 },
   { key: "tags", label: "Tags", sort: false, width: 140 },
+  { key: "notes", label: "Notes", sort: false, width: 200 },
   { key: "proxy", label: "Proxy", sort: true, width: 160 },
   /* Edit, 2FA, Bring to front and a fixed "…" menu sit beside Open/Close — no hover reveal. */
-  { key: "action", label: "Action", sort: false, width: 190 },
+  { key: "action", label: "Action", sort: false, width: 208 },
 ] as const;
+
+/** "working" covers every row action other than an open or a close. */
+type RowAction = { kind: "opening" | "closing" | "working" };
 
 /** Width of the always-present select-all checkbox column. */
 const CHECKBOX_COLUMN_WIDTH = 44;
@@ -258,8 +290,9 @@ function readRailForced(): boolean {
 const HIDDEN_COLUMNS_KEY = "aliasmode.roster.hiddenColumns";
 const PAGE_SIZE_KEY = "aliasmode.roster.pageSize";
 
-/** Tags are off until an operator asks for them — most rosters do not use them. */
-const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags"];
+/** Off until an operator asks for them: most rosters use no tags, and a note also shows as an icon beside the name. */
+const NOTES_COLUMN_KNOWN = "knows:notes";
+const DEFAULT_HIDDEN_COLUMNS: ColumnKey[] = ["tags", "notes"];
 
 /** Roster layout preferences are a convenience: a hostile/empty store must not break the view. */
 function readHiddenColumns(): Set<ColumnKey> {
@@ -268,7 +301,10 @@ function readHiddenColumns(): Set<ColumnKey> {
     if (stored === null) return new Set(DEFAULT_HIDDEN_COLUMNS);
     const raw = JSON.parse(stored);
     const known = new Set(COLUMNS.map((column) => column.key as string));
-    return new Set((Array.isArray(raw) ? raw : []).filter((key) => known.has(key)) as ColumnKey[]);
+    const hidden = new Set((Array.isArray(raw) ? raw : []).filter((key) => known.has(key)) as ColumnKey[]);
+    // A choice saved before the Notes column existed does not name it.
+    if (Array.isArray(raw) && !raw.includes(NOTES_COLUMN_KNOWN)) hidden.add("notes");
+    return hidden;
   } catch { return new Set(DEFAULT_HIDDEN_COLUMNS); }
 }
 
@@ -396,6 +432,7 @@ const ICONS = {
   play: <path d="M7 4.5l12 7.5-12 7.5z" />,
   power: <><path d="M12 3v9" /><path d="M6.5 6.5a8 8 0 1011 0" /></>,
   trash: <><path d="M4 7h16M10 7V5a1 1 0 011-1h2a1 1 0 011 1v2" /><path d="M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12" /></>,
+  note: <><path d="M5 4h14v10l-6 6H5z" /><path d="M13 20v-6h6M8.5 8.5h7M8.5 12H12" /></>,
   edit: <><path d="M4 20h4L20 8a2.8 2.8 0 10-4-4L4 16z" /><path d="M14 6l4 4" /></>,
   move: <><path d="M4 20h13a3 3 0 003-3v-6a2 2 0 00-2-2h-7.5a2 2 0 01-1.6-.8L7.6 5.8A2 2 0 006 5H4a2 2 0 00-2 2v11a2 2 0 002 2z" /><path d="M9 14h6M13 11.5l2.5 2.5L13 16.5" /></>,
   raise: <><rect x="8" y="3" width="13" height="13" rx="2" /><path d="M16 16v3a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2h3" /></>,
@@ -413,6 +450,7 @@ const ICONS = {
   hash: <path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16" />,
   window: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18" /></>,
   file: <><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /></>,
+  sync: <><rect x="3" y="4" width="11" height="9" rx="1.5" /><path d="M17 8h2.5A1.5 1.5 0 0121 9.5v8a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 019 17.5V16" /></>,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 012-2h8" /></>,
   filter: <path d="M4 5h16l-6 7v6l-4 2v-8z" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
@@ -506,12 +544,13 @@ function displayNo(profile: UiProfile, fallbackIndex: number): { value: string; 
  * against — "unknown" must not look like "verified".
  */
 function FingerprintBadge({ p }: { p: UiProfile }) {
+  const { t } = useTranslation();
   const v = p.fpVerdict;
   if (!v) return null;
   if (v.verdict === "match") {
     return (
-      <span className="fpbadge ok" title={`Fingerprint verified against the import${p.fpCapturedAt ? ` — measured ${p.fpCapturedAt}` : ""}`}>
-        verified
+      <span className="fpbadge ok" title={`${t("Fingerprint verified against the import")}${p.fpCapturedAt ? ` — ${p.fpCapturedAt}` : ""}`}>
+        {t("verified")}
       </span>
     );
   }
@@ -519,28 +558,30 @@ function FingerprintBadge({ p }: { p: UiProfile }) {
     .map((d) => `${d.field}: ${d.expected || "(none)"} → ${d.observed || "(none)"}`)
     .join("; ");
   return (
-    <span className="fpbadge warn" title={`This browser no longer matches the imported fingerprint — ${detail}`}>
-      identity changed
+    <span className="fpbadge warn" title={`${t("This browser no longer matches the imported fingerprint")} — ${detail}`}>
+      {t("identity changed")}
     </span>
   );
 }
 
 function StatusDot({ running }: { running: boolean }) {
-  return <span className={`dot ${running ? "on" : ""}`} title={running ? "running" : "stopped"} />;
+  const { t } = useTranslation();
+  return <span className={`dot ${running ? "on" : ""}`} title={running ? t("running") : t("stopped")} />;
 }
 
 function HealthSources({ sources }: { sources: HealthSource[] }) {
-  if (sources.length === 0) return <div className="health-sources none">No health nodes</div>;
+  const { t } = useTranslation();
+  if (sources.length === 0) return <div className="health-sources none">{t("No health nodes")}</div>;
   return (
-    <div className="health-sources" aria-label="Automation node freshness">
+    <div className="health-sources" aria-label={t("Automation node freshness")}>
       {sources.map((source) => (
         <span
           key={source.sourceId}
           className={`health-source${source.stale ? " stale" : ""}`}
-          title={`Last snapshot ${new Date(source.lastSnapshotAt).toLocaleString()}`}
+          title={t("Last snapshot {time}", { time: new Date(source.lastSnapshotAt).toLocaleString() })}
         >
           <Icon name="activity" className="sm" />
-          {source.sourceId} · {source.stale ? "stale" : "fresh"} · {new Date(source.lastSnapshotAt).toLocaleTimeString()}
+          {source.sourceId} · {source.stale ? t("stale") : t("fresh")} · {new Date(source.lastSnapshotAt).toLocaleTimeString()}
         </span>
       ))}
     </div>
@@ -672,7 +713,7 @@ function GroupPicker({ value, onChange, groups, allowCreate = true }: { value: s
   if (creating) {
     return (
       <div className="grouppick">
-        <input autoFocus placeholder="new group name" value={value} onChange={(e) => onChange(e.target.value)} />
+        <input autoFocus placeholder={t("new group name")} value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" className="btn gp-back tip" data-tip={t("Pick an existing group")} title={t("Pick an existing group")} onClick={() => { setCreating(false); onChange(""); }}><Icon name="chevronLeft" /></button>
       </div>
     );
@@ -725,25 +766,76 @@ function ModeSwitchConfirmation({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation();
   const toLocal = mode === "local";
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal mode-confirm" role="dialog" aria-modal="true" aria-labelledby="mode-confirm-title" onClick={(event) => event.stopPropagation()}>
-        <div className="modal-head" id="mode-confirm-title">Switch to {toLocal ? "Local" : "Cloud"}?</div>
+        <div className="modal-head" id="mode-confirm-title">{toLocal ? t("Switch to Local?") : t("Switch to Cloud?")}</div>
         <div className="modal-body">
           <p>
             {toLocal
-              ? "Cloud profiles will not appear until you switch back. Local mode does not contact AliasMode Cloud."
-              : "Your Local profiles stay on this computer. AliasMode does not upload them to Cloud automatically."}
+              ? t("Cloud profiles will not appear until you switch back. Local mode does not contact AliasMode Cloud.")
+              : t("Your Local profiles stay on this computer. AliasMode does not upload them to Cloud automatically.")}
           </p>
-          <p className="hint">AliasMode saves and closes active browsers, then restarts automatically.</p>
+          <p className="hint">{t("AliasMode saves and closes active browsers, then restarts automatically.")}</p>
           {error && <div className="modal-err" role="alert">{error}</div>}
         </div>
         <div className="modal-foot">
-          <button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button className="btn ghost" type="button" disabled={busy} onClick={onCancel}>{t("Cancel")}</button>
           <button className="btn primary" type="button" disabled={busy} onClick={onConfirm}>
-            {busy ? "Switching…" : `Switch to ${toLocal ? "Local" : "Cloud"}`}
+            {busy ? t("Switching…") : toLocal ? t("Switch to Local") : t("Switch to Cloud")}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// On Windows the app places the windows itself, Firefox included and at any display scale.
+async function arrangeWindows() {
+  const invoke = /Windows/.test(navigator.userAgent) ? desktopInvoke() : undefined;
+  if (invoke) return void await invoke("tile_windows", { pids: await arrangeSync({ native: true }) });
+  const { availWidth, availHeight, availLeft = 0, availTop = 0 } = window.screen as Screen & { availLeft?: number; availTop?: number };
+  await arrangeSync({ area: { left: availLeft, top: availTop, width: availWidth, height: availHeight } });
+}
+
+function SyncDialog({ profiles, onClose, onStarted }: { profiles: UiProfile[]; onClose: () => void; onStarted: (sync: SyncState | null) => void }) {
+  const { t } = useTranslation();
+  const [leader, setLeader] = useState(profiles[0]?.id ?? "");
+  const [arrange, setArrange] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const start = async () => {
+    setBusy(true); setError("");
+    try {
+      onStarted(await startSync(leader, profiles.map((profile) => profile.id)));
+      onClose();
+      if (arrange) await arrangeWindows().catch(() => {});
+      void bringToFront(leader).catch(() => {});
+    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); setBusy(false); }
+  };
+  return (
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div className="modal mode-confirm" role="dialog" aria-modal="true" aria-labelledby="sync-title" onClick={(event) => event.stopPropagation()}>
+        <div className="modal-head" id="sync-title">{t("Synchronize profiles")}</div>
+        <div className="modal-body">
+          <p>{t("Work in the main profile. The other profiles repeat your clicks, typing, scrolling and pages.")}</p>
+          <label className="fld">{t("Main profile")}
+            <select className="select" value={leader} disabled={busy} onChange={(event) => setLeader(event.target.value)}>
+              {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name || profile.id}</option>)}
+            </select>
+          </label>
+          <label className="extchk">
+            <input type="checkbox" checked={arrange} disabled={busy} onChange={(event) => setArrange(event.target.checked)} />
+            <span>{t("Arrange windows side by side")}</span>
+          </label>
+          <p className="hint">{t("The other profiles first open the page that the main profile shows.")}</p>
+          {error && <div className="modal-err" role="alert">{error}</div>}
+        </div>
+        <div className="modal-foot">
+          <button className="btn ghost" type="button" disabled={busy} onClick={onClose}>{t("Cancel")}</button>
+          <button className="btn primary" type="button" disabled={busy || !leader} onClick={() => void start()}>{busy ? t("Starting…") : t("Start")}</button>
         </div>
       </div>
     </div>
@@ -767,6 +859,7 @@ async function copyPlainText(value: string): Promise<void> {
 }
 
 function CopyField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -787,8 +880,8 @@ function CopyField({ label, value, onChange }: { label: string; value: string; o
         <button
           type="button"
           className={`inline-action tip${copied ? " ok" : ""}`}
-          data-tip={copied ? "Copied" : `Copy ${label.toLowerCase()}`}
-          aria-label={`Copy ${label}`}
+          data-tip={copied ? t("Copied") : t("Copy {name}", { name: label })}
+          aria-label={t("Copy {name}", { name: label })}
           onClick={copy}
         >
           <Icon name={copied ? "check" : "copy"} className="sm" />
@@ -1024,7 +1117,7 @@ function FingerprintSettings({
           <input value={browserLabel(engine, chromiumRuntime)} readOnly tabIndex={-1} className="ro" />
         </label>
         <label className="fld">
-          <span>Screen</span>
+          <span>{t("Screen")}</span>
           <input value={screen} disabled={disabled} placeholder={t("Automatic · e.g. 1920x1080")} onChange={(event) => onScreenChange(event.target.value)} />
         </label>
         <label className="fld">
@@ -1228,10 +1321,11 @@ async function bringToFront(id: string) {
 }
 
 function UpdateHighlights({ version, highlights }: { version: string; highlights: string[] }) {
+  const { t } = useTranslation();
   if (highlights.length === 0) return null;
   return (
     <details className="update-highlights">
-      <summary>What’s new in {version}</summary>
+      <summary>{t("What’s new in {version}", { version })}</summary>
       <ul>{highlights.map((highlight) => <li key={highlight}>{highlight}</li>)}</ul>
     </details>
   );
@@ -1263,7 +1357,7 @@ function DesktopUpdateProgressView({ progress }: { progress: DesktopUpdateProgre
   return (
     <div className="update-progress" role="status">
       <span>{size ? `${label} ${size}` : label}</span>
-      <progress max={100} value={percent ?? undefined} aria-label="Update progress" />
+      <progress max={100} value={percent ?? undefined} aria-label={t("Update progress")} />
     </div>
   );
 }
@@ -1329,10 +1423,38 @@ async function storeDesktopCloudCredentials(
 const BLANK_FORM = {
   name: "", engine: "chromium" as "chromium" | "firefox", chromiumRuntime: "" as "" | "aliasmode", group: "", platform: "", proxyType: "http", host: "", port: "", user: "", pass: "",
   screen: "", platformOs: "", customNo: "", username: "", password: "", email: "", emailPassword: "", twofa: "",
-  timezone: "", locale: "", cores: "", blockMedia: "",
+  timezone: "", locale: "", cores: "", blockMedia: "", notes: "",
 };
 
 const BLANK_COOKIE_FORM = { name: "", value: "", domain: "", path: "/" };
+
+async function readClipboardText(): Promise<string> {
+  if (!navigator.clipboard?.readText) {
+    throw new Error("Clipboard read is unavailable here. Paste into the box instead (Ctrl+V / Cmd+V).");
+  }
+  try {
+    return await navigator.clipboard.readText();
+  } catch {
+    throw new Error("Clipboard permission denied. Allow clipboard access or paste into the box (Ctrl+V / Cmd+V).");
+  }
+}
+
+function normalizeProxyFallback(value: string | undefined): ParsedProxyType {
+  if (value === "socks5") return "socks5";
+  if (value === "https") return "https";
+  return "http";
+}
+
+function proxyAutofillSummary(
+  parsed: ParsedProxyInput,
+  t: (source: string, values?: Record<string, string | number>) => string,
+): string {
+  const type = proxyTypeLabel(parsed.type);
+  const fields = parsed.user ? (parsed.pass ? "host, port, user, pass" : "host, port, user") : "host, port";
+  return parsed.explicitType
+    ? t("{type} detected · {fields} filled", { type, fields })
+    : t("{type} · {fields} filled", { type, fields });
+}
 
 type ProxyCheckUiState = {
   checking: boolean;
@@ -1349,6 +1471,41 @@ function proxyFailureMessage(t: (s: string) => string, reason: ProxyCheckResult[
   if (reason === "unreachable") return t("Proxy server is unreachable.");
   if (reason === "proxy_bypassed") return t("Traffic did not use this proxy.");
   return t("Proxy connection failed.");
+}
+
+type ProxyTypeHintState = Extract<ProxyPreflight, { ok: false }>;
+
+/** Shown when Save stops on a proxy that did not connect; offers the other type when that one works. */
+function ProxyTypeHint({ hint, busy, onUseType, onSaveAnyway }: {
+  hint: ProxyTypeHintState;
+  busy: boolean;
+  onUseType: (type: ProxyKind, result: ProxyCheckResult) => void;
+  onSaveAnyway: () => void;
+}) {
+  const { t } = useTranslation();
+  // Save is at the foot of a long dialog: bring the reason into view.
+  const box = useRef<HTMLDivElement>(null);
+  // A block body: scrollIntoView returns a promise in current Chromium, and React would call it as the cleanup.
+  useEffect(() => { void box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [hint]);
+  const type = proxyTypeLabel(hint.type);
+  const other = hint.alternative ? proxyTypeLabel(hint.alternative.type) : hint.type === "socks5" ? "HTTP" : hint.type === "http" ? "SOCKS5" : null;
+  return (
+    <div ref={box} className="modal-err proxy-type-hint" role="alert">
+      <Icon name="alert" className="sm" />
+      <span>
+        <strong>{t("Proxy did not connect as {type}.", { type })}</strong>{" "}
+        {hint.alternative ? t("It works as {other}.", { other: other! }) : other ? t("Check the type, or try {other}.", { other }) : t("Check the proxy details.")}
+      </span>
+      <span className="proxy-type-actions">
+        {hint.alternative && (
+          <button type="button" className="btn sm primary" disabled={busy} onClick={() => onUseType(hint.alternative!.type, hint.alternative!.result)}>
+            {t("Use {type}", { type: other! })}
+          </button>
+        )}
+        <button type="button" className="btn sm" disabled={busy} onClick={onSaveAnyway}>{t("Save anyway")}</button>
+      </span>
+    </div>
+  );
 }
 
 function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: ProxyCheckUiState }) {
@@ -1380,7 +1537,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
       <>
         <div className="proxy-check-result working" role="status">
           <Icon name="check" className="sm" />
-          <span><strong>{t("Proxy is working.")}</strong>{exit && <> {exit}.</>}{result.rotating && <> Rotating exit IPs detected.</>}</span>
+          <span><strong>{t("Proxy is working.")}</strong>{exit && <> {exit}.</>}{result.rotating && <> {t("Rotating exit IPs detected.")}</>}</span>
         </div>
         <ProxyProviderOffer placement="profile-dialog" />
       </>
@@ -1391,7 +1548,7 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
       <>
         <div className="proxy-check-result unstable" role="status">
           <Icon name="warning" className="sm" />
-          <span><strong>{t("Proxy checks were mixed.")}</strong> {result.successes} of {result.attempts} succeeded.</span>
+          <span><strong>{t("Proxy checks were mixed.")}</strong> {t("{successes} of {attempts} succeeded.", { successes: result.successes, attempts: result.attempts })}</span>
         </div>
         <ProxyProviderOffer placement="profile-dialog-check-failed" replacement />
       </>
@@ -1491,6 +1648,19 @@ function App() {
   const [logDir, setLogDir] = useState<string | undefined>(undefined);
   const [diskSpace, setDiskSpace] = useState<DiskSpace | null>(null);
   const [diskWarningDismissed, setDiskWarningDismissed] = useState(false);
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+  const [storageWarningDismissed, setStorageWarningDismissed] = useState(false);
+  const [storageDataInput, setStorageDataInput] = useState("");
+  const [storageRuntimesInput, setStorageRuntimesInput] = useState("");
+  const [storageSeparateRuntimes, setStorageSeparateRuntimes] = useState(false);
+  const [storageKeepBackup, setStorageKeepBackup] = useState(true);
+  const [storageDataValidation, setStorageDataValidation] = useState<StorageValidationResult | null>(null);
+  const [storageRuntimesValidation, setStorageRuntimesValidation] = useState<StorageValidationResult | null>(null);
+  const [storageValidating, setStorageValidating] = useState(false);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [storageResetting, setStorageResetting] = useState(false);
+  const [storageErr, setStorageErr] = useState<string | null>(null);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
   const [logView, setLogView] = useState<{ file: string; content: string } | null>(null);
   const [logErr, setLogErr] = useState<string | null>(null);
   const [diag, setDiag] = useState<DiagnoseReport | null>(null);
@@ -1509,7 +1679,20 @@ function App() {
   const [railForced, setRailForced] = useState(readRailForced);
   const [tableScrolled, setTableScrolled] = useState(false);
   const [theme, setTheme] = useState<ThemeChoice>(readTheme);
-  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  /** What each row is doing now. A close that starts during an open replaces it, so only the newest action ends the state. */
+  const [busy, setBusy] = useState<Record<string, RowAction>>({});
+  const rowActions = useRef(new Map<string, RowAction>());
+  const beginRow = (id: string, kind: RowAction["kind"]): RowAction => {
+    const action = { kind };
+    rowActions.current.set(id, action);
+    setBusy((b) => ({ ...b, [id]: action }));
+    return action;
+  };
+  const endRow = (id: string, action: RowAction) => {
+    if (rowActions.current.get(id) !== action) return;
+    rowActions.current.delete(id);
+    setBusy((b) => { const n = { ...b }; delete n[id]; return n; });
+  };
   const [runtimeDownloads, setRuntimeDownloads] = useState<RuntimeDownload[]>([]);
   // Two error slots so an auto-refresh can't silently wipe why an action failed:
   // actionErr is sticky (Open/Close/move/import), connErr tracks load() only.
@@ -1535,6 +1718,7 @@ function App() {
   const [bulkPreset, setBulkPreset] = useState("");
   useEffect(() => { fetchFingerprintPresets().then(setPresets).catch(() => { /* an older server has no presets */ }); }, []);
   const [createProxyCheck, setCreateProxyCheck] = useState<ProxyCheckUiState>(EMPTY_PROXY_CHECK);
+  const [createProxyHint, setCreateProxyHint] = useState<ProxyTypeHintState | null>(null);
   const createProxyCheckGeneration = useRef(0);
   const [cookieTargets, setCookieTargets] = useState<UiProfile[] | null>(null);
   const [cookieForm, setCookieForm] = useState(BLANK_COOKIE_FORM);
@@ -1544,16 +1728,22 @@ function App() {
   const [pendingView, setPendingView] = useState<{ profile: UiProfile; cookies: Array<{ domain: string; name: string }> | null; error: string | null; busy: boolean } | null>(null);
   const [proxyPaste, setProxyPaste] = useState("");
   const [proxyPasteOk, setProxyPasteOk] = useState<string | null>(null);
+  const [proxyPasteErr, setProxyPasteErr] = useState<string | null>(null);
   // Edit modal + bulk export/update + group rename
   const [editId, setEditId] = useState<string | null>(null);
   const [editExpectedVersion, setEditExpectedVersion] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<Record<string, string>>({});
   const [editInitialFingerprint, setEditInitialFingerprint] = useState<Record<string, string>>({});
   const [editInitialProxy, setEditInitialProxy] = useState({ proxy: "", proxyType: "http" });
+  const [editProxyFields, setEditProxyFields] = useState({ host: "", port: "", user: "", pass: "" });
+  const [editProxyPaste, setEditProxyPaste] = useState("");
+  const [editProxyPasteOk, setEditProxyPasteOk] = useState<string | null>(null);
+  const [editProxyPasteErr, setEditProxyPasteErr] = useState<string | null>(null);
   const [outreachOfferDismissed, setOutreachOfferDismissed] = useState(() => {
     try { return localStorage.getItem("aliasmode.offers.xreacherDismissed") === "1"; } catch { return false; }
   });
   const [editProxyCheck, setEditProxyCheck] = useState<ProxyCheckUiState>(EMPTY_PROXY_CHECK);
+  const [editProxyHint, setEditProxyHint] = useState<ProxyTypeHintState | null>(null);
   const editProxyCheckGeneration = useRef(0);
   const [editErr, setEditErr] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
@@ -1583,6 +1773,16 @@ function App() {
   const [extBusy, setExtBusy] = useState(false);
   const [extErr, setExtErr] = useState<string | null>(null);
   const extFileRef = useRef<HTMLInputElement>(null);
+  const [sync, setSync] = useState<SyncState | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const syncing = !!sync;
+  useEffect(() => {
+    let live = true;
+    const read = () => void fetchSync().then((value) => { if (live) setSync(value); }, () => {});
+    read();
+    const timer = syncing ? setInterval(read, 2000) : undefined;
+    return () => { live = false; clearInterval(timer); };
+  }, [syncing]);
   const [bulkExt, setBulkExt] = useState(""); // extension chosen for bulk assign
   // Update-from-file modal (export → edit → re-upload, matched by id)
   const [showUpdate, setShowUpdate] = useState(false);
@@ -1612,6 +1812,18 @@ function App() {
   // After an import, offer proxies for the profiles that have none, until dismissed.
   const [showImportOffer, setShowImportOffer] = useState(false);
   const bulkFileRef = useRef<HTMLInputElement>(null);
+  // Batch create profiles from a pasted clipboard list of proxies.
+  const [showBatchProxies, setShowBatchProxies] = useState(false);
+  const [batchProxyText, setBatchProxyText] = useState("");
+  const [batchProxyDefaultType, setBatchProxyDefaultType] = useState<ProxyKind>("http");
+  const [batchProxyPrefix, setBatchProxyPrefix] = useState("Profile");
+  const [batchProxyGroup, setBatchProxyGroup] = useState("");
+  const [batchProxyEngine, setBatchProxyEngine] = useState<"chromium" | "firefox">("chromium");
+  const [batchProxyDeduplicate, setBatchProxyDeduplicate] = useState(false);
+  const [batchProxyBusy, setBatchProxyBusy] = useState(false);
+  const [batchProxyProgress, setBatchProxyProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [batchProxyErr, setBatchProxyErr] = useState<string | null>(null);
+  const [batchProxyNotice, setBatchProxyNotice] = useState<string | null>(null);
   const authGeneration = useRef(0);
   const remoteMcpInFlight = useRef<Promise<void> | null>(null);
   const remoteMcpAccountExit = useRef(false);
@@ -1642,7 +1854,8 @@ function App() {
   const [supportSource, setSupportSource] = useState<SupportSource | null>(null);
   const supportPrompt = useSupportPrompt({ eligible: isCloudMode && support.state?.available === true, supporter: isActiveSupporter(supporter) });
   // The invitation to the Telegram group, once the workspace is on screen.
-  const telegramPrompt = useTelegramPrompt(!!appMode && workspaceReady && !restartRequired && loaded);
+  const telegram = telegramGroup(language);
+  const telegramPrompt = useTelegramPrompt(!!appMode && workspaceReady && !restartRequired && loaded, telegram.key);
   const openCountedProfile = async (id: string) => {
     const result = await openProfile(id);
     if (result?.ok !== false) supportPrompt.note({ kind: "open" });
@@ -1738,6 +1951,7 @@ function App() {
       if (pendingMode) { if (!modeBusy) setPendingMode(null); return; }
       if (logView || logErr) { setLogView(null); setLogErr(null); return; }
       if (showUpdate) { setShowUpdate(false); return; }
+      if (showBatchProxies) { if (!batchProxyBusy) closeBatchProxies(); return; }
       if (showBulk) { closeBulk(); return; }
       if (pendingView) { if (!pendingView.busy) setPendingView(null); return; }
       if (cookieTargets) { if (!cookieSaving) closeCookie(); return; }
@@ -2327,6 +2541,186 @@ function App() {
       .catch(() => {});
   }, [view, settingsTab]);
 
+  const loadStorageInfo = useCallback(async () => {
+    try {
+      const info = await fetchStorageInfo();
+      setStorageInfo(info);
+      if (info.customRuntimesDir) setStorageSeparateRuntimes(true);
+    } catch {
+      // Storage info is optional in tests or legacy setups without a state root.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStorageInfo();
+  }, [loadStorageInfo]);
+
+  useEffect(() => {
+    if (view === "settings" && settingsTab === "general") {
+      void loadStorageInfo();
+    }
+  }, [view, settingsTab, loadStorageInfo]);
+
+  useEffect(() => {
+    const trimmed = storageDataInput.trim();
+    if (!trimmed) {
+      setStorageDataValidation(null);
+      return;
+    }
+    let cancelled = false;
+    setStorageValidating(true);
+    const timer = window.setTimeout(() => {
+      void validateStoragePath(trimmed, "data")
+        .then((result) => {
+          if (!cancelled) setStorageDataValidation(result);
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setStorageDataValidation({
+              ok: false,
+              normalizedPath: trimmed,
+              error: error instanceof Error ? error.message : String(error),
+              warnings: [],
+              freeBytes: null,
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setStorageValidating(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [storageDataInput]);
+
+  useEffect(() => {
+    const trimmed = storageSeparateRuntimes ? storageRuntimesInput.trim() : "";
+    if (!trimmed) {
+      setStorageRuntimesValidation(null);
+      return;
+    }
+    let cancelled = false;
+    setStorageValidating(true);
+    const timer = window.setTimeout(() => {
+      void validateStoragePath(trimmed, "runtimes")
+        .then((result) => {
+          if (!cancelled) setStorageRuntimesValidation(result);
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setStorageRuntimesValidation({
+              ok: false,
+              normalizedPath: trimmed,
+              error: error instanceof Error ? error.message : String(error),
+              warnings: [],
+              freeBytes: null,
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setStorageValidating(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [storageRuntimesInput, storageSeparateRuntimes]);
+
+  const formatStorageBytes = (bytes: number): string => {
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${bytes} B`;
+  };
+
+  const browseStorageFolder = async (kind: "data" | "runtimes") => {
+    const invoke = desktopInvoke();
+    if (!invoke) return;
+    setStorageErr(null);
+    try {
+      const current = kind === "data"
+        ? (storageDataInput.trim() || storageInfo?.activeDataDir)
+        : (storageRuntimesInput.trim() || storageInfo?.activeRuntimesDir);
+      const picked = await invoke("pick_storage_directory", {
+        initialDir: current || null,
+        title: kind === "data" ? t("Choose data folder") : t("Choose browser runtimes folder"),
+      });
+      if (typeof picked === "string" && picked.trim()) {
+        if (kind === "data") setStorageDataInput(picked);
+        else setStorageRuntimesInput(picked);
+      }
+    } catch (error) {
+      setStorageErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const applyStorageMigration = async () => {
+    const nextDataDir = storageDataInput.trim() || undefined;
+    const nextRuntimesDir = storageSeparateRuntimes && storageRuntimesInput.trim()
+      ? storageRuntimesInput.trim()
+      : undefined;
+    if (!nextDataDir && !nextRuntimesDir) return;
+    setStorageBusy(true);
+    setStorageErr(null);
+    setStorageNotice(null);
+    try {
+      const result = await migrateStorage({
+        ...(nextDataDir ? { dataDir: nextDataDir } : {}),
+        ...(nextRuntimesDir ? { runtimesDir: nextRuntimesDir } : {}),
+        keepBackup: storageKeepBackup,
+      });
+      setStorageInfo(result.storage);
+      setStorageDataInput("");
+      setStorageRuntimesInput("");
+      setStorageDataValidation(null);
+      setStorageRuntimesValidation(null);
+      setRestartRequired(true);
+      setStorageNotice(t("Storage location updated. Restart AliasMode to use the new folder."));
+      const invoke = desktopInvoke();
+      if (invoke) {
+        await invoke("restart_after_mode_change");
+      }
+    } catch (error) {
+      setStorageErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const handleResetStorage = async () => {
+    const ok = await confirm({
+      title: t("Reset to default"),
+      message: t("Reset storage location to default? AliasMode will switch back to the default folder on restart. Your custom folder will remain on disk."),
+      confirmLabel: t("Reset to default"),
+    });
+    if (!ok) return;
+    setStorageResetting(true);
+    setStorageErr(null);
+    setStorageNotice(null);
+    try {
+      const result = await resetStorage({ kind: "all" });
+      setStorageInfo(result.storage);
+      setStorageDataInput("");
+      setStorageRuntimesInput("");
+      setStorageSeparateRuntimes(false);
+      setStorageDataValidation(null);
+      setStorageRuntimesValidation(null);
+      setRestartRequired(true);
+      setStorageNotice(t("Storage location reset to default. Restart AliasMode to apply."));
+      const invoke = desktopInvoke();
+      if (invoke) {
+        await invoke("restart_after_mode_change");
+      }
+    } catch (error) {
+      setStorageErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStorageResetting(false);
+    }
+  };
+
   const changeCloseToTray = async (choice: "ask" | "tray" | "quit") => {
     const previous = closeToTray;
     setCloseToTray(choice);
@@ -2344,8 +2738,11 @@ function App() {
     void invoke("last_update_result")
       .then((value) => {
         if (!active) return;
-        setDesktopUpdateResult(parseDesktopUpdateResult(value));
-        setDesktopUpdateResultDismissed(false);
+        const result = parseDesktopUpdateResult(value);
+        setDesktopUpdateResult(result);
+        // A successful update shows at the first start of its version only (a cookie outlives restarts).
+        setDesktopUpdateResultDismissed(updateSuccessAlreadyShown(result, readPref(UPDATE_SUCCESS_SHOWN_KEY)));
+        if (result?.state === "succeeded") writePref(UPDATE_SUCCESS_SHOWN_KEY, result.version);
       })
       .catch((error) => {
         if (active) setDesktopUpdateErr(error instanceof Error ? error.message : String(error));
@@ -2487,11 +2884,13 @@ function App() {
     );
   }, [groupExtensionDefaults, groupDefaultName]);
 
+  const rowsMoving = Object.values(busy).some((action) => action.kind !== "working");
   useEffect(() => {
     if (!appMode || !workspaceReady || restartRequired) return;
-    const t = setInterval(pollRoster, REFRESH_MS);
+    // Faster while a profile opens or closes, so its row shows the new state at once.
+    const t = setInterval(pollRoster, rowsMoving ? 1000 : REFRESH_MS);
     return () => clearInterval(t);
-  }, [appMode?.mode, restartRequired, workspaceReady]);
+  }, [appMode?.mode, restartRequired, workspaceReady, rowsMoving]);
 
   // Both browsers delete saved site data when the profiles drive is almost full.
   useEffect(() => {
@@ -2590,7 +2989,8 @@ function App() {
 
   const sortField = (p: UiProfile, key: SortKey): string | number => {
     switch (key) {
-      case "no": return Number(numbering.get(p.id)?.value ?? 0);
+      // A Cloud profile this device has not stored yet has no number of its own; it waits at the end.
+      case "no": return !p.customNo && isCloudMode && p.serial == null ? Infinity : Number(numbering.get(p.id)?.value ?? 0);
       case "name": return p.name.toLowerCase();
       case "group": return p.group.toLowerCase();
       case "platform": return p.platform.toLowerCase();
@@ -2610,7 +3010,8 @@ function App() {
           !p.id.toLowerCase().includes(needle) &&
           !p.name.toLowerCase().includes(needle) &&
           !no.includes(needle) &&
-          !(p.tags ?? []).some((tag) => tag.toLowerCase().includes(needle))
+          !(p.tags ?? []).some((tag) => tag.toLowerCase().includes(needle)) &&
+          !(p.notes ?? "").toLowerCase().includes(needle)
         ) return false;
       }
       return true;
@@ -2638,6 +3039,10 @@ function App() {
     (editHasProxy && editForm.proxyType !== editInitialProxy.proxyType);
 
   const pastedRecordCount = bulkText.trim() ? countPastedRecords(bulkText) : null;
+  const batchProxyParsed = useMemo(
+    () => parseProxyList(batchProxyText, batchProxyDefaultType, { deduplicate: batchProxyDeduplicate }),
+    [batchProxyText, batchProxyDefaultType, batchProxyDeduplicate],
+  );
 
   const folderMenuRef = useDismiss<HTMLSpanElement>(folderMenu !== null, () => setFolderMenu(null));
   const helpRef = useDismiss<HTMLDivElement>(helpMenu !== null, () => setHelpMenu(null));
@@ -2652,7 +3057,7 @@ function App() {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      writeSetting(HIDDEN_COLUMNS_KEY, JSON.stringify([...next]));
+      writeSetting(HIDDEN_COLUMNS_KEY, JSON.stringify([...next, NOTES_COLUMN_KNOWN]));
       return next;
     });
   const applyPageSize = (size: number) => { setPageSize(size); writeSetting(PAGE_SIZE_KEY, String(size)); };
@@ -2711,6 +3116,9 @@ function App() {
   const selectedMovable = !isCloudMode || [...selected].every((id) => canEditGroup(profiles.find((profile) => profile.id === id)?.group ?? ""));
   // Close only makes sense when at least one selected browser is open.
   const selectedRunning = profiles.some((profile) => profile.running && selected.has(profile.id));
+  const selectedOpen = profiles.filter((profile) => profile.running && selected.has(profile.id));
+  const syncMissed = sync?.followers.filter((item) => item.missed > 0) ?? [];
+  const nameOf = (id: string) => profiles.find((profile) => profile.id === id)?.name || id;
   const editableDefaultGroups = groupExtensionDefaults.filter((item) => item.permission === "edit");
   const installedExtensionIds = new Set(extensions.map((item) => item.id));
   const storedGroupDefaultExts = groupExtensionDefaults.find((item) => item.name === groupDefaultName)?.extensions ?? [];
@@ -2815,29 +3223,63 @@ function App() {
     ? t("Browser closed, but its latest session could not be read. Cloud keeps the last saved copy, and this device saves the newer session to Cloud the next time you open the profile here.")
     : r.warning;
   const fingerprintPage = language.startsWith("ru") ? "ru" : language.startsWith("zh") ? "zh-cn" : "en";
-  const act = async (id: string, fn: (id: string) => Promise<any>) => {
+  const act = async (id: string, fn: (id: string) => Promise<any>, kind: RowAction["kind"] = "working") => {
     setActionErr(null);
-    setBusy((b) => ({ ...b, [id]: true }));
+    const action = beginRow(id, kind);
     try {
       const r = await fn(id);
       await load(); // refresh first; load() no longer clears action errors
+      if (r?.cancelled) return; // the user closed the profile while it was opening
       if (r && r.ok === false) setActionErr(r.error || "action failed");
       else if (r && r.warning) setActionErr(actionWarning(r));
     } catch (e) {
       await load().catch(() => {});
       setActionErr(String(e));
     } finally {
-      setBusy((b) => ({ ...b, [id]: false }));
+      endRow(id, action);
     }
   };
 
-  /** While a profile opens, its Open button shows the browser download it waits for. */
-  const openLabel = (profile: UiProfile) => {
-    if (!busy[profile.id]) return t("Open");
-    const waiting = profileDownloads(profile, runtimeDownloads);
-    return waiting.length > 0
-      ? t("Downloading browser… {percent}%", { percent: String(downloadPercent(waiting)) })
-      : t("Opening…");
+  /** The row's Open or Close button. It keeps one width in every state, so nothing beside it moves. */
+  const openCloseButton = (p: UiProfile) => {
+    const kind = busy[p.id]?.kind;
+    if (kind === "closing") {
+      return (
+        <button className="btn sm verb" disabled><Icon name="power" className="sm" />{t("Closing…")}</button>
+      );
+    }
+    if (p.running) {
+      // Close works during an open too: it ends that open.
+      return (
+        <button className="btn sm verb solid-danger" aria-label={t("Close {name}", { name: p.name })} disabled={kind === "working"} onClick={() => act(p.id, closeProfile, "closing")}>
+          <Icon name="power" className="sm" />{t("Close")}
+        </button>
+      );
+    }
+    if (kind === "opening") {
+      // Before the browser shows, a click cancels the open. A browser download shows its progress.
+      const waiting = profileDownloads(p, runtimeDownloads);
+      const percent = waiting.length > 0 ? String(downloadPercent(waiting)) : null;
+      return (
+        <button
+          className="btn sm verb tip"
+          data-tip={percent ? `${t("Downloading browser… {percent}%", { percent })} ${t("Click to cancel")}` : t("Click to cancel")}
+          aria-label={t("Cancel opening {profile}", { profile: p.name })}
+          onClick={() => act(p.id, closeProfile, "closing")}
+        ><Icon name={percent ? "import" : "close"} className="sm" />{percent ? `${percent}%` : t("Opening…")}</button>
+      );
+    }
+    return (
+      <button
+        className="btn sm verb primary"
+        aria-label={t("Open {name}", { name: p.name })}
+        title={p.lockedBy ? t("Open — session writer: {name}; this browser will not save its session back", { name: p.lockedBy }) : undefined}
+        disabled={kind === "working"}
+        onClick={() => act(p.id, openCountedProfile, "opening")}
+      >
+        <Icon name="play" className="sm" />{t("Open")}
+      </button>
+    );
   };
 
   /**
@@ -2990,15 +3432,128 @@ function App() {
     }
   };
 
+  // ---- Batch create profiles from a pasted list of proxies ----
+  const openBatchProxies = () => {
+    setBatchProxyText("");
+    setBatchProxyDefaultType("http");
+    setBatchProxyPrefix("Profile");
+    setBatchProxyGroup(group !== "all" && (!isCloudMode || editableGroups.includes(group)) ? group : "");
+    setBatchProxyEngine(appMode?.defaultEngine ?? "chromium");
+    setBatchProxyDeduplicate(false);
+    setBatchProxyProgress(null);
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+    setShowBatchProxies(true);
+  };
+  const closeBatchProxies = () => {
+    if (batchProxyBusy) return;
+    setShowBatchProxies(false);
+    setBatchProxyText("");
+    setBatchProxyProgress(null);
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+  };
+  const pasteBatchProxiesFromClipboard = async () => {
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+    try {
+      const text = await readClipboardText();
+      if (!text.trim()) {
+        setBatchProxyErr(t("Clipboard is empty. Copy a proxy list first."));
+        return;
+      }
+      setBatchProxyText(text);
+    } catch (error) {
+      setBatchProxyErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const submitBatchProxies = async () => {
+    const entries = batchProxyParsed.valid;
+    if (batchProxyBusy || entries.length === 0) return;
+    const rawLines = batchProxyText.split(/\r?\n/);
+    const inputs = buildBatchProfileInputs(entries, {
+      namePrefix: batchProxyPrefix,
+      group: batchProxyGroup,
+      engine: batchProxyEngine,
+      ...(batchProxyEngine === "chromium" && !appMode?.legacyRemote
+        ? { chromiumRuntime: appMode?.defaultChromiumRuntime || "cloakbrowser" }
+        : {}),
+    });
+    setBatchProxyBusy(true);
+    setBatchProxyErr(null);
+    setBatchProxyNotice(null);
+    setBatchProxyProgress({ completed: 0, total: inputs.length });
+    let completed = 0;
+    let created = 0;
+    const failures: Array<{ line: number; error: string; raw: string }> = [];
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < inputs.length) {
+        const index = cursor++;
+        const entry = entries[index]!;
+        const input = inputs[index]!;
+        try {
+          const response = await createProfile(input);
+          if (response?.ok) {
+            created++;
+          } else {
+            failures.push({
+              line: entry.line,
+              error: response?.error || t("create failed"),
+              raw: rawLines[entry.line - 1] ?? "",
+            });
+          }
+        } catch (error) {
+          failures.push({
+            line: entry.line,
+            error: error instanceof Error ? error.message : String(error),
+            raw: rawLines[entry.line - 1] ?? "",
+          });
+        } finally {
+          completed++;
+          setBatchProxyProgress({ completed, total: inputs.length });
+        }
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, inputs.length) }, worker));
+      await load();
+      if (failures.length === 0) {
+        setShowBatchProxies(false);
+        setBatchProxyText("");
+        setBatchProxyProgress(null);
+        setBatchProxyErr(null);
+        setBatchProxyNotice(null);
+        flash(t("Created {count} profile(s) from proxy list.", { count: created }));
+      } else {
+        failures.sort((a, b) => a.line - b.line);
+        const invalidRaw = batchProxyParsed.errors.map((item) => rawLines[item.line - 1] ?? "").filter((line) => line.trim());
+        const remaining = [...failures.map((item) => item.raw).filter((line) => line.trim()), ...invalidRaw];
+        setBatchProxyText(remaining.join("\n"));
+        if (created > 0) {
+          setBatchProxyNotice(t("Created {created} of {total} profile(s). Only failed lines remain below.", { created, total: inputs.length }));
+        }
+        const summary = failures.slice(0, 5).map((item) => t("Line {line}: {error}", { line: item.line, error: item.error })).join(" · ");
+        const more = failures.length > 5 ? ` (+${failures.length - 5} more)` : "";
+        setBatchProxyErr(`${summary}${more}`);
+      }
+    } finally {
+      setBatchProxyBusy(false);
+      setBatchProxyProgress(null);
+    }
+  };
+
   const resetCreateProxyCheck = () => {
     createProxyCheckGeneration.current++;
     setCreateProxyCheck(EMPTY_PROXY_CHECK);
+    setCreateProxyHint(null);
   };
   const setF = (k: keyof typeof BLANK_FORM, v: string) => {
     if (k === "proxyType" || k === "host" || k === "port" || k === "user" || k === "pass") {
       resetCreateProxyCheck();
       // A changed field is no longer the saved proxy, so that one stays saved.
       setPickedSavedProxy("");
+      setProxyPasteErr(null);
     }
     setForm((f) => ({ ...f, [k]: v }));
   };
@@ -3020,7 +3575,7 @@ function App() {
       const proxy = body.proxy;
       resetCreateProxyCheck();
       setForm((current) => ({ ...current, proxyType: proxy.type, host: proxy.host, port: String(proxy.port), user: proxy.user ?? "", pass: proxy.pass ?? "" }));
-      setProxyPaste(""); setProxyPasteOk(null); setCreateErr(null);
+      setProxyPaste(""); setProxyPasteOk(null); setProxyPasteErr(null); setCreateErr(null);
     } catch {
       setPickedSavedProxy("");
       void loadSavedProxies();
@@ -3034,6 +3589,7 @@ function App() {
     setForm({ ...BLANK_FORM, engine: appMode?.defaultEngine ?? "chromium", chromiumRuntime: appMode?.defaultChromiumRuntime ?? "", group: group !== "all" && (!isCloudMode || editableGroups.includes(group)) ? group : "", ...(defaultPreset ? presetCreateFields(defaultPreset.settings) : {}) });
     setProxyPaste("");
     setProxyPasteOk(null);
+    setProxyPasteErr(null);
     setCreateErr(null);
     // A first profile needs no proxy, so the section starts closed until profiles use one.
     setCreateProxyOpen(profiles.some((profile) => !!profile.proxy) || savedProxyCount > 0);
@@ -3047,12 +3603,14 @@ function App() {
     setForm(BLANK_FORM);
     setProxyPaste("");
     setProxyPasteOk(null);
+    setProxyPasteErr(null);
     setCreateErr(null);
   };
   const applyProxyPaste = (raw: string) => {
     try {
-      const parsed = parsePastedProxy(raw, form.proxyType === "socks5" ? "socks5" : "http");
+      const parsed = parsePastedProxy(raw, normalizeProxyFallback(form.proxyType));
       resetCreateProxyCheck();
+      setPickedSavedProxy("");
       setForm((current) => ({
         ...current,
         proxyType: parsed.type,
@@ -3062,18 +3620,33 @@ function App() {
         pass: parsed.pass,
       }));
       setProxyPaste("");
-      setProxyPasteOk(`✓ ${parsed.type.toUpperCase()} proxy fields filled`);
+      setProxyPasteOk(proxyAutofillSummary(parsed, t));
+      setProxyPasteErr(null);
       setCreateErr(null);
     } catch (error) {
       setProxyPasteOk(null);
-      setCreateErr(error instanceof Error ? error.message : String(error));
+      setProxyPasteErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const pasteProxyFromClipboard = async () => {
+    setProxyPasteOk(null);
+    setProxyPasteErr(null);
+    try {
+      const text = await readClipboardText();
+      if (!text.trim()) {
+        setProxyPasteErr(t("Clipboard is empty. Copy a proxy first."));
+        return;
+      }
+      applyProxyPaste(text);
+    } catch (error) {
+      setProxyPasteErr(error instanceof Error ? error.message : String(error));
     }
   };
   // A full proxy string pasted into Host, Port or User fills every proxy field. Anything else pastes as usual.
   const onProxyFieldPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData.getData("text");
     if (!/[:@\s]/.test(pasted.trim())) return;
-    try { parsePastedProxy(pasted, form.proxyType === "socks5" ? "socks5" : "http"); } catch { return; }
+    try { parsePastedProxy(pasted, normalizeProxyFallback(form.proxyType)); } catch { return; }
     e.preventDefault();
     applyProxyPaste(pasted);
   };
@@ -3106,10 +3679,21 @@ function App() {
       }
     }
   };
-  const submitCreate = async () => {
+  const submitCreate = async (force = false) => {
     setCreating(true);
     setCreateErr(null);
+    setCreateProxyHint(null);
     try {
+      const known = createProxyCheck.result?.status;
+      if (!force && form.host.trim() && form.proxyType !== "https" && known !== "working" && known !== "unstable") {
+        const generation = ++createProxyCheckGeneration.current;
+        setCreateProxyCheck({ checking: true, result: null, error: null });
+        const verdict = await proxyPreflight({ type: form.proxyType, host: form.host, port: form.port, user: form.user, pass: form.pass }, checkProxy);
+        // A field changed during the check: that proxy is not the one on screen any more.
+        if (generation !== createProxyCheckGeneration.current) return;
+        setCreateProxyCheck({ checking: false, result: verdict.ok ? null : verdict.result, error: null });
+        if (!verdict.ok) { setCreateProxyHint(verdict); return; }
+      }
       const r = await createProfile({
         name: form.name,
         engine: form.engine,
@@ -3122,6 +3706,7 @@ function App() {
         ...(form.locale.trim() ? { locale: form.locale.trim() } : {}),
         ...(form.cores.trim() ? { cores: form.cores.trim() } : {}),
         ...(form.blockMedia === "1" ? { blockMedia: true } : {}),
+        ...(form.notes.trim() ? { notes: form.notes.trim() } : {}),
         ...(isCloudMode ? {} : { customNo: form.customNo }),
         username: form.username,
         password: form.password,
@@ -3149,6 +3734,7 @@ function App() {
   const resetEditProxyCheck = () => {
     editProxyCheckGeneration.current++;
     setEditProxyCheck(EMPTY_PROXY_CHECK);
+    setEditProxyHint(null);
   };
   const setEF = (k: string, v: string) => {
     if (k === "proxy" || k === "proxyType") {
@@ -3165,6 +3751,10 @@ function App() {
     editFetchId.current = id;
     setEditId(id);
     setEditForm({});
+    setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+    setEditProxyPaste("");
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
     setEditInitialFingerprint({});
     setEditExts([]);
     setEditInitialExts([]);
@@ -3187,7 +3777,7 @@ function App() {
           proxyError: p.proxyError ?? "",
           username: p.username, password: p.password,
           email: p.email, emailPassword: p.emailPassword, twofa: p.twofa,
-          resolution: p.resolution, tags: p.tags,
+          resolution: p.resolution, tags: p.tags, notes: p.notes ?? "",
           customNo: p.customNo ?? "",
           platformOs: p.platformOs ?? "",
           timezone: p.timezone,
@@ -3196,6 +3786,16 @@ function App() {
           fingerprintSeed: p.fingerprintSeed ?? "",
           blockMedia: p.blockMedia ? "1" : "",
         });
+        if (p.proxy.trim()) {
+          try {
+            const parsed = parsePastedProxy(p.proxy, normalizeProxyFallback(p.proxyType));
+            setEditProxyFields({ host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass });
+          } catch {
+            setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+          }
+        } else {
+          setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+        }
         setEditCredsOpen([p.username, p.password, p.email, p.emailPassword, p.twofa].some((v) => !!v));
         setEditInitialProxy({ proxy: p.proxy, proxyType: p.proxyType || "http" });
         setEditInitialFingerprint({
@@ -3229,11 +3829,66 @@ function App() {
     setTimezoneBusy(false);
     setEditLoading(false);
     setEditForm({});
+    setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+    setEditProxyPaste("");
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
     setEditInitialFingerprint({});
     setEditExts([]);
     setEditInitialExts([]);
     setEditErr(null);
     setEditMobile(null);
+  };
+  const setEditProxyField = (field: "host" | "port" | "user" | "pass", value: string) => {
+    const next = { ...editProxyFields, [field]: value };
+    setEditProxyFields(next);
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
+    setEF("proxy", formatProxyLegacy(next));
+  };
+  const clearEditProxy = () => {
+    setEditProxyFields({ host: "", port: "", user: "", pass: "" });
+    setEditProxyPaste("");
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
+    setEF("proxy", "");
+  };
+  const applyEditProxyPaste = (raw: string) => {
+    try {
+      const parsed = parsePastedProxy(raw, normalizeProxyFallback(editForm.proxyType));
+      const nextFields = { host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass };
+      setEditProxyFields(nextFields);
+      setEF("proxyType", parsed.type);
+      setEF("proxy", formatProxyLegacy(nextFields));
+      setEditProxyPaste("");
+      setEditProxyPasteOk(proxyAutofillSummary(parsed, t));
+      setEditProxyPasteErr(null);
+      setEditErr(null);
+    } catch (error) {
+      setEditProxyPasteOk(null);
+      setEditProxyPasteErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const pasteEditProxyFromClipboard = async () => {
+    setEditProxyPasteOk(null);
+    setEditProxyPasteErr(null);
+    try {
+      const text = await readClipboardText();
+      if (!text.trim()) {
+        setEditProxyPasteErr(t("Clipboard is empty. Copy a proxy first."));
+        return;
+      }
+      applyEditProxyPaste(text);
+    } catch (error) {
+      setEditProxyPasteErr(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const onEditProxyFieldPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData("text");
+    if (!/[:@\s]/.test(pasted.trim())) return;
+    try { parsePastedProxy(pasted, normalizeProxyFallback(editForm.proxyType)); } catch { return; }
+    e.preventDefault();
+    applyEditProxyPaste(pasted);
   };
   const checkEditedProxy = async () => {
     const generation = ++editProxyCheckGeneration.current;
@@ -3245,7 +3900,12 @@ function App() {
     setEditProxyCheck({ checking: true, result: null, error: null });
     let proxy: ProxyCheckInput;
     try {
-      proxy = parsePastedProxy(value, editForm.proxyType === "socks5" ? "socks5" : "http");
+      const parsed = parsePastedProxy(value, normalizeProxyFallback(editForm.proxyType));
+      if (parsed.type === "https") {
+        setEditProxyCheck({ checking: false, result: null, error: "unavailable" });
+        return;
+      }
+      proxy = { type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass };
     } catch {
       if (generation === editProxyCheckGeneration.current) {
         setEditProxyCheck({ checking: false, result: null, error: "invalid" });
@@ -3279,19 +3939,43 @@ function App() {
     setTimezoneBusy(true);
     setEditErr(null);
     try {
-      const { timezone, locale } = await refreshProfileTimezone(id);
+      const { timezone, locale, restartRequired } = await refreshProfileTimezone(id);
       if (editFetchId.current !== id || generation !== editProxyCheckGeneration.current) return;
       setEditForm((form) => ({ ...form, timezone, locale }));
-      setEditInitialFingerprint((initial) => ({ ...initial, timezone }));
+      setEditInitialFingerprint((initial) => ({ ...initial, timezone, locale }));
       await load();
+      if (restartRequired) flash(t("Saved. The open browser keeps its current proxy and fingerprint until it restarts."));
     } catch (error) {
       if (editFetchId.current === id && generation === editProxyCheckGeneration.current) setEditErr(error instanceof Error ? error.message : String(error));
     } finally {
       if (editFetchId.current === id && generation === editProxyCheckGeneration.current) setTimezoneBusy(false);
     }
   };
-  const saveEdit = async () => {
+  const saveEdit = async (force = false) => {
     if (!editId) return;
+    setEditProxyHint(null);
+    const editProxyValue = editForm.proxy ?? "";
+    const knownEdit = editProxyCheck.result?.status;
+    if (!force && editProxyChanged && editHasProxy && editForm.proxyType !== "https" && !/^\s*https:\/\//i.test(editProxyValue)
+      && knownEdit !== "working" && knownEdit !== "unstable") {
+      let proxy: ProxyCheckInput | null = null;
+      try {
+        const parsed = parsePastedProxy(editProxyValue, normalizeProxyFallback(editForm.proxyType));
+        if (parsed.type !== "https") {
+          proxy = { type: parsed.type, host: parsed.host, port: parsed.port, user: parsed.user, pass: parsed.pass };
+        }
+      } catch { /* the save reports it */ }
+      if (proxy) {
+        const generation = ++editProxyCheckGeneration.current;
+        setEditSaving(true);
+        setEditProxyCheck({ checking: true, result: null, error: null });
+        const verdict = await proxyPreflight(proxy, checkProxy);
+        setEditSaving(false);
+        if (generation !== editProxyCheckGeneration.current) return;
+        setEditProxyCheck({ checking: false, result: verdict.ok ? null : verdict.result, error: null });
+        if (!verdict.ok) { setEditProxyHint(verdict); return; }
+      }
+    }
     const fingerprintEdits = Object.fromEntries(Object.entries(editInitialFingerprint)
       .filter(([key, value]) => editForm[key] !== value)
       .map(([key]) => [key, editForm[key] ?? ""]));
@@ -3309,7 +3993,7 @@ function App() {
         proxy: editForm.proxy ?? "", proxyType: editForm.proxyType ?? "http",
         username: editForm.username ?? "", password: editForm.password ?? "",
         email: editForm.email ?? "", emailPassword: editForm.emailPassword ?? "", twofa: editForm.twofa ?? "",
-        tags: editForm.tags ?? "", blockMedia: editForm.blockMedia === "1", ...fingerprintEdits,
+        tags: editForm.tags ?? "", notes: editForm.notes ?? "", blockMedia: editForm.blockMedia === "1", ...fingerprintEdits,
         ...(!isCloudMode ? { customNo: editForm.customNo ?? "" } : {}),
         ...(!sameExtensionSelection(editExts, editInitialExts) ? { extensions: editExts } : {}),
       }, isCloudMode && !editLive ? editExpectedVersion ?? undefined : undefined);
@@ -3467,27 +4151,33 @@ function App() {
   };
 
   // ---- Bulk open / close (bounded concurrency) ----
-  const bulkRun = async (op: (id: string) => Promise<any>, pick: (p: UiProfile) => boolean) => {
+  const bulkRun = async (op: (id: string) => Promise<any>, pick: (p: UiProfile) => boolean, kind: "opening" | "closing") => {
     const ids = [...selected].filter((id) => { const p = profiles.find((x) => x.id === id); return p && pick(p); });
     if (!ids.length) return;
     setActionErr(null);
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => (n[id] = true)); return n; });
+    const actions = new Map(ids.map((id) => [id, beginRow(id, kind)]));
     const issues: string[] = [];
+    const settled: Promise<void>[] = [];
     await runPool(ids, 4, async (id) => {
+      // Cancelled in the list before its turn came.
+      if (rowActions.current.get(id) !== actions.get(id)) return;
       try {
         const r = await op(id);
+        if (r?.cancelled) return;
         if (r?.ok === false) issues.push(`${id}: ${r.error || "action failed"}`);
         else if (r?.warning) issues.push(`${id}: ${actionWarning(r)}`);
       } catch (error) {
         issues.push(`${id}: ${String(error)}`);
+      } finally {
+        // Each row is ready again as soon as its own browser is, not when the whole batch ends.
+        settled.push(load().finally(() => endRow(id, actions.get(id)!)));
       }
     });
-    await load();
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => delete n[id]); return n; });
+    await Promise.all(settled);
     if (issues.length > 0) setActionErr(issues.join("; "));
   };
-  const openSelected = () => bulkRun(openCountedProfile, (p) => !p.running && !p.mobilePersona);
-  const closeSelected = () => bulkRun(closeProfile, (p) => p.running);
+  const openSelected = () => bulkRun(openCountedProfile, (p) => !p.running && !p.mobilePersona && !busy[p.id], "opening");
+  const closeSelected = () => bulkRun(closeProfile, (p) => p.running && busy[p.id]?.kind !== "closing", "closing");
   // Saves the preset's settings on each selected profile through the same editor as the Edit dialog.
   const applyPresetToSelected = async () => {
     const preset = presets.find((item) => item.name === bulkPreset);
@@ -3501,7 +4191,7 @@ function App() {
       confirmLabel: t("Apply"),
     })) return;
     setActionErr(null);
-    setBusy((b) => { const n = { ...b }; targets.forEach((p) => (n[p.id] = true)); return n; });
+    const actions = targets.map((p) => [p.id, beginRow(p.id, "working")] as const);
     const issues: string[] = [];
     let applied = 0;
     await runPool(targets, 4, async (p) => {
@@ -3518,7 +4208,7 @@ function App() {
       }
     });
     await load();
-    setBusy((b) => { const n = { ...b }; targets.forEach((p) => delete n[p.id]); return n; });
+    actions.forEach(([id, action]) => endRow(id, action));
     if (applied) flash(t("Preset applied to {count} profiles. Open browsers use it after they restart.", { count: applied }));
     if (issues.length) setActionErr(issues.join("; "));
   };
@@ -3532,7 +4222,7 @@ function App() {
       confirmLabel: t("Convert"),
     })) return;
     setActionErr(null);
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => (n[id] = true)); return n; });
+    const actions = ids.map((id) => [id, beginRow(id, "working")] as const);
     const failed: string[] = [];
     await runPool(ids, 4, async (id) => {
       try {
@@ -3543,7 +4233,7 @@ function App() {
       }
     });
     await load().catch(() => {});
-    setBusy((b) => { const n = { ...b }; ids.forEach((id) => delete n[id]); return n; });
+    actions.forEach(([id, action]) => endRow(id, action));
     if (failed.length) setActionErr(`${ids.length - failed.length} converted; ${failed.length} failed — ${failed.join("; ")}`);
     else flash(`Converted ${ids.length} mobile persona(s) to stable desktop personas`);
   };
@@ -3895,7 +4585,7 @@ function App() {
       {!isCloudMode && dragging && (
         <div className="dropzone">
           <Icon name="fileImport" />
-          <span>Drop TXT, CSV, JSON, or XLSX profile exports to import</span>
+          <span>{t("Drop TXT, CSV, JSON, or XLSX profile exports to import")}</span>
         </div>
       )}
 
@@ -4117,7 +4807,7 @@ function App() {
                 <Icon name="help" className="sm" />{t("Get support")}
               </a>
               {PROJECT_LINKS.map((link) => (
-                <a key={link.label} className="pop-item" role="menuitem" href={link.href} target="_blank" rel="noreferrer" aria-label={t("AliasMode on {name}", { name: link.label })}>
+                <a key={link.label} className="pop-item" role="menuitem" href={link.label === "Telegram" ? telegram.href : link.href} target="_blank" rel="noreferrer" aria-label={t("AliasMode on {name}", { name: link.label })}>
                   <svg className="brandmark" viewBox="0 0 24 24" aria-hidden="true"><path d={link.path} /></svg>{link.label}
                 </a>
               ))}
@@ -4144,12 +4834,12 @@ function App() {
             {sharedOnly
               ? <><span className="crumb-sep" aria-hidden="true">/</span><h1>{t("Shared with me")}</h1></>
               : [...(breadcrumb?.ancestors ?? []), group].map((name, index, path) => (
-                <Fragment key={name}>
+                <KeyedFragment key={name}>
                   <span className="crumb-sep" aria-hidden="true">/</span>
                   {index === path.length - 1
                     ? <h1 title={name}>{folderLabel(name)}</h1>
                     : <button type="button" className="crumb" onClick={() => selectFolder(name)}>{folderLabel(name)}</button>}
-                </Fragment>
+                </KeyedFragment>
               ))}
           </nav>
         ) : <h1>{t(PAGE_TITLES[view])}</h1>}
@@ -4165,11 +4855,11 @@ function App() {
         {view === "profiles" && <>
           {(sidebarCollapsed || railForced) && <select
             className="select group-filter"
-            aria-label={isCloudMode ? "Folder filter" : "Group filter"}
+            aria-label={isCloudMode ? t("Folder filter") : t("Group filter")}
             value={group}
             onChange={(e) => selectFolder(e.target.value)}
           >
-            <option value="all">All {isCloudMode ? "folders" : "groups"}</option>
+            <option value="all">{isCloudMode ? t("All folders") : t("All groups")}</option>
             {existingGroups.map((g) => <option key={g} value={g}>{g}</option>)}
           </select>}
           <div className="searchfield">
@@ -4252,8 +4942,8 @@ function App() {
           >
             <span className="avatar"><Icon name="user" /></span>
             <span className="who">
-              <b>{isCloudMode ? cloudAuth?.user?.email ?? "Cloud account" : "Local workspace"}</b>
-              <span>{isCloudMode ? cloudAuth?.workspace?.role ?? "member" : "No account"}</span>
+              <b>{isCloudMode ? cloudAuth?.user?.email ?? t("Cloud account") : t("Local workspace")}</b>
+              <span>{isCloudMode ? t(cloudAuth?.workspace?.role ?? "member") : t("No account")}</span>
             </span>
             {supporter?.tier && <SupporterBadge tier={supporter.tier} className="account-badge" />}
             <Icon name="chevronRight" className="sm" />
@@ -4262,7 +4952,7 @@ function App() {
       </header>
 
       {(actionErr ?? connErr) && (
-        <div className="error">
+        <div className="error floating" role="alert">
           <Icon name="alert" />
           <span>{actionErr ?? connErr}</span>
           <button className="dismiss" aria-label={t("Dismiss error")} onClick={() => { setActionErr(null); setConnErr(null); }}>
@@ -4279,8 +4969,8 @@ function App() {
         <div className="notice" role="status">
           <Icon name="export" className="sm" />
           {exportProgress.completed >= exportProgress.total
-            ? "Building export file…"
-            : `Preparing export: ${exportProgress.completed.toLocaleString()} / ${exportProgress.total.toLocaleString()} profiles`}
+            ? t("Building export file…")
+            : t("Preparing export: {completed} / {total} profiles", { completed: exportProgress.completed.toLocaleString(), total: exportProgress.total.toLocaleString() })}
         </div>
       )}
       {diskSpace?.low && diskSpace.freeBytes !== null && !diskWarningDismissed && (
@@ -4291,6 +4981,18 @@ function App() {
             <span>{t("When the disk is almost full, browsers delete saved site data, which can log profiles out. Free up space on this drive.")}</span>
           </div>
           <button className="update-result-dismiss" type="button" aria-label={t("Dismiss disk space warning")} onClick={() => setDiskWarningDismissed(true)}>
+            <Icon name="close" className="sm" />
+          </button>
+        </div>
+      )}
+      {storageInfo?.warning && !storageWarningDismissed && (
+        <div className="update-banner update-result warning" role="alert">
+          <Icon name="warning" />
+          <div className="update-copy">
+            <strong>{t("Storage location fallback")}</strong>
+            <span>{storageInfo.warning}</span>
+          </div>
+          <button className="update-result-dismiss" type="button" aria-label={t("Dismiss storage warning")} onClick={() => setStorageWarningDismissed(true)}>
             <Icon name="close" className="sm" />
           </button>
         </div>
@@ -4353,7 +5055,7 @@ function App() {
         balanceCents={storeSnapshot?.wallet.balanceCents ?? null} onClose={() => setSupportSource(null)}
         onReload={async () => { await Promise.all([support.reload(), cloudStore.reload()]); }}
         onUseCloud={() => { setSupportSource(null); requestModeSwitch("cloud"); }} />}
-      {telegramPrompt.visible && <TelegramPrompt href={PROJECT_LINKS[1].href} markPath={PROJECT_LINKS[1].path} onJoin={telegramPrompt.join} onDismiss={telegramPrompt.dismiss} />}
+      {telegramPrompt.visible && <TelegramPrompt href={telegram.href} markPath={PROJECT_LINKS[1].path} onJoin={telegramPrompt.join} onDismiss={telegramPrompt.dismiss} />}
       {/* Never on the Agent page, where the credit notice lives. */}
       {supportPrompt.visible && !supportSource && view !== "agent" && !telegramPrompt.visible && <SupportPromptCard bonusCents={supportBonusCents(tiersOf(support.state), DEFAULT_SUPPORT_CENTS)}
         onSupport={() => { supportPrompt.hide(); setSupportSource("prompt-card"); }} onSnooze={supportPrompt.snooze} />}
@@ -4365,6 +5067,21 @@ function App() {
             <button type="button" className="iconbtn" aria-label={t("Dismiss")} onClick={() => setShowImportOffer(false)}><Icon name="close" className="sm" /></button>
           </div>
         )}
+
+        {sync && (
+          <div className="toolbar syncbar" role="status">
+            <Icon name="sync" className="sm" />
+            <span>{t("{name} leads. Profiles that repeat it: {count}", { name: nameOf(sync.leader), count: sync.followers.length })}</span>
+            {syncMissed.length > 0 && <span className="warn" title={syncMissed.map((item) => `${nameOf(item.id)}: ${item.reason}`).join("\n")}>
+              {t("Actions not repeated: {count}", { count: syncMissed.reduce((sum, item) => sum + item.missed, 0) })}
+            </span>}
+            <span className="spacer" />
+            <button type="button" className="btn" onClick={() => void arrangeWindows().catch((error) => setActionErr(String(error)))}>{t("Arrange windows")}</button>
+            <button type="button" className="btn" onClick={() => void bringToFront(sync.leader)}>{t("Bring to front")}</button>
+            <button type="button" className="btn solid-danger" onClick={() => { setSync(null); void stopSync().catch((error) => setActionErr(String(error))); }}>{t("Stop")}</button>
+          </div>
+        )}
+        {syncOpen && <SyncDialog profiles={selectedOpen} onClose={() => setSyncOpen(false)} onStarted={setSync} />}
 
         {/* Bulk actions only exist once there is a selection to act on — an
             always-present strip of disabled buttons read as clutter. */}
@@ -4383,6 +5100,11 @@ function App() {
             <Icon name="power" className="sm" />{t("Close")}
           </button>
           )}
+          {selectedOpen.length > 1 && (
+          <button type="button" className="btn tip" data-tip={t("Do something in one profile, and the others repeat it")} onClick={() => setSyncOpen(true)}>
+            <Icon name="sync" className="sm" />{t("Synchronize")}
+          </button>
+          )}
           {(!isCloudMode || selectedEditable) && (
           <div className="movewrap">
             {newMode ? (
@@ -4391,7 +5113,7 @@ function App() {
               <select
                 className="select move-group"
                 aria-label={t("Move to group")}
-                title={moveTarget || "Choose group"}
+                title={moveTarget || t("Choose group")}
                 disabled={!selected.size || !selectedMovable}
                 value={moveTarget}
                 onChange={(e) => (e.target.value === "__new__" ? setNewMode(true) : setMoveTarget(e.target.value))}
@@ -4440,7 +5162,7 @@ function App() {
                 ><Icon name="cookie" className="sm" />{t("Add cookies")}</button>
                 {!isCloudMode && selectedMobileCount > 0 && (
                   <button className="pop-item" role="menuitem" onClick={() => { setExportOpen(false); convertSelectedMobile(); }}>
-                    <Icon name="laptop" className="sm" />Convert mobile ({selectedMobileCount})
+                    <Icon name="laptop" className="sm" />{t("Convert mobile ({count})", { count: selectedMobileCount })}
                   </button>
                 )}
                 {/* Export and file edits work in Cloud; mobile conversion remains Local-only. */}
@@ -4540,27 +5262,28 @@ function App() {
                 return (
                 <tr key={p.id} className={`${p.running ? "running" : ""}${selected.has(p.id) ? " selected" : ""}`}>
                   <td className="chk">
-                    <input type="checkbox" aria-label={`Select ${p.name}`} checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
+                    <input type="checkbox" aria-label={t("Select {name}", { name: p.name })} checked={selected.has(p.id)} onChange={() => toggle(p.id)} />
                   </td>
                   {columnVisible("no") && (
                     <td className="col-no">
-                      <span className={`no-text${no.custom ? " custom" : ""}`} title={`${no.custom ? t("Custom NO.") : "Serial"} ${no.value}`}>{no.value}</span>
+                      <span className={`no-text${no.custom ? " custom" : ""}`} title={`${no.custom ? t("Custom NO.") : t("Serial")} ${no.value}`}>{no.value}</span>
                     </td>
                   )}
                   {columnVisible("name") && (
                     <td className="col-name" title={`${p.name}\n${p.id}`}>
                       <span className="name-cell">
-                        <span className="n">{p.name}<FingerprintBadge p={p} /></span>
+                        <span className="n">{p.name}{p.notes && <button type="button" className="note-mark" title={p.notes} aria-label={t("Note: {note}", { note: p.notes })} disabled={!canEditRow} onClick={() => openEdit(p.id)}><Icon name="note" className="sm" /></button>}<FingerprintBadge p={p} /></span>
                         <span className="sub">
-                          <span className="engine" title={p.engine === "firefox" ? "Native Firefox profile · Playwright, MCP, and Firefox add-ons" : `${browserLabel(p.engine, p.chromiumRuntime)} · CDP, PDF, and Chrome extensions`}>
+                          <span className="engine" title={p.engine === "firefox" ? t("Native Firefox profile · Playwright, MCP, and Firefox add-ons") : `${browserLabel(p.engine, p.chromiumRuntime)} · ${t("CDP, PDF, and Chrome extensions")}`}>
                             <svg className="engine-mark" viewBox="0 0 24 24" role="img" aria-label={browserLabel(p.engine, p.chromiumRuntime)}><path d={ENGINE_MARKS[p.engine]} /></svg>
                             {/* Only the optional third-party runtime needs its name spelled out. */}
                             {p.engine === "chromium" && !p.chromiumRuntime && "CloakBrowser"}
                           </span>
-                          {p.id}
-                          {p.running && <span className="live"><StatusDot running />running</span>}
+                          {/* A label that needs a click takes the id's place (the id stays in the tooltip), so the row keeps its height. */}
+                          {!(p.restartPending || p.pendingCookieCount) && p.id}
+                          {p.running && <span className="live"><StatusDot running />{t("running")}</span>}
                           {p.lockedBy && (
-                            <span className="lockedby" title={`in use by ${p.lockedBy}`}>
+                            <span className="lockedby" title={t("in use by {name}", { name: p.lockedBy })}>
                               <Icon name="lock" className="sm" />{p.lockedBy}
                             </span>
                           )}
@@ -4571,29 +5294,25 @@ function App() {
                               <Icon name="warning" className="sm" />{t("not saved to Cloud yet")}
                             </span>
                           )}
+                          {p.restartPending && (
+                            <button
+                              type="button"
+                              className="status-chip warn tip"
+                              data-tip={t("Saved proxy or fingerprint changes apply when this browser restarts. Click to restart it now.")}
+                              aria-label={t("Restart {profile} so the saved changes apply", { profile: p.name })}
+                              disabled={!!busy[p.id]}
+                              onClick={() => act(p.id, restartProfile)}
+                            ><Icon name="refresh" className="sm" /><span>{t("Applies at next start")}</span></button>
+                          )}
+                          {!!p.pendingCookieCount && (
+                            <button
+                              type="button"
+                              className="status-chip tip"
+                              data-tip={t("The browser sets these cookies the next time it starts. Click to see or remove them.")}
+                              onClick={() => void openPendingCookies(p)}
+                            ><Icon name="cookie" className="sm" /><span>{t("{count} cookie(s) at next start", { count: String(p.pendingCookieCount) })}</span></button>
+                          )}
                         </span>
-                        {(p.restartPending || !!p.pendingCookieCount) && (
-                          <span className="status">
-                            {p.restartPending && (
-                              <button
-                                type="button"
-                                className="status-chip warn tip"
-                                data-tip={t("Saved proxy or fingerprint changes apply when this browser restarts. Click to restart it now.")}
-                                aria-label={t("Restart {profile} so the saved changes apply", { profile: p.name })}
-                                disabled={busy[p.id]}
-                                onClick={() => act(p.id, restartProfile)}
-                              ><Icon name="refresh" className="sm" />{t("Applies at next start")}</button>
-                            )}
-                            {!!p.pendingCookieCount && (
-                              <button
-                                type="button"
-                                className="status-chip tip"
-                                data-tip={t("The browser sets these cookies the next time it starts. Click to see or remove them.")}
-                                onClick={() => void openPendingCookies(p)}
-                              ><Icon name="cookie" className="sm" />{t("{count} cookie(s) at next start", { count: String(p.pendingCookieCount) })}</button>
-                            )}
-                          </span>
-                        )}
                       </span>
                     </td>
                   )}
@@ -4604,14 +5323,17 @@ function App() {
                   )}
                   {columnVisible("platform") && <td className="col-platform"><PlatformPill platform={p.platform} /></td>}
                   {columnVisible("tags") && (
-                    <td className="col-tags" title={p.tags?.length ? p.tags.join(", ") : "No tags"}>
+                    <td className="col-tags" title={p.tags?.length ? p.tags.join(", ") : t("No tags")}>
                       {p.tags?.length ? p.tags.map((t) => <span key={t} className="chip">{t}</span>) : <span className="muted">—</span>}
                     </td>
                   )}
+                  {columnVisible("notes") && (
+                    <td className="col-notes" title={p.notes}>{p.notes || <span className="muted">—</span>}</td>
+                  )}
                   {columnVisible("proxy") && (
-                    <td className="col-proxy" title={p.proxyError || p.proxy || "no proxy"}>
+                    <td className="col-proxy" title={p.proxyError || p.proxy || t("No proxy")}>
                       {p.proxyError
-                        ? <span className="proxy-cell bad"><Icon name="warning" className="sm" />invalid — edit</span>
+                        ? <span className="proxy-cell bad"><Icon name="warning" className="sm" />{t("invalid — edit")}</span>
                         : p.proxy
                           ? <>{proxyHealth[p.id] && <button type="button" className={`proxy-flag ${proxyHealth[p.id]!.status}`}
                             title={t("This proxy failed its last check. Open the proxy list.")} onClick={(event) => { event.stopPropagation(); showProxyProblems(); }}>
@@ -4625,7 +5347,7 @@ function App() {
                         {!isCloudMode && p.has2fa && (
                           <button
                             className={`iconbtn twofa tip${twoFaFlash?.id === p.id ? " flash" : ""}`}
-                            data-tip={twoFaFlash?.id === p.id ? `Copied ${twoFaFlash.code}` : "Copy current 2FA code"}
+                            data-tip={twoFaFlash?.id === p.id ? t("Copied {code}", { code: twoFaFlash.code }) : t("Copy current 2FA code")}
                             aria-label={t("Copy current 2FA code")}
                             onClick={() => copy2fa(p.id)}
                           >
@@ -4633,19 +5355,20 @@ function App() {
                           </button>
                         )}
                         {canEditRow && (
-                          <button className="iconbtn tip" data-tip={t("Edit profile")} aria-label={`Edit ${p.name}`} onClick={() => openEdit(p.id)}>
+                          <button className="iconbtn tip" data-tip={t("Edit profile")} aria-label={t("Edit {name}", { name: p.name })} onClick={() => openEdit(p.id)}>
                             <Icon name="edit" className="sm" />
                           </button>
                         )}
-                        {p.running && (
+                        {/* A closed profile keeps this button's place, so opening it moves nothing in the row. */}
+                        {p.running ? (
                           <button
                             className="iconbtn tip"
                             data-tip={t("Bring to front")}
                             aria-label={t("Bring this browser window to the front")}
-                            disabled={busy[p.id]}
+                            disabled={!!busy[p.id]}
                             onClick={() => act(p.id, bringToFront)}
                           ><Icon name="raise" className="sm" /></button>
-                        )}
+                        ) : <span className="iconslot" aria-hidden="true" />}
                         {(canManageCloudFolders && isCloudMode || canEditRow || p.running) && (
                           <span className="menuwrap" ref={rowMenu?.id === p.id ? rowMenuRef : undefined}>
                             <button
@@ -4669,7 +5392,7 @@ function App() {
                                   className="pop-item danger"
                                   role="menuitem"
                                   aria-label={t("Start a new identity for {profile}", { profile: p.name })}
-                                  disabled={busy[p.id]}
+                                  disabled={!!busy[p.id]}
                                   onClick={() => startNewIdentity(p)}
                                 ><Icon name="refresh" className="sm" />{t("New identity")}</button>
                               )}
@@ -4686,55 +5409,34 @@ function App() {
                                   className="pop-item"
                                   role="menuitem"
                                   aria-label={t("Open the fingerprint test in {profile}", { profile: p.name })}
-                                  disabled={busy[p.id]}
+                                  disabled={!!busy[p.id]}
                                   onClick={() => act(p.id, (id) => checkFingerprint(id, fingerprintPage))}
                                 ><Icon name="fingerprint" className="sm" />{t("Check fingerprint")}</button>
                               )}
                             </span>}
                           </span>
                         )}
-                        {p.running ? (
-                          <>
-                            <button className="btn sm solid-danger" aria-label={`Close ${p.name}`} disabled={busy[p.id]} onClick={() => act(p.id, closeProfile)}>
-                              <Icon name="power" className="sm" />{t("Close")}
-                            </button>
-                          </>
-                        ) : p.mobilePersona ? (
+                        {p.running ? openCloseButton(p) : p.mobilePersona ? (
                           !p.lockedBy && (!isCloudMode || p.permission === "edit") ? (
-                            <button className="btn sm warn" disabled={busy[p.id]} title={t("Convert this mobile persona to a desktop device")} onClick={() => openEdit(p.id)}>
-                              <Icon name="laptop" className="sm" />Convert
+                            <button className="btn sm warn" disabled={!!busy[p.id]} title={t("Convert this mobile persona to a desktop device")} onClick={() => openEdit(p.id)}>
+                              <Icon name="laptop" className="sm" />{t("Convert")}
                             </button>
                           ) : null
                         ) : p.parkedSession && p.permission === "edit" ? (
                           <>
                             <button
                               className="btn sm warn tip"
-                              data-tip={`Saved on this device ${new Date(p.parkedSession.savedAt).toLocaleString()}`}
-                              aria-label={`Restore the saved session of ${p.name}`}
-                              disabled={busy[p.id]}
+                              data-tip={t("Saved on this device {time}", { time: new Date(p.parkedSession.savedAt).toLocaleString() })}
+                              aria-label={t("Restore the saved session of {name}", { name: p.name })}
+                              disabled={!!busy[p.id]}
                               onClick={() => restoreSession(p)}
                             >
-                              <Icon name="refresh" className="sm" />Restore session
+                              <Icon name="refresh" className="sm" />{t("Restore session")}
                             </button>
-                            <button
-                              className="btn sm primary"
-                              aria-label={`Open ${p.name}`}
-                              disabled={busy[p.id]}
-                              onClick={() => act(p.id, openCountedProfile)}
-                            >
-                              <Icon name="play" className="sm" />{openLabel(p)}
-                            </button>
+                            {openCloseButton(p)}
                           </>
                         ) : (
-                          <button
-                            className="btn sm primary"
-                            aria-label={`Open ${p.name}`}
-                            title={p.lockedBy ? `Open — session writer: ${p.lockedBy}; this browser will not save its session back` : undefined}
-                            disabled={busy[p.id]}
-                            onClick={() => act(p.id, openCountedProfile)}
-                          >
-                            <Icon name="play" className="sm" />{openLabel(p)}
-                          </button>
+                          openCloseButton(p)
                         )}
                       </span>
                     </td>
@@ -4754,6 +5456,7 @@ function App() {
                           <div className="empty-actions">
                             <button className="btn primary" disabled={!canEditCloud} onClick={openCreate}><Icon name="plus" className="sm" />{t("New Profile")}</button>
                             <button className="btn" disabled={!canEditCloud} onClick={openBulk}><Icon name="fileImport" className="sm" />{t("Import profiles")}</button>
+                            <button className="btn" disabled={!canEditCloud} onClick={openBatchProxies}><Icon name="activity" className="sm" />{t("Batch from proxies")}</button>
                           </div>
                         </>
                       ) : (
@@ -4773,7 +5476,7 @@ function App() {
 
         {showDiag && diag && (
           <div className="diagpanel">
-            <div className="when">Last diagnose: {diagWhen}</div>
+            <div className="when">{t("Last diagnose: {time}", { time: diagWhen ?? "" })}</div>
             {diag.analysis.verdicts.map((v, i) => (
               <div className="v" key={i}>{v}</div>
             ))}
@@ -4785,7 +5488,7 @@ function App() {
           <span className="stat"><StatusDot running={runningCount > 0} /><b>{runningCount}</b> {t("running")}</span>
           {diag && (
             <span className="diag" onClick={() => setShowDiag((s) => !s)}>
-              Diagnose · last {diagWhen}
+              {t("Diagnose · last {time}", { time: diagWhen ?? "" })}
               <Icon name={showDiag ? "chevronDown" : "chevronRight"} className="sm" />
             </span>
           )}
@@ -5018,6 +5721,171 @@ function App() {
             </div>
             </div>
           </section>
+{storageInfo && (() => {
+            const hasDataInput = storageDataInput.trim().length > 0;
+            const hasRuntimesInput = storageSeparateRuntimes && storageRuntimesInput.trim().length > 0;
+            const dataValid = !hasDataInput || storageDataValidation?.ok === true;
+            const runtimesValid = !hasRuntimesInput || storageRuntimesValidation?.ok === true;
+            const anyRunning = runningCount > 0 || storageInfo.runningBrowsers > 0;
+            const canMove = (hasDataInput || hasRuntimesInput) && dataValid && runtimesValid && !storageValidating && !anyRunning && !storageBusy && !storageResetting;
+            const storageWarnings = [
+              ...(storageDataValidation?.warnings ?? []),
+              ...(storageSeparateRuntimes ? (storageRuntimesValidation?.warnings ?? []) : []),
+            ];
+            return (
+              <section className="settings-card">
+                <header><Icon name="folder" className="sm" /><h2>{t("Data storage")}</h2></header>
+                <div className="card-body">
+                  <p>{t("Choose where AliasMode stores profiles, databases, logs, and downloaded browser runtimes.")}</p>
+                  {storageInfo.warning && (
+                    <div className="update-last-result warning" role="alert">
+                      <strong>{t("Storage location fallback")}</strong>
+                      <span>{storageInfo.warning}</span>
+                    </div>
+                  )}
+                  {(storageInfo.envOverrides.dataDir || storageInfo.envOverrides.runtimesDir) && (
+                    <div className="update-last-result warning" role="status">
+                      <span>{t("Environment variable override is active for storage paths.")}</span>
+                    </div>
+                  )}
+                  <div className="storage-summary">
+                    <div className="storage-path-item">
+                      <div className="storage-path-head">
+                        <span>{t("Current data folder")}</span>
+                        <span className="storage-path-meta">
+                          <span className="chip">{storageInfo.customDataDir ? t("Custom") : t("Default")}</span>
+                          <span>
+                            {storageInfo.dataFreeBytes !== null
+                              ? t("{size} used · {free} free", {
+                                  size: formatStorageBytes(storageInfo.dataDirSizeBytes),
+                                  free: formatStorageBytes(storageInfo.dataFreeBytes),
+                                })
+                              : t("{size} used", { size: formatStorageBytes(storageInfo.dataDirSizeBytes) })}
+                          </span>
+                        </span>
+                      </div>
+                      <code className="storage-path-val mono" title={storageInfo.activeDataDir}>{storageInfo.activeDataDir}</code>
+                    </div>
+                    <div className="storage-path-item">
+                      <div className="storage-path-head">
+                        <span>{t("Browser runtimes folder")}</span>
+                        <span className="storage-path-meta">
+                          <span className="chip">{storageInfo.customRuntimesDir ? t("Custom") : t("Default")}</span>
+                          <span>{t("{size} used", { size: formatStorageBytes(storageInfo.runtimesDirSizeBytes) })}</span>
+                        </span>
+                      </div>
+                      <code className="storage-path-val mono" title={storageInfo.activeRuntimesDir}>{storageInfo.activeRuntimesDir}</code>
+                    </div>
+                  </div>
+                  <label className="fld">
+                    <span>{t("New data folder")}</span>
+                    <div className="storage-input-row">
+                      <input
+                        className="input mono"
+                        type="text"
+                        placeholder={storageInfo.activeDataDir}
+                        value={storageDataInput}
+                        disabled={storageBusy || storageResetting}
+                        onChange={(e) => { setStorageDataInput(e.target.value); setStorageErr(null); setStorageNotice(null); }}
+                      />
+                      {desktopInvoke() && (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={storageBusy || storageResetting}
+                          onClick={() => void browseStorageFolder("data")}
+                        >{t("Browse…")}</button>
+                      )}
+                    </div>
+                  </label>
+                  {storageDataValidation && !storageDataValidation.ok && storageDataValidation.error && (
+                    <div className="modal-err" role="alert">{storageDataValidation.error}</div>
+                  )}
+                  <label className="extchk">
+                    <input
+                      type="checkbox"
+                      checked={storageSeparateRuntimes}
+                      disabled={storageBusy || storageResetting}
+                      onChange={(e) => {
+                        setStorageSeparateRuntimes(e.target.checked);
+                        if (!e.target.checked) {
+                          setStorageRuntimesInput("");
+                          setStorageRuntimesValidation(null);
+                        }
+                      }}
+                    />
+                    <span>{t("Store browser runtimes in a separate folder")}</span>
+                  </label>
+                  {storageSeparateRuntimes && (
+                    <label className="fld">
+                      <span>{t("New browser runtimes folder")}</span>
+                      <div className="storage-input-row">
+                        <input
+                          className="input mono"
+                          type="text"
+                          placeholder={storageInfo.activeRuntimesDir}
+                          value={storageRuntimesInput}
+                          disabled={storageBusy || storageResetting}
+                          onChange={(e) => { setStorageRuntimesInput(e.target.value); setStorageErr(null); setStorageNotice(null); }}
+                        />
+                        {desktopInvoke() && (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={storageBusy || storageResetting}
+                            onClick={() => void browseStorageFolder("runtimes")}
+                          >{t("Browse…")}</button>
+                        )}
+                      </div>
+                    </label>
+                  )}
+                  {storageSeparateRuntimes && storageRuntimesValidation && !storageRuntimesValidation.ok && storageRuntimesValidation.error && (
+                    <div className="modal-err" role="alert">{storageRuntimesValidation.error}</div>
+                  )}
+                  {storageValidating && <p className="hint">{t("Checking folder…")}</p>}
+                  {storageWarnings.map((warning, index) => (
+                    <div key={`${warning.code}-${index}`} className="update-last-result warning" role="status">
+                      <span>{warning.message}</span>
+                    </div>
+                  ))}
+                  <label className="extchk">
+                    <input
+                      type="checkbox"
+                      checked={storageKeepBackup}
+                      disabled={storageBusy || storageResetting}
+                      onChange={(e) => setStorageKeepBackup(e.target.checked)}
+                    />
+                    <span>{t("Keep old folder as backup")}</span>
+                  </label>
+                  {anyRunning && (
+                    <p className="hint" role="status">{t("Close all running browser profiles before moving data storage.")}</p>
+                  )}
+                  {storageErr && <div className="modal-err" role="alert">{storageErr}</div>}
+                  {storageNotice && <div className="update-last-result success" role="status"><span>{storageNotice}</span></div>}
+                  <div className="storage-actions">
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={!canMove}
+                      onClick={() => void applyStorageMigration()}
+                    >
+                      {storageBusy ? t("Moving…") : t("Move & restart")}
+                    </button>
+                    {(storageInfo.customDataDir || storageInfo.customRuntimesDir) && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={anyRunning || storageBusy || storageResetting}
+                        onClick={() => void handleResetStorage()}
+                      >
+                        {storageResetting ? t("Resetting…") : t("Reset to default")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
 {closeToTray && (
             <section className="settings-card">
               <header><Icon name="settings" className="sm" /><h2>{t("When the window closes")}</h2></header>
@@ -5451,13 +6319,13 @@ function App() {
                   </label>}
                   <div className="proxy-paste-row">
                     <label className="fld grow">
-                      <span>{t("Paste proxy to autofill")} <span className="muted">{t("(select type first · host:port:username:password)")}</span></span>
+                      <span>{t("Paste proxy to autofill")} <span className="muted">{t("(auto-detects HTTP/HTTPS/SOCKS5 · host:port:user:pass or URL)")}</span></span>
                       <input
                         type="password"
                         autoComplete="off"
                         value={proxyPaste}
                         placeholder={t("Paste here — credentials stay hidden")}
-                        onChange={(e) => { setProxyPaste(e.target.value); setProxyPasteOk(null); }}
+                        onChange={(e) => { setProxyPaste(e.target.value); setProxyPasteOk(null); setProxyPasteErr(null); }}
                         onPaste={(e) => {
                           const pasted = e.clipboardData.getData("text");
                           if (pasted) { e.preventDefault(); applyProxyPaste(pasted); }
@@ -5465,9 +6333,13 @@ function App() {
                         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyProxyPaste(proxyPaste); } }}
                       />
                     </label>
+                    <button type="button" className="btn" onClick={() => void pasteProxyFromClipboard()} title={t("Read proxy from clipboard and split protocol, host, port, username, and password")}>
+                      <Icon name="copy" className="sm" />{t("Paste from clipboard")}
+                    </button>
                     <button type="button" className="btn accent" disabled={!proxyPaste.trim()} onClick={() => applyProxyPaste(proxyPaste)}>{t("Autofill")}</button>
                   </div>
                   {proxyPasteOk && <div className="proxy-paste-ok"><Icon name="check" className="sm" />{proxyPasteOk}</div>}
+                  {proxyPasteErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{proxyPasteErr}</div>}
                   <div className="fld-row">
                     <label className="fld type">
                       <span>{t("Proxy type")}</span>
@@ -5504,6 +6376,11 @@ function App() {
                   </div>
                 </div>
               </details>
+              {createProxyHint && (
+                <ProxyTypeHint hint={createProxyHint} busy={creating}
+                  onUseType={(type, result) => { setF("proxyType", type); setCreateProxyCheck({ checking: false, result, error: null }); }}
+                  onSaveAnyway={() => void submitCreate(true)} />
+              )}
               <ProxyCheckFeedback hasProxy={createHasProxy} state={createProxyCheck} />
               {!appMode?.legacyRemote && (
                 <FingerprintPresetPicker
@@ -5530,10 +6407,18 @@ function App() {
                   <span>{t("Save proxy traffic: block images")}</span>
                 </label>
               )}
+              <label className="fld">
+                <span>{t("Notes")}</span>
+                <textarea className="notes" rows={2} value={form.notes} disabled={creating} onChange={(e) => setF("notes", e.target.value)} />
+              </label>
             </div>
             <div className="modal-foot">
+              <button type="button" className="tlink" onClick={() => { closeCreate(); openBatchProxies(); }}>
+                <Icon name="activity" className="sm" />{t("Batch from proxy list…")}
+              </button>
+              <span className="spacer" />
               <button className="btn ghost" onClick={closeCreate}>{t("Cancel")}</button>
-              <button className="btn primary" disabled={creating} onClick={submitCreate}>{creating ? t("Creating…") : t("Create profile")}</button>
+              <button className="btn primary" disabled={creating} onClick={() => void submitCreate()}>{creating ? (createProxyCheck.checking ? t("Checking proxy…") : t("Creating…")) : t("Create profile")}</button>
             </div>
           </div>
         </div>
@@ -5546,7 +6431,7 @@ function App() {
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="edit-profile-title" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head" id="edit-profile-title">
               <Icon name="edit" />{t("Edit profile")}<span className="mono muted">{editId}</span>
-              <button type="button" className="modal-close" aria-label="Close" onClick={closeEdit}><Icon name="close" className="sm" /></button>
+              <button type="button" className="modal-close" aria-label={t("Close")} onClick={closeEdit}><Icon name="close" className="sm" /></button>
             </div>
             <div className="modal-body">
               {editErr && <div className="modal-err"><Icon name="alert" className="sm" />{editErr}</div>}
@@ -5554,7 +6439,7 @@ function App() {
                 <p className="hint" role="status">{t("Loading profile…")}</p>
               ) : (
                 <>
-                  {editForm.proxyError && <div className="modal-err"><Icon name="alert" className="sm" />Stored proxy quarantined: {editForm.proxyError}. Replace it below or clear the field.</div>}
+                  {editForm.proxyError && <div className="modal-err"><Icon name="alert" className="sm" />{t("Stored proxy quarantined: {error}. Replace it below or clear the field.", { error: editForm.proxyError })}</div>}
                   {(editLive || (!isCloudMode && editRunning)) && (
                     <p className="hint" role="status">
                       {editLive
@@ -5566,14 +6451,14 @@ function App() {
                     <div className="persona-warning">
                       <strong><Icon name="warning" className="sm" />{t("Imported mobile persona cannot open safely")}</strong>
                       <span>
-                        Older AliasMode opened it as a desktop browser anyway: Android became Windows; iPhone/iPad became macOS. That looked usable, but it was not coherent mobile emulation.
+                        {t("Older AliasMode opened it as a desktop browser anyway: Android became Windows; iPhone/iPad became macOS. That looked usable, but it was not coherent mobile emulation.")}
                       </span>
                       <span>
-                        Convert it once to {editMobile.platform === "macos" ? "macOS" : "Windows"} desktop. Cookies, login/session, proxy, timezone, credentials and fingerprint seed stay intact
-                        {editMobile.screenChanged ? `; the mobile-sized screen becomes ${editMobile.resolution}` : t("; the existing desktop-sized screen stays intact")}.
+                        {t("Convert it once to {system} desktop. Cookies, login/session, proxy, timezone, credentials and fingerprint seed stay intact", { system: editMobile.platform === "macos" ? "macOS" : "Windows" })}
+                        {editMobile.screenChanged ? t("; the mobile-sized screen becomes {screen}", { screen: editMobile.resolution }) : t("; the existing desktop-sized screen stays intact")}.
                       </span>
                       <button className="btn persona-convert" disabled={editSaving} onClick={convertEditedMobile}>
-                        {editSaving ? t("Converting…") : `Convert to ${editMobile.platform === "macos" ? "macOS" : "Windows"} desktop`}
+                        {editSaving ? t("Converting…") : t("Convert to {system} desktop", { system: editMobile.platform === "macos" ? "macOS" : "Windows" })}
                       </button>
                     </div>
                   )}
@@ -5630,7 +6515,34 @@ function App() {
                     <span>{t("Tags")} <span className="muted">{t("(comma-separated)")}</span></span>
                     <input value={editForm.tags ?? ""} placeholder="warmup, us, priority" onChange={(e) => setEF("tags", e.target.value)} />
                   </label>
+                  <label className="fld">
+                    <span>{t("Notes")}</span>
+                    <textarea className="notes" rows={2} value={editForm.notes ?? ""} onChange={(e) => setEF("notes", e.target.value)} />
+                  </label>
                   <RunOnOpenField profileId={editId} />
+                  <div className="proxy-paste-row">
+                    <label className="fld grow">
+                      <span>{t("Paste proxy to autofill")} <span className="muted">{t("(auto-detects HTTP/HTTPS/SOCKS5 · host:port:user:pass or URL)")}</span></span>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={editProxyPaste}
+                        placeholder={t("Paste here — credentials stay hidden")}
+                        onChange={(e) => { setEditProxyPaste(e.target.value); setEditProxyPasteOk(null); setEditProxyPasteErr(null); }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData("text");
+                          if (pasted) { e.preventDefault(); applyEditProxyPaste(pasted); }
+                        }}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyEditProxyPaste(editProxyPaste); } }}
+                      />
+                    </label>
+                    <button type="button" className="btn" onClick={() => void pasteEditProxyFromClipboard()} title={t("Read proxy from clipboard and split protocol, host, port, username, and password")}>
+                      <Icon name="copy" className="sm" />{t("Paste from clipboard")}
+                    </button>
+                    <button type="button" className="btn accent" disabled={!editProxyPaste.trim()} onClick={() => applyEditProxyPaste(editProxyPaste)}>{t("Autofill")}</button>
+                  </div>
+                  {editProxyPasteOk && <div className="proxy-paste-ok"><Icon name="check" className="sm" />{editProxyPasteOk}</div>}
+                  {editProxyPasteErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{editProxyPasteErr}</div>}
                   <div className="fld-row">
                     <label className="fld type">
                       <span>{t("Proxy type")}</span>
@@ -5641,15 +6553,25 @@ function App() {
                       </select>
                     </label>
                     <label className="fld grow">
-                      <span>Proxy</span>
-                      <input value={editForm.proxy ?? ""} placeholder="host:port:username:password" onPaste={(e) => {
-                        // A pasted socks5:// or http:// address also sets the type selector; the text itself pastes as usual.
-                        const scheme = e.clipboardData.getData("text").trim().match(/^(socks5?|http)(:\/\/|\s)/i)?.[1]?.toLowerCase();
-                        if (scheme) setEF("proxyType", scheme === "http" ? "http" : "socks5");
-                      }} onChange={(e) => setEF("proxy", e.target.value)} />
-                      <small>{t("Leave blank to launch on a direct connection.")}</small>
+                      <span>{t("Host")}</span>
+                      <input value={editProxyFields.host} placeholder={t("blank = no proxy")} onPaste={onEditProxyFieldPaste} onChange={(e) => setEditProxyField("host", e.target.value)} />
+                    </label>
+                    <label className="fld port">
+                      <span>{t("Port")}</span>
+                      <input value={editProxyFields.port} inputMode="numeric" placeholder="8080" onPaste={onEditProxyFieldPaste} onChange={(e) => setEditProxyField("port", e.target.value)} />
                     </label>
                   </div>
+                  <div className="fld-row">
+                    <label className="fld grow">
+                      <span>{t("Proxy user")}</span>
+                      <input value={editProxyFields.user} onPaste={onEditProxyFieldPaste} onChange={(e) => setEditProxyField("user", e.target.value)} />
+                    </label>
+                    <label className="fld grow">
+                      <span>{t("Proxy pass")}</span>
+                      <input type="password" value={editProxyFields.pass} onChange={(e) => setEditProxyField("pass", e.target.value)} />
+                    </label>
+                  </div>
+                  <small className="muted">{t("Leave blank to launch on a direct connection.")}</small>
                   <div className="proxy-check-actions">
                     <button
                       type="button"
@@ -5659,9 +6581,23 @@ function App() {
                       onClick={checkEditedProxy}
                     >
                       <Icon name="activity" className="sm" />
-                      {editProxyCheck.checking ? "Checking…" : t("Check proxy")}
+                      {editProxyCheck.checking ? t("Checking…") : t("Check proxy")}
                     </button>
+                    {editHasProxy && (
+                      <button type="button" className="btn ghost" disabled={editSaving || timezoneBusy} onClick={clearEditProxy}>
+                        {t("Clear proxy")}
+                      </button>
+                    )}
                   </div>
+                  {editProxyHint && (
+                    <ProxyTypeHint hint={editProxyHint} busy={editSaving}
+                      onUseType={(type, result) => {
+                        setEF("proxy", withProxyType(editForm.proxy ?? "", type));
+                        setEF("proxyType", type);
+                        setEditProxyCheck({ checking: false, result, error: null });
+                      }}
+                      onSaveAnyway={() => void saveEdit(true)} />
+                  )}
                   <ProxyCheckFeedback hasProxy={editHasProxy} state={editProxyCheck} />
                   {!isCloudMode && !appMode?.legacyRemote && (
                     <>
@@ -5705,7 +6641,7 @@ function App() {
                         <span className="authcode">{editTotp.code.slice(0, 3)} {editTotp.code.slice(3)}</span>
                         <span className="authsecs" title={t("seconds until it refreshes")}>{editTotp.secs}s</span>
                         <button className="btn xs" onClick={() => navigator.clipboard?.writeText(editTotp.code)}>
-                          <Icon name="copy" className="sm" />Copy
+                          <Icon name="copy" className="sm" />{t("Copy")}
                         </button>
                       </div>
                     )}
@@ -5769,7 +6705,7 @@ function App() {
             </div>
             <div className="modal-foot">
               <button className="btn ghost" onClick={closeEdit}>{t("Cancel")}</button>
-              <button className="btn primary" disabled={editSaving || editLoading || timezoneBusy} onClick={saveEdit}>{editSaving ? t("Saving…") : t("Save changes")}</button>
+              <button className="btn primary" disabled={editSaving || editLoading || timezoneBusy} onClick={() => void saveEdit()}>{editSaving ? (editProxyCheck.checking ? t("Checking proxy…") : t("Saving…")) : t("Save changes")}</button>
             </div>
           </div>
         </div>
@@ -5781,7 +6717,7 @@ function App() {
         <div className="modal-backdrop">
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <Icon name="fileImport" />Import profiles
+              <Icon name="fileImport" />{t("Import profiles")}
               <button type="button" className="modal-close" aria-label={t("Close")} onClick={closeBulk}><Icon name="close" className="sm" /></button>
             </div>
             <div className="modal-body">
@@ -5812,6 +6748,14 @@ function App() {
                 >
                   <Icon name="copy" className="sm" />{t("Paste text")}
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  onClick={() => { closeBulk(); openBatchProxies(); }}
+                >
+                  <Icon name="activity" className="sm" />{t("Proxy list")}
+                </button>
               </div>
 
               {bulkSource === "file" ? (
@@ -5835,7 +6779,7 @@ function App() {
                           <span className="fname">{file.name}</span>
                           <button
                             type="button"
-                            aria-label={`Remove ${file.name}`}
+                            aria-label={t("Remove {name}", { name: file.name })}
                             onClick={() => setBulkFiles((files) => files.filter((candidate) => candidate !== file))}
                           ><Icon name="close" className="sm" /></button>
                         </span>
@@ -5886,7 +6830,7 @@ function App() {
                 {t("Anything chosen above overrides that field on every imported record, including provider exports that already carry a group.")}
               </p>
               <p className="formnote">
-                {t("An AliasMode export also carries")} <code>seed</code>{t("(seed)")}、<code>timezone</code>{t("(timezone)")}{t(" and ")}{" "}
+                {t("An AliasMode export also carries")} <code>seed</code> {t("(seed)")}, <code>timezone</code>{t("(timezone)")}{t(" and ")}{" "}
                 <code>platform_os</code>{t("(operating system)")}{t(", which recreate the exact browser fingerprint. Its")}{" "}
                 <code>fp_*</code> {t("columns are a")} <b>{t("record")}</b>{" "}
                 {t("of the fingerprint that was measured, not settings — they are checked after the browser opens, never applied to it.")}
@@ -5909,6 +6853,195 @@ function App() {
         </div>
       )}
 
+      {showBatchProxies && (
+        <div className="modal-backdrop">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="batch-proxies-title" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head" id="batch-proxies-title">
+              <Icon name="activity" />{t("Create profiles from proxy list")}
+              <button type="button" className="modal-close" aria-label={t("Close")} disabled={batchProxyBusy} onClick={closeBatchProxies}><Icon name="close" className="sm" /></button>
+            </div>
+            <div className="modal-body">
+              <div className="segmented" role="tablist" aria-label={t("Import source")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  disabled={batchProxyBusy}
+                  onClick={() => { closeBatchProxies(); openBulk(); }}
+                >
+                  <Icon name="fileImport" className="sm" />{t("From file")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={false}
+                  disabled={batchProxyBusy}
+                  onClick={() => { closeBatchProxies(); openBulk(); setBulkSource("paste"); }}
+                >
+                  <Icon name="copy" className="sm" />{t("Paste text")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  className="active"
+                >
+                  <Icon name="activity" className="sm" />{t("Proxy list")}
+                </button>
+              </div>
+              <p className="hint">{t("Paste one proxy per line to create one profile per proxy. Protocols (http://, https://, socks5://) are detected automatically; lines without a scheme use the default proxy type below.")}</p>
+              {batchProxyNotice && <div className="modal-ok" role="status"><Icon name="check" className="sm" />{batchProxyNotice}</div>}
+              {batchProxyErr && <div className="modal-err" role="alert"><Icon name="alert" className="sm" />{batchProxyErr}</div>}
+
+              <div className="fld">
+                <div className="fld-row" style={{ alignItems: "center", justifyContent: "space-between" }}>
+                  <span>{t("Proxy list")} <span className="muted">{t("(one per line · # comments and blank lines skipped)")}</span></span>
+                  <span style={{ display: "inline-flex", gap: 6 }}>
+                    <button type="button" className="btn xs" disabled={batchProxyBusy} onClick={() => void pasteBatchProxiesFromClipboard()}>
+                      <Icon name="copy" className="sm" />{t("Paste from clipboard")}
+                    </button>
+                    {batchProxyText && (
+                      <button type="button" className="btn xs ghost" disabled={batchProxyBusy} onClick={() => { setBatchProxyText(""); setBatchProxyErr(null); setBatchProxyNotice(null); }}>
+                        {t("Clear")}
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <textarea
+                  rows={7}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={batchProxyBusy}
+                  value={batchProxyText}
+                  placeholder={"socks5://user:pass@1.2.3.4:1080\nhttp://user:pass@proxy.example.com:8080\n1.2.3.5:8080:user:pass\nuser:pass@1.2.3.6:8080"}
+                  onChange={(event) => { setBatchProxyText(event.target.value); setBatchProxyErr(null); }}
+                />
+                <small>
+                  {batchProxyParsed.totalLines === 0
+                    ? t("Accepts URLs, host:port:user:pass, user:pass@host:port, IPv6, and space/tab-separated lines.")
+                    : (() => {
+                        const counts = { http: 0, https: 0, socks5: 0 };
+                        for (const entry of batchProxyParsed.valid) counts[entry.proxy.type]++;
+                        const breakdown = ([
+                          counts.http ? `${counts.http} HTTP` : "",
+                          counts.https ? `${counts.https} HTTPS` : "",
+                          counts.socks5 ? `${counts.socks5} SOCKS5` : "",
+                        ]).filter(Boolean).join(" · ");
+                        const parts = [
+                          t("{count} valid proxy(ies)", { count: batchProxyParsed.valid.length }) + (breakdown ? ` (${breakdown})` : ""),
+                          ...(batchProxyParsed.errors.length ? [t("{count} invalid line(s)", { count: batchProxyParsed.errors.length })] : []),
+                          ...(batchProxyParsed.duplicates ? [t("{count} duplicate(s) skipped", { count: batchProxyParsed.duplicates })] : []),
+                        ];
+                        return parts.join(" · ");
+                      })()}
+                </small>
+              </div>
+
+              {batchProxyParsed.valid.length > 0 && (
+                <div className="fld">
+                  <span>{t("Parsed preview")}</span>
+                  <div style={{ maxHeight: 132, overflowY: "auto", border: "1px solid var(--line)", borderRadius: "var(--r-md)", padding: "6px 10px", background: "var(--surface-sunken)", fontSize: 12 }}>
+                    {batchProxyParsed.valid.slice(0, 8).map((entry, idx) => (
+                      <div key={`${entry.line}-${idx}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 0" }}>
+                        <span className="muted mono" style={{ minWidth: 32 }}>#{entry.line}</span>
+                        <span className="filechip" style={{ height: 20, padding: "0 6px" }}>{proxyTypeLabel(entry.proxy.type)}</span>
+                        <span className="mono">{formatProxyDisplay(entry.proxy)}</span>
+                        {entry.proxy.user && <span className="muted mono">({entry.proxy.user})</span>}
+                      </div>
+                    ))}
+                    {batchProxyParsed.valid.length > 8 && (
+                      <div className="muted" style={{ paddingTop: 4 }}>
+                        {t("… and {count} more", { count: batchProxyParsed.valid.length - 8 })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {batchProxyParsed.errors.length > 0 && (
+                <div className="modal-err" role="alert" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <Icon name="alert" className="sm" />
+                    <strong>{t("{count} line(s) could not be parsed (skipped on create):", { count: batchProxyParsed.errors.length })}</strong>
+                  </div>
+                  {batchProxyParsed.errors.slice(0, 6).map((item) => (
+                    <div key={item.line} className="mono" style={{ fontSize: 11.5 }}>
+                      {t("Line {line}: {error}", { line: item.line, error: item.error })}
+                    </div>
+                  ))}
+                  {batchProxyParsed.errors.length > 6 && (
+                    <div style={{ fontSize: 11.5 }}>{t("… and {count} more", { count: batchProxyParsed.errors.length - 6 })}</div>
+                  )}
+                </div>
+              )}
+
+              <div className="fld-row">
+                <label className="fld grow">
+                  <span>{t("Name prefix")}</span>
+                  <input
+                    value={batchProxyPrefix}
+                    disabled={batchProxyBusy}
+                    placeholder="Profile"
+                    onChange={(event) => setBatchProxyPrefix(event.target.value)}
+                  />
+                  <small>{batchProxyPrefix.trim()
+                    ? t("Profiles will be named “{prefix} 1”, “{prefix} 2”, …", { prefix: batchProxyPrefix.trim() })
+                    : t("Blank uses auto-generated names.")}</small>
+                </label>
+                <label className="fld grow">
+                  <span>{isCloudMode ? t("Destination folder") : t("Assign to group")}</span>
+                  <GroupPicker value={batchProxyGroup} onChange={setBatchProxyGroup} groups={editableGroups} allowCreate={!isCloudMode} />
+                </label>
+              </div>
+
+              <div className="fld-row">
+                <label className="fld grow">
+                  <span>{t("Browser")}</span>
+                  <select value={batchProxyEngine} disabled={batchProxyBusy} onChange={(event) => setBatchProxyEngine(event.target.value as "chromium" | "firefox")}>
+                    <option value="chromium">{t("Chrome")}</option>
+                    <option value="firefox">{t("Firefox")}</option>
+                  </select>
+                </label>
+                <label className="fld grow">
+                  <span>{t("Default proxy type")} <span className="muted">{t("(when omitted)")}</span></span>
+                  <select value={batchProxyDefaultType} disabled={batchProxyBusy} onChange={(event) => setBatchProxyDefaultType(event.target.value as ProxyKind)}>
+                    <option value="http">HTTP</option>
+                    <option value="socks5">SOCKS5</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="extchk">
+                <input type="checkbox" checked={batchProxyDeduplicate} disabled={batchProxyBusy} onChange={(event) => setBatchProxyDeduplicate(event.target.checked)} />
+                <span>{t("Skip duplicate proxies")}</span>
+              </label>
+            </div>
+            <div className="modal-foot">
+              {batchProxyProgress && (
+                <span className="hint" role="status">
+                  {t("Creating {completed} / {total}…", { completed: batchProxyProgress.completed, total: batchProxyProgress.total })}
+                </span>
+              )}
+              <span className="spacer" />
+              <button type="button" className="btn ghost" disabled={batchProxyBusy} onClick={closeBatchProxies}>{t("Cancel")}</button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={batchProxyBusy || batchProxyParsed.valid.length === 0}
+                onClick={() => void submitBatchProxies()}
+              >
+                <Icon name="plus" className="sm" />
+                {batchProxyBusy
+                  ? t("Creating…")
+                  : batchProxyParsed.valid.length === 1
+                    ? t("Create 1 profile")
+                    : t("Create {count} profiles", { count: batchProxyParsed.valid.length })}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showUpdate && (
         /* Form dialog: a stray backdrop click must not discard typed input —
            close via Cancel, the X, or Escape (the backdrop has no onClick). */
@@ -5919,7 +7052,7 @@ function App() {
               {updateErr && <div className="modal-err"><Icon name="alert" className="sm" />{updateErr}</div>}
               {updateResult && <div className="modal-ok"><Icon name="check" className="sm" />{updateResult}</div>}
               <ol className="steps">
-                <li><b>{t("Export")}</b> {t("the profiles you want to change — that gives you a file with each profile's")} — that gives you a file with each profile's <code>id</code> {t("(how rows are matched).")}</li>
+                <li><b>{t("Export")}</b> {t("the profiles you want to change — that gives you a file with each profile's")} <code>id</code> {t("(how rows are matched).")}</li>
                 <li><b>{t("Edit")}</b> {t("the columns you want (name, username, password, 2FA, proxy…). Keep the")} <code>id</code> {t("column; delete any column you don't want to touch.")}</li>
                 {!isCloudMode && <li>{t("Add a")} <code>custom_no</code> {t("column to renumber profiles in bulk — that number shows in the roster and in the launched browser's window title.")}</li>}
                 <li><b>{t("Re-upload")}</b> {t("the edited file below. IDs in the file determine which profiles change, not the current selection. Cookies & fingerprints are preserved — editing a")} <code>cookie</code> or <code>ua</code> {t("column has no effect.")}</li>
@@ -5950,7 +7083,7 @@ function App() {
               >
                 <Icon name="export" />
                 <b>{t("Drag & drop the edited file, or click to choose")}</b>
-                <div className="sub">CSV, <code>.txt</code> or Excel <code>.xlsx</code> with an <code>id</code> column</div>
+                <div className="sub">{t("CSV, .txt or Excel .xlsx with an id column")}</div>
               </div>
               <input
                 ref={updateFileRef}
@@ -5962,7 +7095,7 @@ function App() {
               {updateFile && <div className="bulkfiles"><Icon name="file" className="sm" />{t("Selected:")} <b>{updateFile.name}</b></div>}
             </div>
             <div className="modal-foot">
-              <button className="btn ghost" onClick={() => setShowUpdate(false)}>Close</button>
+              <button className="btn ghost" onClick={() => setShowUpdate(false)}>{t("Close")}</button>
               <button className="btn primary" disabled={updateBusy || !updateFile} onClick={submitUpdate}>{updateBusy ? t("Updating…") : t("Update profiles")}</button>
             </div>
           </div>

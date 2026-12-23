@@ -19,9 +19,9 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // own directory, so a browser still running from an earlier build keeps its files.
 // A new build changes the version, the release tag, and each target's two SHA-256 values and archive size.
 // Every pin is in this block; names, runtime folders and download URLs derive from OWN_VERSION and OWN_RELEASE.
-const OWN_VERSION = "160.0.8195.19";
+const OWN_VERSION = "160.0.8195.83";
 const OWN_RELEASE = "aliasmode.1";
-// TODO-PIN-160: v160.0.8195.19-aliasmode.1 is not published yet. Fill in each target's two SHA-256
+// TODO-PIN-160: v160.0.8195.83-aliasmode.1 is not published yet. Fill in each target's two SHA-256
 // values and archive size from the release's SHA256SUMS.txt, checked by download. Until then no
 // download can match these values, so no 160 archive installs.
 const PINS = {
@@ -47,7 +47,7 @@ const PINS = {
   },
 };
 const OWN_RELEASE_URL = `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${OWN_VERSION}-${OWN_RELEASE}`;
-/** The pinned AliasMode Chromium version, e.g. "160.0.8195.19". */
+/** The pinned AliasMode Chromium version, e.g. "160.0.8195.83". */
 export const ALIASMODE_CHROMIUM_VERSION = OWN_VERSION;
 /** The folder under the runtimes root that holds the pinned build. */
 export const ALIASMODE_CHROMIUM_RUNTIME_DIR = `chromium-${OWN_VERSION}-${OWN_RELEASE}`;

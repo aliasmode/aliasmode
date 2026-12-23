@@ -2,9 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "./i18n.tsx";
 import { readPref, writePref } from "./shell-prefs.ts";
 
-/* The invitation to the Telegram group. Everyone sees it. "Join" ends it for good;
+/* The invitation to the Telegram group of the app language. Everyone sees it. "Join" ends it for good;
    a dismissal brings it back later, up to TELEGRAM_PROMPT_SHOWS times in all. */
 export const TELEGRAM_PROMPT_KEY = "aliasmode.community.telegram";
+
+/** The group for the app language. Each group keeps its own answer, so a user who
+    joined the English group is still invited to the group in their language. */
+export function telegramGroup(language: string): { href: string; key: string } {
+  if (language.startsWith("zh")) return { href: "https://t.me/aliasmodeZH", key: `${TELEGRAM_PROMPT_KEY}.zh` };
+  if (language.startsWith("ru")) return { href: "https://t.me/aliasmodeRU", key: `${TELEGRAM_PROMPT_KEY}.ru` };
+  return { href: "https://t.me/aliasmode", key: TELEGRAM_PROMPT_KEY };
+}
+
 export const TELEGRAM_PROMPT_SHOWS = 3;
 export const TELEGRAM_PROMPT_GAP_MS = 3 * 86_400_000;
 /** The pop-up waits until the first screen is there. */
@@ -35,25 +44,26 @@ export function parseTelegramPromptState(raw: string | null): TelegramPromptStat
   } catch { return EMPTY; }
 }
 
-const loadState = () => parseTelegramPromptState(readPref(TELEGRAM_PROMPT_KEY));
-const saveState = (state: TelegramPromptState) => writePref(TELEGRAM_PROMPT_KEY, JSON.stringify(state));
+const loadState = (key: string) => parseTelegramPromptState(readPref(key));
+const saveState = (key: string, state: TelegramPromptState) => writePref(key, JSON.stringify(state));
 
 /** Shows the invitation once the app is ready, unless another dialog is open at that moment. */
-export function useTelegramPrompt(ready: boolean) {
+export function useTelegramPrompt(ready: boolean, key: string) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
+    setVisible(false);
     if (!ready) return;
-    const state = loadState();
+    const state = loadState(key);
     // Written again on each start, so the answer does not run out with the cookie.
-    if (state !== EMPTY) saveState(state);
+    if (state !== EMPTY) saveState(key, state);
     if (!telegramPromptDue(state, Date.now())) return;
     const timer = window.setTimeout(() => {
       if (!document.querySelector(".modal-backdrop")) setVisible(true);
     }, TELEGRAM_PROMPT_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [ready]);
-  const dismiss = useCallback(() => { saveState(dismissTelegramPrompt(loadState(), Date.now())); setVisible(false); }, []);
-  const join = useCallback(() => { saveState(joinTelegramPrompt(loadState())); setVisible(false); }, []);
+  }, [ready, key]);
+  const dismiss = useCallback(() => { saveState(key, dismissTelegramPrompt(loadState(key), Date.now())); setVisible(false); }, [key]);
+  const join = useCallback(() => { saveState(key, joinTelegramPrompt(loadState(key))); setVisible(false); }, [key]);
   return { visible, dismiss, join };
 }
 

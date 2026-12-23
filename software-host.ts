@@ -5,9 +5,11 @@
  * a remote session from a working GPU. Such a computer shows the true software renderer, as stock does.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { windowsSystemTool } from "./browser-install.ts";
 import { switchOff } from "./fingerprint.ts";
 
 /** Mesa's llvmpipe, softpipe and lavapipe, Google's SwiftShader, Windows' Basic Render Driver (WARP). */
@@ -50,11 +52,20 @@ const FIREFOX_PROBE_PREFS = {
   "browser.startup.homepage_override.mstone": "ignore", "trailhead.firstrun.didSeeAboutWelcome": true,
 };
 
-function stopTree(child: ChildProcess): void {
-  if (!child.pid) return;
+/**
+ * Kills the probe browser and its children. On Windows taskkill starts by its full System32 path (some
+ * computers have no System32 on PATH), and a failed start is ignored: an unhandled spawn error ends the app.
+ */
+export function stopTree(
+  child: Pick<ChildProcess, "pid" | "exitCode" | "signalCode">, platform: NodeJS.Platform = process.platform, start: typeof spawn = spawn,
+): void {
+  // Windows reuses the pid of an exited process at once: killing that tree could end another program.
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
-    if (process.platform === "win32") spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
-    else process.kill(-child.pid, "SIGKILL");
+    if (platform === "win32") {
+      start(windowsSystemTool("taskkill.exe"), ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true })
+        .once("error", () => {});
+    } else process.kill(-child.pid, "SIGKILL");
   } catch {}
 }
 
@@ -99,8 +110,9 @@ export async function probeRenderer(
     clearTimeout(timer);
     if (child) stopTree(child);
     server.stop(true);
-    // The browser may still hold files for a moment after it is killed.
-    setTimeout(() => rmSync(profileDir, { recursive: true, force: true }), 2_000).unref?.();
+    // The browser may still hold files for a while after it is killed (Windows answers EBUSY or EPERM).
+    // A throw in a timer ends the app, so the removal is asynchronous, retried, and never throws.
+    setTimeout(() => { void rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 1_000 }).catch(() => {}); }, 2_000).unref?.();
   }
 }
 

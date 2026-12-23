@@ -216,6 +216,7 @@ export class ProfileStore {
       "display_scale REAL NOT NULL DEFAULT 0",
       "block_media INTEGER NOT NULL DEFAULT 0",
       "identity_json TEXT NOT NULL DEFAULT ''",
+      "notes TEXT",
     ]) {
       try {
         this.db.exec(`ALTER TABLE profiles ADD COLUMN ${col}`);
@@ -293,7 +294,7 @@ export class ProfileStore {
     // Migrations for stores predating the AdsPower-parity bookkeeping columns
     // (created_at: profile creation; last_open_at: most recent launch). Both
     // surface through the AdsPower /api/v1/user/list facade.
-    for (const col of ["created_at INTEGER NOT NULL DEFAULT 0", "last_open_at INTEGER NOT NULL DEFAULT 0"]) {
+    for (const col of ["created_at INTEGER NOT NULL DEFAULT 0", "last_open_at INTEGER NOT NULL DEFAULT 0", "cloud_version INTEGER"]) {
       try {
         this.db.exec(`ALTER TABLE profiles ADD COLUMN ${col}`);
       } catch {
@@ -384,15 +385,15 @@ export class ProfileStore {
     this.db
       .query(
         `INSERT INTO profiles
-           (id, engine, chromium_runtime, hardware_json, firefox_config_json, acc_id, name, "group", platform, username, password, email, email_password, twofa, proxy_json, proxy_error, extensions_json, tags_json, custom_no, ua, timezone, timezone_manual, locale_manual, block_media, locale,
+           (id, engine, chromium_runtime, hardware_json, firefox_config_json, acc_id, name, "group", platform, username, password, email, email_password, twofa, proxy_json, proxy_error, extensions_json, tags_json, custom_no, ua, timezone, timezone_manual, locale_manual, block_media, notes, locale,
             screen_width, screen_height, fingerprint_seed, platform_os, fp_observed_json, fp_expected_json, fp_verdict_json, cookies_json, seeded, created_at)
          -- fp_verdict_json is literal '': a verdict is a COMPUTED fact, written
          -- only by saveObservedFingerprint from a real measurement. If a caller
          -- could supply one, an import could hand itself a "verified" badge and
          -- the badge would mean nothing.
-         VALUES ($id,$engine,$chromiumRuntime,$hardware,$firefox,$acc,$name,$group,$platform,$user,$pass,$email,$emailPass,$twofa,$proxy,$proxyError,$ext,$tags,$customNo,$ua,$tz,$tzManual,$localeManual,$blockMedia,$locale,$w,$h,$seed,$platformOs,$fpObserved,$fpExpected,'',$cookies,$seeded,$created)
+         VALUES ($id,$engine,$chromiumRuntime,$hardware,$firefox,$acc,$name,$group,$platform,$user,$pass,$email,$emailPass,$twofa,$proxy,$proxyError,$ext,$tags,$customNo,$ua,$tz,$tzManual,$localeManual,$blockMedia,$notes,$locale,$w,$h,$seed,$platformOs,$fpObserved,$fpExpected,'',$cookies,$seeded,$created)
          ON CONFLICT(id) DO UPDATE SET
-           engine=$engine, firefox_config_json=$firefox, hardware_json=$hardware, timezone_manual=$tzManual, locale_manual=$localeManual, block_media=$blockMedia,
+           engine=$engine, firefox_config_json=$firefox, hardware_json=$hardware, timezone_manual=$tzManual, locale_manual=$localeManual, block_media=$blockMedia, notes=$notes,
            acc_id=$acc, name=$name, "group"=$group, platform=$platform, username=$user, password=$pass,
            email=$email, email_password=$emailPass, twofa=$twofa,
            -- An unrelated edit to a quarantined profile must preserve the raw
@@ -458,6 +459,7 @@ export class ProfileStore {
         $tzManual: p.timezoneManual ? 1 : 0,
         $localeManual: p.localeManual ? 1 : 0,
         $blockMedia: p.blockMedia ? 1 : 0,
+        $notes: p.notes ?? null,
         $locale: p.locale ?? "",
         $w: p.screenWidth,
         $h: p.screenHeight,
@@ -491,7 +493,7 @@ export class ProfileStore {
     this.transaction(() => {
       this.db.query(
         `UPDATE profiles SET session_json = '', session_restore_pending = 0, cookies_json = '[]', pending_cookies_json = '[]',
-           seeded = 0, display_scale = 0, hardware_json = '', identity_json = '', fp_observed_json = '', fp_expected_json = '', fp_verdict_json = ''
+           seeded = 0, display_scale = 0, hardware_json = '', identity_json = '', fp_observed_json = '', fp_expected_json = '', fp_verdict_json = '', cloud_version = NULL
          WHERE id = ?`,
       ).run(p.id);
       this.upsertProfile(p);
@@ -503,9 +505,20 @@ export class ProfileStore {
     return !!this.db.query(`SELECT 1 FROM profiles WHERE lower(id) = lower(?) AND id <> ?`).get(id, id);
   }
 
-  /** Pins the display scale a Chromium 155 profile's pages draw at. */
-  setDisplayScale(id: string, scale: number): void {
-    this.db.query("UPDATE profiles SET display_scale = ? WHERE id = ?").run(scale, id);
+  /** Pins (or clears, on an authoritative Cloud restore) the display scale a Chromium 155 profile's pages draw at. */
+  setDisplayScale(id: string, scale: number | undefined): void {
+    this.db.query("UPDATE profiles SET display_scale = ? WHERE id = ?").run(scale ?? 0, id);
+  }
+
+  /** Authoritative restores may set or clear stored Chromium identity metadata. */
+  setIdentity(id: string, identity: Profile["identity"]): void {
+    const normalized = normalizeProfileIdentity(identity);
+    this.db.query("UPDATE profiles SET identity_json = ? WHERE id = ?").run(normalized ? JSON.stringify(normalized) : "", id);
+  }
+
+  /** Records the Cloud profile version mirrored in this local cache row, so restarts detect remote edits. */
+  setCloudVersion(id: string, version: number | null): void {
+    this.db.query("UPDATE profiles SET cloud_version = ? WHERE id = ?").run(version, id);
   }
 
   /** Explicit edits and authoritative restores may clear stored hardware; the engine then chooses. */
@@ -566,18 +579,20 @@ export class ProfileStore {
   }
 
   /** What a Cloud roster row shows from the local copy, read in one query without parsing whole profiles. */
-  listRosterFields(): Map<string, Pick<Profile, "engine" | "chromiumRuntime" | "proxy" | "proxyError">> {
+  listRosterFields(): Map<string, Pick<Profile, "engine" | "chromiumRuntime" | "proxy" | "proxyError"> & { serial: number; cloudVersion?: number }> {
     const rows = this.db.query<any, []>(
-      `SELECT id, engine, chromium_runtime, proxy_json, proxy_error FROM profiles WHERE trashed_at = 0`,
+      `SELECT rowid AS serial, id, engine, chromium_runtime, proxy_json, proxy_error, cloud_version FROM profiles WHERE trashed_at = 0`,
     ).all();
     return new Map(rows.map((row) => {
       const engine = storedProfileEngine(row.engine);
       const stored = readStoredProxy(row.proxy_json, row.proxy_error);
       return [row.id, {
+        serial: row.serial,
         engine,
         ...(engine === "chromium" && row.chromium_runtime === "aliasmode" ? { chromiumRuntime: "aliasmode" as const } : {}),
         proxy: stored.proxy,
         ...(stored.error ? { proxyError: stored.error } : {}),
+        ...(typeof row.cloud_version === "number" ? { cloudVersion: row.cloud_version } : {}),
       }];
     }));
   }
@@ -1281,6 +1296,7 @@ function rowToProfile(row: any): Profile {
     ...(row.timezone_manual ? { timezoneManual: true } : {}),
     ...(row.locale_manual ? { localeManual: true } : {}),
     ...(row.block_media ? { blockMedia: true as const } : {}),
+    ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
     ...(row.display_scale >= 1 ? { displayScale: row.display_scale } : {}),
     ...(row.locale ? { locale: row.locale } : {}),
     screenWidth: row.screen_width ?? 1920,

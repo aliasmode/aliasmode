@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentTurns, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, toolLabel } from "./agent.tsx";
+import { agentTurns, clip, describeStep, filterConversations, formatMicroUsd, groupConversations, mentionAt, toolLabel } from "./agent.tsx";
 import { translate } from "./i18n.tsx";
 import { parseInline, parseMarkdown, safeHref, type MdBlock } from "./markdown.tsx";
 
@@ -134,4 +134,23 @@ test("markdown: only web and mail links become links", () => {
   expect(safeHref("javascript:alert(1)")).toBeNull();
   expect(safeHref("data:text/html,x")).toBeNull();
   expect(safeHref("www.example.com")).toBe("https://www.example.com");
+});
+
+test("the composer is not a form, so the model settings form cannot be nested inside it", async () => {
+  const source = await Bun.file(new URL("./agent.tsx", import.meta.url)).text();
+  expect(source).not.toContain('<form className="agent-composer"');
+  expect(source).not.toContain('type="submit" className="agent-send"');
+  expect(source).toContain('className="agent-settings"');
+});
+
+test("secrets vault step description and the @ picker", () => {
+  const t = (source: string) => translate({ "en-US": {} }, "en-US", source);
+  expect(describeStep({ name: "aliasmode_secrets_list", args: "{}" }, t)).toEqual({
+    label: "Checked secrets vault",
+    icon: "lock",
+  });
+  // "@" opens the picker only for the word at the caret, and not inside an email address.
+  expect(mentionAt("Log in with @x ma", 14)).toEqual({ start: 12, query: "x" });
+  expect(mentionAt("@", 1)).toEqual({ start: 0, query: "" });
+  expect(mentionAt("me@x.com", 8)).toBeNull();
 });

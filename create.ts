@@ -51,6 +51,7 @@ export interface NewProfileInput {
   cores?: string;
   /** Save proxy traffic: no images, no autoplay. */
   blockMedia?: boolean;
+  notes?: string;
 }
 
 // Realistic desktop resolutions, so each created profile gets a varied screen.
@@ -167,6 +168,7 @@ export function buildNewProfile(
     email: (input.email || "").trim(),
     emailPassword: input.emailPassword || "",
     twofa: (input.twofa || "").trim(),
+    ...(input.notes?.trim() ? { notes: input.notes.trim() } : {}),
     proxy,
     customNo: parseStrictCustomNo(input.customNo),
     ua: typeof firefoxUa === "string" ? firefoxUa : "", // Firefox's UA is generated with its persisted Camoufox config

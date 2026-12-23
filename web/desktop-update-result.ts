@@ -72,6 +72,17 @@ export function parseDesktopUpdateResult(value: unknown): DesktopUpdateResult | 
 // Each hint is a full sentence per platform so translations never mix languages.
 const MAC = typeof navigator !== "undefined" && /Macintosh/.test(navigator.userAgent);
 
+/** Cookie with the last version whose successful update was shown. */
+export const UPDATE_SUCCESS_SHOWN_KEY = "aliasmode.update-success-shown";
+
+/**
+ * The shell returns the last update result at every start. A success shows once per version:
+ * true when `shownVersion` (the cookie) already names this result's version. Warnings and failures always show.
+ */
+export function updateSuccessAlreadyShown(result: DesktopUpdateResult | null, shownVersion: string | null): boolean {
+  return result?.state === "succeeded" && shownVersion === result.version;
+}
+
 export function describeDesktopUpdateResult(result: DesktopUpdateResult, t: (key: string, values?: Record<string, string>) => string): DesktopUpdateResultSummary {
   if (result.state === "succeeded") {
     return {

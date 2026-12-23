@@ -109,6 +109,22 @@ test("a typed Cloud timezone and CPU count travel to every device and survive a 
   expect(authoritative.payload.profile.hardware.cores).not.toBe(6);
 });
 
+test("a Cloud note travels in the payload, and an empty one is sent so Cloud removes it", async () => {
+  const authoritative = { ...response(), payload: payload() as any };
+  const editor = new CloudProfileEditor({
+    getProfile: async () => authoritative,
+    updateProfile: async (_id: string, request: any) => { authoritative.payload = request.payload; },
+  } as any, readOnlyStore());
+  await editor.save("cloud1", 7, { name: "Renamed" });
+  expect("notes" in authoritative.payload.profile).toBe(false);
+  await editor.save("cloud1", 7, { notes: " Warm up " });
+  expect(authoritative.payload.profile.notes).toBe("Warm up");
+  await editor.save("cloud1", 7, { name: "Again" });
+  expect(await editor.get("cloud1")).toMatchObject({ name: "Again", notes: "Warm up" });
+  await editor.save("cloud1", 7, { notes: "" });
+  expect(authoritative.payload.profile.notes).toBe("");
+});
+
 test("the Cloud blockMedia switch travels in the payload and clears when turned off", async () => {
   const authoritative = { ...response(), payload: payload() as any };
   const editor = new CloudProfileEditor({
