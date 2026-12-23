@@ -237,7 +237,9 @@ async function main(): Promise<void> {
   const firefoxTag = arg("firefox-build") ? "local" : arg("firefox-release") ?? PINNED_FIREFOX_RELEASE;
   const firefox = arg("firefox-build")
     ? { path: resolve(arg("firefox-build")!), sha256: await sha256File(resolve(arg("firefox-build")!)) }
-    : await installFirefoxRelease(runtimes, firefoxTag);
+    // Not for a run without a Firefox target: the pinned release may not be published yet.
+    : !only || only.some((label) => label.startsWith("aliasmode-firefox")) ? await installFirefoxRelease(runtimes, firefoxTag) : undefined;
+  const engines = [...(chromium ? ["chromium"] as const : []), ...(firefox ? ["firefox"] as const : [])];
   const noSandbox = process.platform === "linux" && linuxChromiumSandboxBlocked();
   const baseArgs = [`--aliasmode-launcher-pid=${process.pid}`, ...(noSandbox ? ["--no-sandbox"] : [])];
   const stockChrome = process.env.CHROME_BIN ?? (WIN ? "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" : "google-chrome");
@@ -253,7 +255,7 @@ async function main(): Promise<void> {
   targets.push({ ...targets[0]!, label: "stock-chrome-2" }, { ...targets[1]!, label: "stock-firefox-2" });
   const chromiumVersion = basename(dirname(chromium));
   for (const os of [...new Set(["windows", HOST_OS])]) {
-    for (const engine of chromium ? ["chromium", "firefox"] as const : ["firefox"] as const) {
+    for (const engine of engines) {
       const profile = buildProfile(engine, os, `engaudit-${engine}-${os}`);
       for (const mode of engine === "chromium" ? ["app", "plain", "attached"] as const : ["app"] as const) {
         const label = `aliasmode-${engine}-${os}${mode === "app" ? "" : `-${mode}`}`;
@@ -266,7 +268,7 @@ async function main(): Promise<void> {
         const l = launcher(store, spec, "PROFILES", mode === "plain" ? undefined : new AutofillBridge(store));
         if (engine === "chromium") {
           writeFileSync(join(dir, "argv.json"), JSON.stringify([chromium, ...l.buildArgs(profile, 0, "USER_DATA_DIR", [], undefined, false)], null, 1));
-        } else {
+        } else if (firefox) {
           const pack = firefoxFontPackFor(os as "windows" | "macos" | "linux");
           const fontsDir = pack ? firefoxFontPackFontsDir(runtimes, pack) : undefined;
           writeFileSync(join(dir, "firefox-launch.json"), JSON.stringify({
@@ -334,7 +336,7 @@ async function main(): Promise<void> {
   const summary = [
     `# Engine audit ${new Date().toISOString()}`, "",
     `Host: ${process.platform} ${process.arch}, ${availableParallelism()} threads. Profiles: seed ${SEED}, ${TIMEZONE}, ${LOCALE}, 1920x1080, no proxy.`,
-    `Engines: Chromium ${chromium}; Firefox ${firefoxTag} ${firefox.path}.${noSandbox ? " Chromium runs with --no-sandbox (this host blocks its sandbox)." : ""}`, "",
+    `Engines: Chromium ${chromium}; Firefox ${firefox ? `${firefoxTag} ${firefox.path}` : "not in this run"}.${noSandbox ? " Chromium runs with --no-sandbox (this host blocks its sandbox)." : ""}`, "",
     "| Run | Engine | Check: headline, fail, warn, info | Lab (diff vs stock), UA |", "|---|---|---|---|", ...rows, "",
   ].join("\n");
   writeFileSync(join(out, "summary.md"), summary);
