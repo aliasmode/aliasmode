@@ -11,7 +11,8 @@
  * On a larger display, a maximize gives the window the profile's
  * available screen at the display's corner, as a maximize on that smaller
  * screen would, and maximizing it again brings back the window from before.
- * A normal window dragged larger is shrunk to fit. The position is the user's:
+ * A normal window larger than the profile's screen is shrunk to its available screen; a snapped
+ * or tall one within that screen stays, as in stock Chrome. The position is the user's:
  * windows can still sit anywhere, on any monitor. Fullscreen and minimized
  * windows are left alone. It never attaches to a page.
  */
@@ -56,6 +57,9 @@ function maximizedBorder({ left = 0, top = 0 }: WindowBounds): number {
   return insets.length ? Math.min(...insets) : 0;
 }
 
+/** A window snapped on Windows reaches this far below the taskbar's edge: 974x1047 above a 40 px taskbar on a 1080 px screen. */
+const RESIZE_BORDER = 8;
+
 /**
  * The largest window size Chromium draws at `scale` that a page reads as no more than `size`.
  * It rounds a window out to whole device pixels and back: 566 at 125% is 708 px, read as 567.
@@ -69,8 +73,8 @@ function sizeAtScale(size: number, scale: number): number {
 /**
  * The bounds that make a window fit `area`'s size, or null when it already does or must be left
  * alone. At a fractional scale CDP rounds a maximized window's bounds outward: one that a page
- * reads as 1536x826 at 125% comes back as (-6,-6,1550,839), 2 px too large. A maximized window
- * may cover the profile's whole `screen`, as fullscreen does.
+ * reads as 1536x826 at 125% comes back as (-6,-6,1550,839), 2 px too large. A window
+ * may cover the profile's whole `screen`, and a normal one may pass it by its resize border.
  */
 export function fitWindow(bounds: WindowBounds, area: ScreenArea, scale = 1, screen: Pick<ScreenArea, "width" | "height"> = area): ScreenArea | null {
   const { windowState } = bounds;
@@ -82,9 +86,8 @@ export function fitWindow(bounds: WindowBounds, area: ScreenArea, scale = 1, scr
   const top = bounds.top + border;
   const width = bounds.width - 2 * border;
   const height = bounds.height - 2 * border;
-  const slack = maximized && !Number.isInteger(scale) ? 2 : 0;
-  const most = maximized ? screen : area;
-  if (width <= most.width + slack && height <= most.height + slack) return null;
+  const slack = !maximized ? RESIZE_BORDER : Number.isInteger(scale) ? 0 : 2;
+  if (width <= screen.width + slack && height <= screen.height + slack) return null;
   return { left, top, width: Math.min(width, sizeAtScale(area.width, scale)), height: Math.min(height, sizeAtScale(area.height, scale)) };
 }
 
