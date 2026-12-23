@@ -1012,7 +1012,7 @@ pub async fn update_now(
             Err(INSTALLATION_UNSAFE.to_owned())
         }
         Err(UpdatePreparationError::Cleanup(error)) => {
-            eprintln!("AliasMode update browser cleanup failed: {error}");
+            log_update_failure(&data_dir, &expected_version, "browser cleanup", &error);
             record_update_failure(&data_dir, &handoff.id, UpdateFailureReason::BrowserCleanup);
             shutdown::exit_after_update_cleanup_failure(app, &sidecar, error);
             Err(CLEANUP_FAILED.to_owned())
