@@ -13,7 +13,7 @@
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
 import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaOs, normalizeChromiumRuntime, syncFirefoxTimezone } from "./firefox-config.ts";
 import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
-import { deterministicSeed, generateProfileHardware, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
+import { deterministicSeed, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
 import { hostGpuVendor } from "./host-gpu.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
@@ -119,6 +119,12 @@ function newProfileGpuVendor(): string | undefined {
   return switchOff("gpu-family") ? undefined : hostGpuVendor();
 }
 
+/** The identity of an AliasMode Chromium profile with this system, made on this computer. */
+function chromiumIdentityHere(platformOs: string, gpuVendor: string | undefined) {
+  const host = hostPlatformOs();
+  return newChromiumIdentity(newProfileGpuIdentity(platformOs, host, gpuVendor), platformOs === host ? hostOsRelease() : undefined);
+}
+
 /** `gpuVendor` is this computer's GPU vendor: a new profile claims a GPU of that vendor where it can. */
 export function buildNewProfile(
   input: NewProfileInput,
@@ -145,7 +151,7 @@ export function buildNewProfile(
   const firefox = engine === "firefox"
     ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor)
     : undefined;
-  const identity = chromiumRuntime ? newChromiumIdentity(newProfileGpuIdentity(platformOs, hostPlatformOs(), gpuVendor)) : undefined;
+  const identity = chromiumRuntime ? chromiumIdentityHere(platformOs, gpuVendor) : undefined;
   const firefoxUa = firefox?.config["navigator.userAgent"];
   const firefoxScreenWidth = firefox?.config["screen.width"];
   const firefoxScreenHeight = firefox?.config["screen.height"];
@@ -240,10 +246,9 @@ export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVe
   const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine());
   if (engine === "chromium") {
     const chromiumRuntime = defaultChromiumRuntime();
-    const gpu = chromiumRuntime
-      ? newProfileGpuIdentity(parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs(), hostPlatformOs(), gpuVendor)
+    const identity = chromiumRuntime
+      ? chromiumIdentityHere(parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs(), gpuVendor)
       : undefined;
-    const identity = chromiumRuntime ? newChromiumIdentity(gpu) : undefined;
     return { ...profile, engine, ...(chromiumRuntime ? { chromiumRuntime } : {}), ...(identity ? { identity } : {}) };
   }
   const platformOs = parsePlatformOs(profile.platformOs) ?? hostPlatformOs();

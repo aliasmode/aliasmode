@@ -382,6 +382,8 @@ export interface PortableProfileV6 {
     identity: PortableProfileIdentity & {
       /** The engine's GPU catalogue of the profile (a positive integer, e.g. 2). */
       gpuCatalogue: number;
+      /** The release of the profile's system (a positive integer, e.g. 11 for Windows 11). */
+      osRelease?: number;
     };
   };
   session: PortableSessionV1;

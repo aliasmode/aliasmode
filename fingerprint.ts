@@ -13,7 +13,7 @@
  *   --fingerprint-screen-width=N / --fingerprint-screen-height=N
  */
 
-import { availableParallelism } from "node:os";
+import { availableParallelism, release as systemRelease } from "node:os";
 import type { Profile, ProfileEngine, ProfileHardware, ProfileIdentity } from "./types.ts";
 import { proxyUrl } from "./proxy.ts";
 import { ALIASMODE_CHROMIUM_VERSION } from "./aliasmode-chromium.ts";
@@ -69,18 +69,20 @@ export function normalizeProfileIdentity(value: unknown): ProfileIdentity | unde
   const fail = () => { throw new Error("unsupported profile identity"); };
   const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const id = (v: unknown) => typeof v === "string" && IDENTITY_VALUE.test(v);
-  if (!isObject(value) || Object.keys(value).some((key) => key !== "gpu" && key !== "textBucket" && key !== "mediaCatalogue" && key !== "gpuCatalogue")) fail();
-  const { gpu, textBucket, mediaCatalogue, gpuCatalogue } = value as Record<string, unknown>;
+  if (!isObject(value) || Object.keys(value).some((key) => key !== "gpu" && key !== "textBucket" && key !== "mediaCatalogue" && key !== "gpuCatalogue" && key !== "osRelease")) fail();
+  const { gpu, textBucket, mediaCatalogue, gpuCatalogue, osRelease } = value as Record<string, unknown>;
   if (gpu !== undefined && (!isObject(gpu) || !id(gpu.vendor) || (gpu.anchor !== undefined && !id(gpu.anchor))
     || Object.keys(gpu).some((key) => key !== "vendor" && key !== "anchor"))) fail();
   if (textBucket !== undefined && !id(textBucket)) fail();
   if (mediaCatalogue !== undefined && !(Number.isSafeInteger(mediaCatalogue) && (mediaCatalogue as number) > 0)) fail();
   if (gpuCatalogue !== undefined && !(Number.isSafeInteger(gpuCatalogue) && (gpuCatalogue as number) > 0)) fail();
+  if (osRelease !== undefined && !(Number.isSafeInteger(osRelease) && (osRelease as number) > 0)) fail();
   const identity: ProfileIdentity = {
     ...(isObject(gpu) ? { gpu: { vendor: gpu.vendor as string, ...(gpu.anchor !== undefined ? { anchor: gpu.anchor as string } : {}) } } : {}),
     ...(textBucket !== undefined ? { textBucket: textBucket as string } : {}),
     ...(mediaCatalogue !== undefined ? { mediaCatalogue: mediaCatalogue as number } : {}),
     ...(gpuCatalogue !== undefined ? { gpuCatalogue: gpuCatalogue as number } : {}),
+    ...(osRelease !== undefined ? { osRelease: osRelease as number } : {}),
   };
   return Object.keys(identity).length ? identity : undefined;
 }
@@ -163,15 +165,30 @@ export const CHROMIUM_GPU_CATALOGUE_SWITCH = "--fingerprint-gpu-catalogue";
 /** The GPU table new AliasMode Chromium profiles store (ProfileIdentity.gpuCatalogue). */
 export const NEW_PROFILE_GPU_CATALOGUE = 2;
 
+/** Selects the release of the profile's system. */
+export const CHROMIUM_OS_RELEASE_SWITCH = "--fingerprint-os-release";
+
+/** The release of this computer's system, as the engine names it: 10 or 11 for Windows, 15 or 26 for macOS. */
+export function hostOsRelease(platform: NodeJS.Platform = process.platform, release: string = systemRelease()): number | undefined {
+  const [major = 0, , build = 0] = release.split(".").map(Number);
+  if (platform === "win32") return build >= 22000 ? 11 : 10;
+  // Darwin 20 is macOS 11, Darwin 24 is macOS 15 and Darwin 25 is macOS 26.
+  if (platform === "darwin" && major >= 20) return major >= 25 ? major + 1 : major - 9;
+  return undefined;
+}
+
 /**
  * The stored identity of a new AliasMode Chromium profile: its GPU decision, the second media device
- * table and, from Chromium 160, the second GPU table. An older engine ignores the GPU table switch.
+ * table and, from Chromium 160, the second GPU table and the system release of this computer. An
+ * older engine ignores both switches.
  */
-export function newChromiumIdentity(gpu: ProfileIdentity["gpu"], engineVersion: string = ALIASMODE_CHROMIUM_VERSION): ProfileIdentity {
+export function newChromiumIdentity(gpu: ProfileIdentity["gpu"], osRelease: number | undefined, engineVersion: string = ALIASMODE_CHROMIUM_VERSION): ProfileIdentity {
   return {
     ...(gpu ? { gpu } : {}),
     mediaCatalogue: NEW_PROFILE_MEDIA_CATALOGUE,
-    ...(Number.parseInt(engineVersion, 10) >= 160 ? { gpuCatalogue: NEW_PROFILE_GPU_CATALOGUE } : {}),
+    ...(Number.parseInt(engineVersion, 10) >= 160
+      ? { gpuCatalogue: NEW_PROFILE_GPU_CATALOGUE, ...(osRelease ? { osRelease } : {}) }
+      : {}),
   };
 }
 
@@ -189,6 +206,11 @@ export function chromiumMediaArgs(profile: Pick<Profile, "chromiumRuntime" | "id
  */
 export function chromiumGpuCatalogueArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
   return profile.chromiumRuntime && profile.identity?.gpuCatalogue === 2 ? [`${CHROMIUM_GPU_CATALOGUE_SWITCH}=2`] : [];
+}
+
+/** The system release flag of one AliasMode Chromium launch: only for a profile that stores one. */
+export function chromiumOsReleaseArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
+  return profile.chromiumRuntime && profile.identity?.osRelease ? [`${CHROMIUM_OS_RELEASE_SWITCH}=${profile.identity.osRelease}`] : [];
 }
 
 /** The hardware after the user types a processor count, or clears it: CloakBrowser then draws its count from the seed again. */
