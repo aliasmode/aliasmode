@@ -206,9 +206,14 @@ test("the scripts API prefetches Python only for Python scripts and reports the 
   // Adding a Python script starts the download; opening the list again does not start a second one.
   await request("", "POST", pythonInput);
   await request("");
-  await Bun.sleep(10);
+  const deadline = Date.now() + 2_000;
+  let runtime = (await request("/python-runtime")).python;
+  while (runtime.state === "downloading" && Date.now() < deadline) {
+    await Bun.sleep(10);
+    runtime = (await request("/python-runtime")).python;
+  }
   expect(requests).toEqual(["https://python.test/python.zip"]);
-  expect((await request("/python-runtime")).python).toMatchObject({ state: "ready" });
+  expect(runtime).toMatchObject({ state: "ready" });
 
   const source = { scripts: { library: h.library, runner: h.supervisor, nonce } };
   const response = await handleUiRequest(new Request("http://127.0.0.1/ui/api/scripts/python-runtime", {
