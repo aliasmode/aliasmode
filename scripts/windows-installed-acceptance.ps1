@@ -1268,7 +1268,7 @@ async def run(*, log, **_):
       Set-AcceptanceStage "runtime-desktop-chromium-beta"
       # The pinned AliasMode Chromium build, read from its one pin block in aliasmode-chromium.ts.
       $chromiumSource = Get-Content -LiteralPath (Join-Path $repoRoot "aliasmode-chromium.ts") -Raw
-      $chromiumVersion = [regex]::Match($chromiumSource, 'const OWN_VERSION = "([^"]+)"').Groups[1].Value
+      $chromiumVersion = [regex]::Match($chromiumSource, '(?s)windows: \{.*?version: "([^"]+)"').Groups[1].Value
       $chromiumRelease = [regex]::Match($chromiumSource, 'const OWN_RELEASE = "([^"]+)"').Groups[1].Value
       $chromiumExecutableSha256 = [regex]::Match($chromiumSource, '(?s)windows: \{.*?executableSha256: "([0-9a-f]{64})"').Groups[1].Value
       if (-not $chromiumVersion -or -not $chromiumRelease -or -not $chromiumExecutableSha256) {
