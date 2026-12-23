@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import {
-  completeProfileFingerprint, createFirefoxProfileConfig, firefoxGraphicsRenderer, firefoxLaunchConfig, firefoxStartupPrefs, fitFirefoxWindow, graphicsIdentity,
+  completeProfileFingerprint, createFirefoxProfileConfig, firefoxGraphicsRenderer, firefoxLaunchConfig, firefoxStartupPrefs, graphicsIdentity,
   hostPersonaOs, intelMacGraphicsVendor, setFirefoxScreen,
 } from "./firefox-config.ts";
+import { launchWindow } from "./fingerprint.ts";
 import macVoiceLists from "./firefox-data/mac-voices.json";
 import { encodePortableProfile, decodePortableProfile } from "./portable-profile.ts";
 import { isSoftwareRenderer } from "./software-host.ts";
@@ -353,77 +354,53 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
   expect(completeProfileFingerprint(newer).ua).toBe(ua("152.0"));
 });
 
-test("an existing Firefox window never exceeds its available screen", () => {
-  // Stored before the fix: a full-screen window taller than the taskbar-free area, placed above the screen.
-  const tall = firefoxLaunchConfig(profile(1, {
-    "screen.availLeft": 1920, "window.screenX": 1912, "window.screenY": -46,
-    "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1032,
-    "window.outerWidth": 1920, "window.outerHeight": 1080,
-  }));
-  expect(tall).toMatchObject({
-    "screen.width": 1920, "screen.height": 1080, "screen.availHeight": 1032, "screen.availLeft": 0,
-    "window.outerWidth": 1920, "window.outerHeight": 1032,
+test("each Firefox profile opens in its own window, the same at every start, whatever window it stored", () => {
+  // Older versions stored one size for all profiles, and before that a full-screen window above the screen.
+  const stored = (seed: number) => profile(seed, {
+    "screen.width": 1920, "screen.height": 1080, "screen.availLeft": 1920, "window.screenX": 1912, "window.screenY": -46,
+    "window.outerWidth": 1248, "window.outerHeight": 972, "window.innerWidth": 1232, "window.innerHeight": 866,
   });
-  // The 156 engine shows pages the real window position, so the stored one is not sent.
-  expect(tall).not.toHaveProperty("window.screenX");
-  expect(tall).not.toHaveProperty("window.screenY");
-  // A wide screen keeps its stored size and window.
-  const wide = firefoxLaunchConfig(profile(2, {
-    "window.screenX": 3307, "window.screenY": 180,
-    "screen.width": 5120, "screen.height": 1440, "screen.availWidth": 5120, "screen.availHeight": 1400,
-    "window.outerWidth": 1920, "window.outerHeight": 1080,
-  }));
-  expect(wide).toMatchObject({ "screen.width": 5120, "screen.height": 1440, "window.outerWidth": 1920, "window.outerHeight": 1080 });
-});
-
-test("a Firefox window on a second monitor stays on that monitor's available area", () => {
-  const monitor = {
-    "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1040,
-    "screen.availLeft": 2176, "screen.availTop": 40, "window.outerWidth": 1248, "window.outerHeight": 972,
-  };
-  const at = (screenX: number, screenY: number) => {
-    const config: Record<string, JsonValue> = { ...monitor, "window.screenX": screenX, "window.screenY": screenY };
-    fitFirefoxWindow(config);
-    return [config["window.screenX"], config["window.screenY"]];
-  };
-  expect(at(2297, 60)).toEqual([2297, 60]);
-  expect(at(3000, 200)).toEqual([2848, 108]);
-  expect(at(100, 0)).toEqual([2176, 40]);
-});
-
-test("fitting a Firefox window keeps the browser frame between outer and inner sizes", () => {
-  const config: Record<string, JsonValue> = {
-    "screen.width": 1366, "screen.height": 768, "screen.availWidth": 1400, "screen.availHeight": 728,
-    "window.outerWidth": 1400, "window.outerHeight": 800, "window.innerWidth": 1380, "window.innerHeight": 700,
-  };
-  fitFirefoxWindow(config);
-  expect(config).toMatchObject({
-    "screen.availWidth": 1366, "window.outerWidth": 1366, "window.innerWidth": 1346,
-    "window.outerHeight": 728, "window.innerHeight": 628,
-  });
+  const windows = new Set<string>();
+  for (let seed = 1; seed <= 20; seed++) {
+    const config = firefoxLaunchConfig(stored(seed)) as Record<string, number>;
+    expect(firefoxLaunchConfig(stored(seed))).toEqual(config);
+    const place = launchWindow({ fingerprintSeed: seed, screenWidth: 1920, screenHeight: 1080 }, "windows");
+    expect(config).toMatchObject({
+      "window.outerWidth": place.width, "window.outerHeight": place.height, "window.screenX": place.left, "window.screenY": place.top,
+      // The frame around the page keeps its stored size.
+      "window.innerWidth": place.width - 16, "window.innerHeight": place.height - 106,
+    });
+    expect(config["window.screenX"]! + config["window.outerWidth"]!).toBeLessThanOrEqual(config["screen.availWidth"]!);
+    expect(config["window.screenY"]! + config["window.outerHeight"]!).toBeLessThanOrEqual(config["screen.availHeight"]!);
+    windows.add(`${place.width}x${place.height}`);
+  }
+  expect(windows.size).toBe(20);
 });
 
 test.each([
   // A 1366x768 laptop at 100% with a 40 px taskbar, 1920x1080 at 125% with a 48 px one, and a 1440x900 Mac with its Dock.
-  ["1366x768 at 100%", { width: 1366, height: 728 }, [1366, 728], [1350, 622]],
-  ["1920x1080 at 125%", { width: 1536, height: 816 }, [1536, 816], [1520, 710]],
-  ["a 1440x900 Mac", { width: 1440, height: 801 }, [1440, 801], [1424, 695]],
-] as const)("on %s a Firefox window opens inside the display and the larger screen stays as stored", (_display, hostAvail, outer, inner) => {
+  ["1366x768 at 100%", { width: 1366, height: 728 }],
+  ["1920x1080 at 125%", { width: 1536, height: 816 }],
+  ["a 1440x900 Mac", { width: 1440, height: 801 }],
+] as const)("on %s a Firefox window opens inside the display and the larger screen stays as stored", (_display, hostAvail) => {
   const stored = profile(6, {
     "screen.width": 2560, "screen.height": 1440, "screen.availWidth": 2560, "screen.availHeight": 1392,
     "window.outerWidth": 1664, "window.outerHeight": 1296, "window.innerWidth": 1648, "window.innerHeight": 1190,
   });
   const saved = structuredClone(stored.firefox);
-  const config = firefoxLaunchConfig(stored, undefined, undefined, undefined, undefined, hostAvail);
+  const config = firefoxLaunchConfig(stored, undefined, undefined, undefined, undefined, hostAvail) as Record<string, number>;
   expect(config).toMatchObject({
     "screen.width": 2560, "screen.height": 1440, "screen.availWidth": 2560, "screen.availHeight": 1392,
-    "window.outerWidth": outer[0], "window.outerHeight": outer[1], "window.innerWidth": inner[0], "window.innerHeight": inner[1],
+    "window.outerWidth": hostAvail.width, "window.outerHeight": hostAvail.height,
+    "window.innerWidth": hostAvail.width - 16, "window.innerHeight": hostAvail.height - 106,
+    "window.screenX": 0, "window.screenY": 0,
   });
   expect(stored.firefox).toEqual(saved);
-  // A window that already fits the display keeps its size.
-  const small = profile(7, { "screen.width": 1920, "screen.height": 1080, "window.outerWidth": 1200, "window.outerHeight": 700 });
-  expect(firefoxLaunchConfig(small, undefined, undefined, undefined, undefined, { width: 1366, height: 728 }))
-    .toMatchObject({ "window.outerWidth": 1200, "window.outerHeight": 700 });
+});
+
+const windowKeys = ({ left, top, width, height }: ReturnType<typeof launchWindow>, frameWidth: number, frameHeight: number) => ({
+  "window.outerWidth": width, "window.outerHeight": height, "window.innerWidth": width - frameWidth, "window.innerHeight": height - frameHeight,
+  "window.screenX": left, "window.screenY": top,
 });
 
 test("a Firefox profile's new screen brings its usable area and a window inside it, keeping the browser frame", () => {
@@ -436,8 +413,7 @@ test("a Firefox profile's new screen brings its usable area and a window inside 
   expect([windows.screenWidth, windows.screenHeight]).toEqual([1536, 864]);
   expect(windows.firefox!.config).toMatchObject({
     "screen.width": 1536, "screen.height": 864, "screen.availLeft": 0, "screen.availTop": 0, "screen.availWidth": 1536, "screen.availHeight": 816,
-    "window.outerWidth": 1024, "window.outerHeight": 778, "window.innerWidth": 1008, "window.innerHeight": 672,
-    "window.screenX": 448, "window.screenY": 38, "navigator.hardwareConcurrency": 8,
+    ...windowKeys(launchWindow(windows, "windows"), 16, 106), "navigator.hardwareConcurrency": 8,
   });
   const mac = profile(9, {
     "navigator.platform": "MacIntel", "screen.width": 1920, "screen.height": 1080,
@@ -446,7 +422,7 @@ test("a Firefox profile's new screen brings its usable area and a window inside 
   setFirefoxScreen(mac, 1440, 900);
   expect(mac.firefox!.config).toMatchObject({
     "screen.width": 1440, "screen.height": 900, "screen.availTop": 25, "screen.availWidth": 1440, "screen.availHeight": 824,
-    "window.outerWidth": 1024, "window.outerHeight": 810, "window.innerWidth": 1024, "window.innerHeight": 718,
+    ...windowKeys(launchWindow(mac, "macos"), 0, 92),
   });
 });
 
@@ -740,12 +716,10 @@ test("an existing profile opens with stock Firefox's usable area and no touch po
   const windows = profile(3, {
     "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1040,
     "screen.availLeft": 1920, "screen.availTop": 40, "navigator.maxTouchPoints": 2,
-    "window.outerWidth": 1248, "window.outerHeight": 1040,
   });
   const saved = structuredClone(windows.firefox);
   expect(firefoxLaunchConfig(windows)).toMatchObject({
     "screen.availLeft": 0, "screen.availTop": 0, "screen.availWidth": 1920, "screen.availHeight": 1032, "navigator.maxTouchPoints": 0,
-    "window.outerHeight": 1032,
   });
   expect(windows.firefox).toEqual(saved);
   // Whatever a macOS profile stored, it opens with the menu bar and dock stock Firefox reports.

@@ -11,7 +11,7 @@ import { isIP } from "node:net";
 import { availableParallelism } from "node:os";
 import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, ProfileEngine } from "./types.ts";
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
-import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
+import { deterministicSeed, launchWindow, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { isSoftwareRenderer } from "./software-host.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
@@ -243,8 +243,9 @@ export function createFirefoxProfileConfig(
   seed?: number,
   gpuVendor?: string,
 ): FirefoxProfileConfig {
-  // The chosen size is the screen. The window opens at the app's usual fraction of it.
-  const windowSize = launchWindowSize(screenWidth, screenHeight);
+  // The chosen size is the screen. The profile's own window opens on it (launchWindow).
+  const window = launchWindow({ fingerprintSeed: seed ?? 0, screenWidth, screenHeight }, platformOs);
+  const windowSize: [number, number] = [window.width, window.height];
   const options = { browsers: ["firefox" as const], operatingSystems: [platformOs] };
   let fingerprint;
   try {
@@ -261,7 +262,7 @@ export function createFirefoxProfileConfig(
   config["screen.width"] = screenWidth;
   config["screen.height"] = screenHeight;
   fitDesktopPersona(config, platformOs);
-  fitFirefoxWindow(config);
+  setFirefoxWindow(config, seed ?? 0, platformOs);
   if (typeof config.timezone !== "string" || !config.timezone.trim()) {
     config.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
@@ -304,49 +305,35 @@ function fitDesktopPersona(config: Record<string, JsonValue>, os: PersonaOs): vo
 }
 
 /**
- * Keep inner <= outer <= available <= screen and the window inside the available area, as
- * upstream Camoufox does (clamp_window_dimensions/clamp_window_position). The engine sizes the
- * real window from these values, so a window larger than its own screen is an impossible geometry.
- * The window also stays inside `display`, the real display's available area, when it is given.
+ * Give the config the profile's own window (launchWindow) with the same frame around the page. The
+ * engine sizes and places the real first window from these values. On a display smaller than the
+ * profile's screen the window fits `display`, that display's available area.
  */
-export function fitFirefoxWindow(config: Record<string, JsonValue>, display?: { width: number; height: number }): void {
-  const value = (key: string) => typeof config[key] === "number" ? config[key] as number : undefined;
-  for (const [axis, position] of [["Width", "window.screenX"], ["Height", "window.screenY"]] as const) {
-    const screen = value(`screen.${axis.toLowerCase()}`);
-    const avail = value(`screen.avail${axis}`);
-    if (screen && avail && avail > screen) config[`screen.avail${axis}`] = screen;
-    const claimed = value(`screen.avail${axis}`) ?? screen;
-    const cap = claimed && display ? Math.min(claimed, axis === "Width" ? display.width : display.height) : claimed;
-    const outer = value(`window.outer${axis}`);
-    const inner = value(`window.inner${axis}`);
-    if (outer && cap && outer > cap) {
-      config[`window.outer${axis}`] = cap;
-      if (inner) config[`window.inner${axis}`] = Math.max(1, cap - Math.max(0, outer - inner));
-    }
-    const fittedOuter = value(`window.outer${axis}`);
-    const fittedInner = value(`window.inner${axis}`);
-    if (fittedInner && fittedOuter && fittedInner > fittedOuter) config[`window.inner${axis}`] = fittedOuter;
-    // The position is page-visible only. It stays inside the available area of the window's own
-    // screen, which a multi-monitor layout places at availLeft/availTop.
-    const at = value(position);
-    const origin = value(axis === "Width" ? "screen.availLeft" : "screen.availTop") ?? 0;
-    if (at !== undefined && cap && fittedOuter) {
-      config[position] = Math.max(origin, Math.min(at, origin + cap - fittedOuter));
-    }
+function setFirefoxWindow(config: Record<string, JsonValue>, seed: number, os: PersonaOs, display?: { width: number; height: number }): void {
+  const screenWidth = config["screen.width"];
+  const screenHeight = config["screen.height"];
+  if (typeof screenWidth !== "number" || typeof screenHeight !== "number") return;
+  const window = launchWindow({ fingerprintSeed: seed, screenWidth, screenHeight }, os, display);
+  for (const [axis, outer] of [["Width", window.width], ["Height", window.height]] as const) {
+    const frame = Number(config[`window.outer${axis}`]) - Number(config[`window.inner${axis}`]);
+    if (frame >= 0) config[`window.inner${axis}`] = Math.max(1, outer - frame);
+    else delete config[`window.inner${axis}`];
+    config[`window.outer${axis}`] = outer;
   }
+  config["window.screenX"] = window.left;
+  config["window.screenY"] = window.top;
 }
 
 /**
- * Keys the 156 engine ignores (canvas:seed, fonts:spacing_seed; window.screenX/Y, as pages see the
- * real window position) or that are a tell: navigator.globalPrivacyControl is true without the
- * Sec-GPC header stock Firefox sends with it, and audio:seed adds noise to audio that stock Firefox
- * renders the same on every computer and OS, so it changed signals that must stay exact (a constant
- * 0.5 signal, silence) and gave sums no stock Firefox gives. aliasmode:textSeed changes glyph widths
- * no stock Firefox has, so text must measure as in stock; the engine reads the key only if present.
+ * Keys the 156 engine ignores (canvas:seed, fonts:spacing_seed) or that are a tell:
+ * navigator.globalPrivacyControl is true without the Sec-GPC header stock Firefox sends with it, and
+ * audio:seed adds noise to audio that stock Firefox renders the same on every computer and OS, so it
+ * changed signals that must stay exact (a constant 0.5 signal, silence) and gave sums no stock
+ * Firefox gives. aliasmode:textSeed changes glyph widths no stock Firefox has, so text must measure
+ * as in stock; the engine reads the key only if present.
  */
 const DROPPED_LAUNCH_KEYS = [
-  "canvas:seed", "fonts:spacing_seed", "window.screenX", "window.screenY", "navigator.globalPrivacyControl", "audio:seed",
-  "aliasmode:textSeed",
+  "canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "audio:seed", "aliasmode:textSeed",
 ];
 
 /** The persona OS of a computer: its Node platform name. */
@@ -356,11 +343,12 @@ export function hostPersonaOs(platform: string): PersonaOs {
 
 /**
  * The config one launch sends to the engine. Seeds, voices, media devices, the window label and
- * the window fit are derived here and never stored, so saved Local and Cloud profiles keep their
+ * the window are derived here and never stored, so saved Local and Cloud profiles keep their
  * exact shape. A value the profile stores itself is kept, unless no real desktop of its system
- * shows it (fitDesktopPersona, a macOS card that is not Apple's). On a display smaller than the
- * profile's screen the window fits `hostAvail`, the display's available area, and the screen keeps
- * its size: a window smaller than its screen is normal. On a computer that draws in software
+ * shows it (fitDesktopPersona, a macOS card that is not Apple's). The window always comes from the
+ * profile's seed (setFirefoxWindow): older versions stored one size for all profiles. On a display
+ * smaller than the profile's screen it fits `hostAvail`, the display's available area, and the screen
+ * keeps its size: a window smaller than its screen is normal. On a computer that draws in software
  * (`softwareHost`, software-host.ts) the profile shows that computer's software renderer and draws
  * without noise, as stock Firefox there does; its text bucket comes with the launch (real-variation.ts).
  */
@@ -431,7 +419,7 @@ export function firefoxLaunchConfig(
   // Without a proxy, the computer's IPv6 address is the same for every profile on it.
   if (!profile.proxy) config["network:ipv4Only"] ??= true;
   fitDesktopPersona(config, os);
-  fitFirefoxWindow(config, hostAvail);
+  setFirefoxWindow(config, profile.fingerprintSeed, os, hostAvail);
   if (softwareHost) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     config["aliasmode:canvasSeed"] = 0;
@@ -441,20 +429,14 @@ export function firefoxLaunchConfig(
 
 /**
  * Give a Firefox profile another screen with the values that follow from it, as creation sets
- * them: the available area (fitDesktopPersona) and a window at the usual fraction of the screen
- * (launchWindowSize) with the same frame around the page.
+ * them: the available area (fitDesktopPersona) and the profile's window on it (setFirefoxWindow).
  */
 export function setFirefoxScreen(profile: Profile, width: number, height: number): void {
   if (!profile.firefox) throw new Error("Firefox profile is missing its saved configuration");
   const config: Record<string, JsonValue> = { ...profile.firefox.config, "screen.width": width, "screen.height": height };
-  const [outerWidth, outerHeight] = launchWindowSize(width, height);
-  for (const [axis, outer] of [["Width", outerWidth], ["Height", outerHeight]] as const) {
-    const frame = Number(config[`window.outer${axis}`]) - Number(config[`window.inner${axis}`]);
-    if (frame >= 0) config[`window.inner${axis}`] = Math.max(1, outer - frame);
-    config[`window.outer${axis}`] = outer;
-  }
-  fitDesktopPersona(config, firefoxPersonaOs(profile, config));
-  fitFirefoxWindow(config);
+  const os = firefoxPersonaOs(profile, config);
+  fitDesktopPersona(config, os);
+  setFirefoxWindow(config, profile.fingerprintSeed, os);
   profile.firefox = { ...profile.firefox, config };
   profile.screenWidth = width;
   profile.screenHeight = height;

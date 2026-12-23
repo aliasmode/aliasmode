@@ -4,6 +4,7 @@ import { CloudProfileEditor } from "./cloud-profile-editor.ts";
 import { proxyId } from "./proxy-pool.ts";
 import type { PortableProfileV1, PortableProfileV2 } from "./contracts/cloud-v1.ts";
 import { completeProfileFingerprint } from "./firefox-config.ts";
+import { launchWindow } from "./fingerprint.ts";
 import { decodePortableProfile } from "./portable-profile.ts";
 import { localeForTimezone } from "./profile-locale.ts";
 import { sessionBundleSignature } from "./session.ts";
@@ -197,9 +198,10 @@ test("a Firefox Cloud screen edit saves the screen with its usable area and a wi
   } as any, readOnlyStore());
   await editor.save("cloud1", 7, { resolution: "1536x864" });
   expect([updated.payload.profile.screenWidth, updated.payload.profile.screenHeight]).toEqual([1536, 864]);
+  const window = launchWindow(updated.payload.profile, "windows");
   expect(updated.payload.profile.firefox.config).toMatchObject({
     "screen.width": 1536, "screen.height": 864, "screen.availWidth": 1536, "screen.availHeight": 816,
-    "window.outerWidth": 1024, "window.outerHeight": 778,
+    "window.outerWidth": window.width, "window.outerHeight": window.height,
   });
   expect(updated.payload.session).toEqual(authoritative.payload.session);
 });

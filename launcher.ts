@@ -42,7 +42,7 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  chromiumHasExitSwitches, chromiumMediaArgs, DEFAULT_WINDOW_HEIGHT_SCALE, DEFAULT_WINDOW_WIDTH_SCALE, deriveFingerprintFlags, isMobileUserAgent, launchWindowSize,
+  chromiumHasExitSwitches, chromiumMediaArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
   platformFromUA, proxyServerFlag,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
@@ -591,14 +591,6 @@ export interface LauncherOptions {
   portProbe?: (port: number) => boolean;
   /** Ephemeral chrome flags forwarded onto every launch (e.g. ownership marker). */
   baseArgs?: string[];
-  /**
-   * Launched window size as fractions of the profile's screen resolution
-   * (each 0.2–1.0). Defaults: width 0.65, height 0.9 → a ~two-thirds-width window
-   * so several profiles sit side by side. Only affects the OS window, never the
-   * spoofed screen size (that comes from --fingerprint-screen-*).
-   */
-  windowWidthScale?: number;
-  windowHeightScale?: number;
   spawn?: SpawnFn;
   fetch?: FetchFn;
   ensureCookies?: CookieEnsurer;
@@ -978,8 +970,6 @@ export class Launcher {
   private portRange: { start: number; end: number };
   private portProbeFn?: (port: number) => boolean;
   private baseArgs: string[];
-  private windowWidthScale: number;
-  private windowHeightScale: number;
   private spawnFn: SpawnFn;
   private fetchFn: FetchFn;
   private ensureCookiesFn: CookieEnsurer;
@@ -1096,9 +1086,6 @@ export class Launcher {
     this.portRange = opts.portRange ?? { start: 9333, end: 9999 };
     this.portProbeFn = opts.portProbe;
     this.baseArgs = opts.baseArgs ?? [];
-    // Clamp to a sane range so a stray config can't produce a 0-size or oversized window.
-    this.windowWidthScale = Math.min(1.0, Math.max(0.2, opts.windowWidthScale ?? DEFAULT_WINDOW_WIDTH_SCALE));
-    this.windowHeightScale = Math.min(1.0, Math.max(0.2, opts.windowHeightScale ?? DEFAULT_WINDOW_HEIGHT_SCALE));
     // Wrapped in an arrow so the helper's diagnostics reach THIS launcher's log
     // (this.log is assigned below; the call happens long after construction).
     this.spawnFn = opts.spawn
@@ -1412,7 +1399,8 @@ export class Launcher {
       binarySha256,
       host: [this.hostPlatform, this.hostArch],
       headless,
-      windowScale: [this.windowWidthScale, this.windowHeightScale],
+      // Fixed, so a browser that an earlier version of the app started is still recognised.
+      windowScale: [0.65, 0.9],
       ua: profile.ua,
       platform: profile.platform,
       proxy: profile.proxy,
@@ -1559,24 +1547,19 @@ export class Launcher {
   ): string[] {
     const { chromeArgs } = splitLaunchUrls(launchArgs);
     const forwardedArgs = validateForwardedLaunchArgs(chromeArgs);
-    // Open the window at a FRACTION of the profile's resolution (default: 65% width,
-    // 90% height → a tall, narrow window so the operator can line several profiles up
-    // side by side instead of each browser filling the display. This is only the OS
-    // window size — the spoofed screen.width/height come from --fingerprint-screen-*
-    // above, so it doesn't change the fingerprint (it just looks like a normal
-    // non-maximized window, which real users have). The WIDTH floor (800) stops a profile
-    // that drew a small seed resolution (e.g. 1366 -> 683px) from opening as an unusable sliver.
-    // Chromium 155 on a scaled Windows display measures both in CSS pixels; see pageScreen.
+    // Each profile opens in its own window size and place (launchWindow); the screen its pages read
+    // comes from --fingerprint-screen-*. Chromium 155 on a scaled Windows display measures both in
+    // CSS pixels; see pageScreen.
     const screen = this.pageScreen(profile);
     const timezone = canonicalTimezone(profile.timezone);
     const fingerprintProfile = timezone !== screen.timezone ? { ...screen, timezone } : screen;
-    const [winW, winH] = launchWindowSize(screen.screenWidth, screen.screenHeight, this.windowWidthScale, this.windowHeightScale);
+    const window = launchWindow(screen, profile.platformOs || platformFromUA(profile.ua) || hostPersonaOs(this.hostPlatform), this.displayAvail(profile));
     const args = [
       `--remote-debugging-port=${port}`,
       `--remote-debugging-address=127.0.0.1`,
       `--user-data-dir=${userDataDir}`,
-      `--window-size=${winW},${winH}`,
-      `--window-position=0,0`,
+      `--window-size=${window.width},${window.height}`,
+      `--window-position=${window.left},${window.top}`,
       `--no-first-run`,
       `--no-default-browser-check`,
       // The session launcher opens the window MINIMIZED (/MIN) so it doesn't steal focus, and
@@ -1696,6 +1679,9 @@ export class Launcher {
     // --disable-features, so a forwarded one joins this list.
     const disableFeatures = "--disable-features=";
     if (profile.chromiumRuntime) {
+      // Chrome refuses a certificate that is in no public log. Chromium's source turns that check on only in
+      // Google's own build, so a page could tell the two apart by one server with such a certificate.
+      args.push("--enable-features=CertificateTransparencyAskBeforeEnabling");
       const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials"];
       // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
       // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
@@ -1763,6 +1749,13 @@ export class Launcher {
     const scale = this.deviceScale(profile);
     if (scale === 1) return profile;
     return { ...profile, screenWidth: Math.round(profile.screenWidth / scale), screenHeight: Math.round(profile.screenHeight / scale) };
+  }
+
+  /** The display's available area in the CSS pixels of a Chromium launch; hostAvail has the display's own. */
+  private displayAvail(profile: Profile): { width: number; height: number } | null {
+    if (!this.hostAvail || this.hostPlatform !== "win32") return this.hostAvail;
+    const scale = this.hostScale / this.deviceScale(profile);
+    return { width: Math.floor(this.hostAvail.width * scale), height: Math.floor(this.hostAvail.height * scale) };
   }
 
   /**
