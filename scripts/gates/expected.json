@@ -60,6 +60,22 @@
     "own-engines/media-devices-desktop": {
       "reason": "The profile's own media devices; a runner without a sound card has none, so stock shows none there.",
       "compare": ["labelsHidden", "ids", "groups"]
+    },
+    "antibot-re/headless-surface": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock. The media devices are the profile's own too.",
+      "compare": ["anyPointer", "anyHover", "voices", "screen", "dpr", "outerEqInner", "displayMode", "connection", "visibility"]
+    },
+    "own-engines/client-hint-page-values": {
+      "reason": "vw is the width of the profile's own window.",
+      "compare": ["mem", "dpr", "dl", "rtt", "ect", "dark", "reducedMotion", "he", "serverHalf"]
+    },
+    "own-engines/firefox-window-geometry": {
+      "reason": "Each profile opens in its own window size and place (launchWindow in fingerprint.ts), drawn from its seed; the screen and the frame around the page must equal stock.",
+      "compare": ["topChrome", "leftChrome", "outerMinusInnerH", "outerMinusInnerW", "sw", "sh", "aw", "ah", "fits"]
+    },
+    "network-server/epoch-clock-vs-server-time": {
+      "reason": "Two clocks read one after the other are up to a few milliseconds apart, in stock too.",
+      "match": "\"perfClockDriftMs\":-?[0-3],.*\"workerVsMainMs\":-?[0-3],"
     }
   }
 }
