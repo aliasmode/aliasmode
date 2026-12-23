@@ -1556,5 +1556,13 @@
   "Actions not repeated: {count}": "未能重複的操作：{count} 個",
   "Start": "開始",
   "Arrange windows": "排列視窗",
-  "Arrange windows side by side": "並排排列視窗"
+  "Arrange windows side by side": "並排排列視窗",
+  "Local API": "本機 API",
+  "Automation tools on this computer control AliasMode through the Local API.": "這台電腦上的自動化工具透過本機 API 控制 AliasMode。",
+  "Require a key": "要求金鑰",
+  "New key": "新金鑰",
+  "Send it with every request in the header {header}.": "每個要求都要在標頭 {header} 中附上它。",
+  "Could not copy the key": "無法複製金鑰",
+  "Could not save the Local API key setting": "無法儲存本機 API 金鑰設定",
+  "Could not load the Local API key setting": "無法載入本機 API 金鑰設定"
 }

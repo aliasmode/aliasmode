@@ -9,6 +9,7 @@
  * cookie values, or proxy credentials. Same rule the `inspect` command follows.
  */
 
+import { newLocalApiKey, readLocalApiKey, setLocalApiKeyRequired } from "./local-api-key.ts";
 import { LaunchCancelled, BrowserLaunchError, defaultSetCookies, launchIdentityChanged, type Launcher } from "./launcher.ts";
 import type { ProfileStore } from "./store.ts";
 import type { AutomationHealthStatus } from "./remote-types.ts";
@@ -1080,6 +1081,20 @@ export async function handleUiRequest(
       return noStoreJson({ ok: false, error: "Could not save language preference" }, 500);
     }
     return noStoreJson({ ok: true, language });
+  }
+
+  if (pathname === "/ui/api/local-api-key") {
+    if (!options.paths) return noStoreJson({ ok: false, error: "app data folder is unavailable" }, 503);
+    const path = options.paths.localApiKey;
+    if (req.method === "GET") return noStoreJson({ ok: true, ...readLocalApiKey(path) });
+    if (req.method === "POST") {
+      const rejected = rejectUntrustedJsonMutation(req);
+      if (rejected) return rejected;
+      const body = (await req.json().catch(() => ({}))) as { required?: unknown; newKey?: unknown };
+      if (body.newKey === true) return noStoreJson({ ok: true, ...newLocalApiKey(path) });
+      if (typeof body.required !== "boolean") return noStoreJson({ ok: false, error: "required must be true or false" }, 400);
+      return noStoreJson({ ok: true, ...setLocalApiKeyRequired(path, body.required) });
+    }
   }
 
   // The Services page asks for its list only when it opens.

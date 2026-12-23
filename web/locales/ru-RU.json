@@ -1556,5 +1556,13 @@
   "Actions not repeated: {count}": "Не удалось повторить действий: {count}",
   "Start": "Начать",
   "Arrange windows": "Разместить окна рядом",
-  "Arrange windows side by side": "Разместить окна рядом друг с другом"
+  "Arrange windows side by side": "Разместить окна рядом друг с другом",
+  "Local API": "Локальный API",
+  "Automation tools on this computer control AliasMode through the Local API.": "Инструменты автоматизации на этом компьютере управляют AliasMode через локальный API.",
+  "Require a key": "Требовать ключ",
+  "New key": "Новый ключ",
+  "Send it with every request in the header {header}.": "Передавайте его в каждом запросе в заголовке {header}.",
+  "Could not copy the key": "Не удалось скопировать ключ",
+  "Could not save the Local API key setting": "Не удалось сохранить настройку ключа локального API",
+  "Could not load the Local API key setting": "Не удалось загрузить настройку ключа локального API"
 }

@@ -1556,5 +1556,13 @@
   "Actions not repeated: {count}": "未能重复的操作：{count} 个",
   "Start": "开始",
   "Arrange windows": "排列窗口",
-  "Arrange windows side by side": "并排排列窗口"
+  "Arrange windows side by side": "并排排列窗口",
+  "Local API": "本地 API",
+  "Automation tools on this computer control AliasMode through the Local API.": "本机上的自动化工具通过本地 API 控制 AliasMode。",
+  "Require a key": "要求密钥",
+  "New key": "新密钥",
+  "Send it with every request in the header {header}.": "每个请求都要在请求头 {header} 中带上它。",
+  "Could not copy the key": "无法复制密钥",
+  "Could not save the Local API key setting": "无法保存本地 API 密钥设置",
+  "Could not load the Local API key setting": "无法加载本地 API 密钥设置"
 }

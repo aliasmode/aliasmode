@@ -1,6 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { statePaths } from "./paths.ts";
 import { LifecycleAdmissionController } from "./lifecycle-admission.ts";
 import { ProfileStore } from "./store.ts";
 import { CloudApiError } from "./cloud-client.ts";
@@ -213,6 +215,7 @@ test("desktop automation API owns 127.0.0.1:50400 and desktop startup survives c
   const options = {
     launcher: {} as any,
     store,
+    paths: statePaths(join(tmpdir(), "aliasmode-no-state")),
     log: (message: string) => logs.push(message),
   };
   const server = serveDesktopAutomationApi(options);

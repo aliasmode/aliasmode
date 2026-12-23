@@ -85,6 +85,8 @@ import {
   verifyCloudSignUp,
   selectAppMode,
   saveServicesHidden,
+  localApiKeySettings,
+  type LocalApiKeySettings,
   fetchProfiles,
   serialLoader,
   fetchHealth,
@@ -3077,6 +3079,33 @@ function App() {
       setServicesSettingErr(error instanceof Error ? error.message : String(error));
     }
   };
+  const [localApi, setLocalApi] = useState<LocalApiKeySettings | null>(null);
+  const [localApiKeyVisible, setLocalApiKeyVisible] = useState(false);
+  const [localApiKeyCopied, setLocalApiKeyCopied] = useState(false);
+  const [localApiErr, setLocalApiErr] = useState("");
+  const updateLocalApi = async (change?: Parameters<typeof localApiKeySettings>[0]) => {
+    setLocalApiErr("");
+    setLocalApiKeyCopied(false);
+    try {
+      setLocalApi(await localApiKeySettings(change));
+    } catch {
+      setLocalApiErr(change ? "Could not save the Local API key setting" : "Could not load the Local API key setting");
+    }
+  };
+  const copyLocalApiKey = async (key: string) => {
+    setLocalApiErr("");
+    try {
+      await copyPlainText(key);
+      setLocalApiKeyCopied(true);
+    } catch {
+      setLocalApiErr("Could not copy the key");
+    }
+  };
+  // A revealed key is hidden again when the user leaves the tab.
+  useEffect(() => {
+    setLocalApiKeyVisible(false);
+    if (view === "settings" && settingsTab === "developer") void updateLocalApi();
+  }, [view, settingsTab]);
   const toggleSidebar = () =>
     setSidebarCollapsed((collapsed) => {
       writeSetting(SIDEBAR_KEY, collapsed ? "0" : "1");
@@ -6066,6 +6095,31 @@ function App() {
               </div>
             </section>
           )}
+          <section className="settings-card">
+            <header><Icon name="activity" className="sm" /><h2>{t("Local API")}</h2></header>
+            <div className="card-body">
+              <p>{t("Automation tools on this computer control AliasMode through the Local API.")}</p>
+              {localApi && <label className="extchk">
+                <input type="checkbox" role="switch" checked={localApi.required} onChange={(event) => void updateLocalApi({ required: event.target.checked })} />
+                <span>{t("Require a key")}</span>
+              </label>}
+              {localApi?.required && localApi.key && (
+                <>
+                  <label className="fld remote-mcp-field">
+                    <span>{t("API key")}</span>
+                    <span className="remote-mcp-value">
+                      <input className="mono" value={localApiKeyVisible ? localApi.key : "••••••••••••••••••••••••"} readOnly aria-label={t("API key")} />
+                      <button className="btn" type="button" onClick={() => setLocalApiKeyVisible((visible) => !visible)}>{localApiKeyVisible ? t("Hide") : t("Reveal")}</button>
+                      <button className="btn" type="button" onClick={() => void copyLocalApiKey(localApi.key!)}>{localApiKeyCopied ? t("Copied") : t("Copy")}</button>
+                      <button className="btn" type="button" onClick={() => void updateLocalApi({ newKey: true })}>{t("New key")}</button>
+                    </span>
+                  </label>
+                  <p className="hint">{t("Send it with every request in the header {header}.", { header: "Authorization: Bearer <key>" })}</p>
+                </>
+              )}
+              {localApiErr && <p className="modal-err" role="alert">{t(localApiErr)}</p>}
+            </div>
+          </section>
           {/* Logs are not a Cloud feature — a Local install needs them just as
               much, so this card is the one part of Advanced that always shows. */}
           <section className="settings-card">
