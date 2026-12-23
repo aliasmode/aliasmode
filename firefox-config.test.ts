@@ -228,10 +228,36 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
   });
   // Stock macOS colours are not measured yet: a macOS profile keeps the computer's.
-  expect(crossOs(macOnWindows).some((key) => key.startsWith("ui."))).toBe(false);
+  expect(crossOs(macOnWindows).filter((key) => key.startsWith("ui."))).toEqual(["ui.useOverlayScrollbars"]);
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }
+});
+
+test("a profile of another OS computes and behaves as that OS; one of this computer's OS keeps the computer's own", () => {
+  const windows = profile(5, { "webGl:renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar" });
+  const radeon = profile(5, { "webGl:renderer": "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar" });
+  const apple = profile(5, { "navigator.platform": "MacIntel", "webGl:vendor": "Apple", "webGl:renderer": "Apple M1, or similar" });
+  const linux = profile(5, { "navigator.platform": "Linux x86_64" });
+  const windowsOnly = {
+    "javascript.options.use_ucrt_math": true, "general.autoScroll": true, "middlemouse.paste": false,
+    "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
+  };
+  const wheel = "mousewheel.system_scroll_override.enabled";
+  expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
+  expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
+  // Another processor type: 1 Intel, 2 AMD, 3 ARM.
+  expect(firefoxStartupPrefs(windows, "darwin", "arm64")).toMatchObject({ ...windowsOnly, "general.cpu_identity": 1 });
+  expect(firefoxStartupPrefs(radeon, "darwin", "arm64")["general.cpu_identity"]).toBe(2);
+  expect(firefoxStartupPrefs(linux, "darwin", "arm64")["general.cpu_identity"]).toBe(1);
+  expect(firefoxStartupPrefs(apple, "win32", "x64")).toMatchObject({ "general.cpu_identity": 3, [wheel]: false });
+  for (const [persona, platform, arch] of [[windows, "win32", "x64"], [apple, "darwin", "arm64"], [linux, "linux", "x64"], [apple, "darwin", "x64"]] as const) {
+    const prefs = firefoxStartupPrefs(persona, platform, arch);
+    for (const key of [...Object.keys(windowsOnly), wheel, "general.cpu_identity"]) expect(prefs).not.toHaveProperty([key]);
+  }
+  const keyboard = (persona: Profile, host: "windows" | "macos" | "linux") =>
+    firefoxLaunchConfig(persona, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host)["input:windowsKeyboard"];
+  expect([keyboard(windows, "linux"), keyboard(windows, "windows"), keyboard(linux, "macos"), keyboard(apple, "linux")]).toEqual([true, undefined, undefined, undefined]);
 });
 
 test("a Linux profile on another computer gets Linux's stock fonts, GTK colours and overlay scrollbars", () => {

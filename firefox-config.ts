@@ -412,6 +412,8 @@ export function firefoxLaunchConfig(
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }
+  // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
+  if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
   // The engine shows the label in the native window title, adding its own separator, and next to the
   // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
   // icon. An engine without the badge ignores the key.
@@ -585,8 +587,13 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
   const appleGraphics = renderer === undefined ? appleSilicon : String(renderer).startsWith("Apple");
   const webGpu = os === "windows" || (os === "macos" && appleGraphics);
   const host = hostPlatform === "win32" ? "windows" : hostPlatform === "darwin" ? "macos" : hostPlatform === "linux" ? "linux" : undefined;
+  // The processor whose rounding pages can compute (canvas, audio, Opus, the sign of NaN): 1 Intel, 2 AMD,
+  // 3 ARM. Only for a profile whose processor type is not this computer's; an Apple card means an Apple processor.
+  const arm = os === "macos" && appleGraphics;
+  const cpu = hostArch === "arm64" && !arm ? (/Radeon|AMD/.test(String(renderer)) ? 2 : 1) : hostArch === "x64" && arm ? 3 : 0;
   return {
     "intl.locale.requested": firefoxStartupLocale(profile),
+    ...(cpu ? { "general.cpu_identity": cpu } : {}),
     "dom.webgpu.enabled": webGpu,
     "dom.webgpu.service-workers.enabled": webGpu,
     ...(os === "macos" && appleSilicon ? {} : { "gfx.blacklist.webgpu": 4 }),
@@ -700,23 +707,36 @@ const WINDOWS_COLORS = {
 };
 
 /**
+ * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
+ * cos, tan and pow, double-click and middle-click, the full-screen change, and Windows 11's scrollbars.
+ */
+const WINDOWS_BEHAVIOR = {
+  "javascript.options.use_ucrt_math": true,
+  "layout.word_select.eat_space_to_next_word": true, "general.autoScroll": true,
+  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false,
+  "full-screen-api.transition-duration.enter": "200 200", "full-screen-api.transition-duration.leave": "200 200",
+  "widget.non-native-theme.scrollbar.style": 5,
+  "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
+};
+
+/**
  * The look stock Firefox 156 on Linux (GTK's default Adwaita theme) shows pages where a Linux
- * profile on Windows showed Windows' (measured): system colours, -moz-OddTreeRow's transparent
- * (Gecko's NS_TRANSPARENT), and overlay scrollbars that take no room in the page. AccentColor
- * follows the theme's accent on Linux; Windows shows Firefox's own unless use-theme-accent is on.
+ * profile on Windows showed Windows' (measured): system colours and -moz-OddTreeRow's transparent
+ * (Gecko's NS_TRANSPARENT). AccentColor follows the theme's accent on Linux; Windows shows Firefox's
+ * own unless use-theme-accent is on.
  */
 const LINUX_LOOK = {
   "widget.non-native-theme.use-theme-accent": true,
   "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.accentcolor": "#3584e4",
   "ui.-moz-dialog": "#fafafb", "ui.-moz-dialogtext": "#323237", "ui.-moz_menuhover": "#3584e4", "ui.-moz_menuhovertext": "#ffffff",
   "ui.-moz_menubarhovertext": "#000000", "ui.-moz-cellhighlight": "#e1e1e1", "ui.-moz_oddtreerow": "rgba(1, 0, 0, 0)",
-  "ui.useOverlayScrollbars": 1,
 };
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
- * generic and emoji fonts, the monospace size and Thai minimum size, and on Windows and Linux the
- * system colours (and Linux's overlay scrollbars).
+ * generic and emoji fonts, the monospace size and Thai minimum size, overlay scrollbars that take no
+ * room in the page, the doubled wheel step (not on macOS), and on Windows and Linux the system colours
+ * and Windows' behaviour.
  */
 function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
   const { emoji, groups } = PERSONA_FONTS[os];
@@ -726,7 +746,9 @@ function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
     families.forEach((family, index) => { prefs[`font.name-list.${GENERIC_FAMILIES[index]}.${group}`] = family; });
   }
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
-  return { ...prefs, ...os === "windows" ? WINDOWS_COLORS : linux ? LINUX_LOOK : {} };
+  prefs["ui.useOverlayScrollbars"] = 1;
+  prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
+  return { ...prefs, ...os === "windows" ? { ...WINDOWS_COLORS, ...WINDOWS_BEHAVIOR } : linux ? LINUX_LOOK : {} };
 }
 
 export function firefoxPersonaOs(profile: Profile, config: Record<string, JsonValue> = profile.firefox?.config ?? {}): PersonaOs {
