@@ -18,6 +18,18 @@ test("a maximized window larger than the profile's screen becomes its available 
   expect(fitWindow({ left: -8, top: -8, width: 1456, height: 868, windowState: "maximized" }, AREA)).toBeNull();
 });
 
+test("a maximized window stays when this computer's taskbar is smaller than the profile's, or hidden", () => {
+  const area = { left: 0, top: 0, width: 1920, height: 1032 };
+  const screen = { width: 1920, height: 1080 };
+  for (const height of [1056, 1096]) {
+    const bounds = { left: -8, top: -8, width: 1936, height };
+    expect(fitWindow({ ...bounds, windowState: "maximized" }, area, 1, screen)).toBeNull();
+  }
+  // A larger display still gives the profile's available screen.
+  expect(fitWindow({ left: -8, top: -8, width: 2576, height: 1416, windowState: "maximized" }, area, 1, screen)).toEqual(area);
+  expect(fitWindow({ left: 0, top: 0, width: 1920, height: 1040, windowState: "normal" }, area, 1, screen)).toEqual(area);
+});
+
 test("a normal window is shrunk only on the side that is too large, and never moved", () => {
   expect(fitWindow({ left: 0, top: 0, width: 936, height: 810, windowState: "normal" }, AREA)).toBeNull();
   expect(fitWindow({ left: 100, top: 20, width: 1700, height: 1000, windowState: "normal" }, AREA))

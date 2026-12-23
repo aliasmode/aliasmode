@@ -211,6 +211,22 @@ test("desktop shutdown ends opens in progress before it waits for requests", asy
   expect(events).toEqual(["cancel", "server", "store"]);
 });
 
+test("desktop shutdown closes the browsers although a request and a script never end", async () => {
+  const events: string[] = [];
+  const web = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+  void fetch(web.url).catch(() => {});
+  await Bun.sleep(50);
+  const runtime = new ManagedDesktopRuntime({
+    server: { stop: (force) => web.stop(force), stopScripts: () => new Promise(() => {}) },
+    admission: admission(),
+    store: { listLaunches: () => [{ profileId: "one" }], close: () => { events.push("store"); } },
+    launcher: { stop: async (id) => { events.push(`stop:${id}`); return true; } },
+    settleMs: { requests: 50, scripts: 50 },
+  });
+  await runtime.shutdown();
+  expect(events).toEqual(["stop:one", "store"]);
+});
+
 test("desktop shutdown attempts both listener stops when one fails", async () => {
   const events: string[] = [];
   const runtime = new ManagedDesktopRuntime({
