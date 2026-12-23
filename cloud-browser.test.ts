@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { proxyId } from "./proxy-pool.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1764,6 +1765,8 @@ test("Cloud roster backfills the proxy cache for profiles this device never open
   expect(second.profiles[0]?.proxy).toBe("203.0.113.9:8080");
   await (state.coordinator as any).proxyBackfillTask;
   expect(state.getProfileCalls()).toBe(1);
+  // The proxy marks find the profile's proxy without a proxy listing.
+  expect(state.store.listProxyCheckProfiles().get("profile1")).toBe(proxyId(state.store.getProfile("profile1")!.proxy!));
 
   state.queue.close();
   state.store.close();

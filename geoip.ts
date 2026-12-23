@@ -310,6 +310,11 @@ export function profileGeolocation(exit: ExitLocation | null, timezone: string, 
 const EXIT_REUSE_MS = 60_000;
 const exits = new Map<string, { at: number; location: Promise<ExitLocation | null> }>();
 
+/** The next launch looks every proxy up again: one of them has a new exit. */
+export function forgetProxyExits(): void {
+  exits.clear();
+}
+
 /**
  * Where a proxy's traffic leaves from (timezone, country and address), looked up through the
  * proxy and never directly. Waits at most `waitMs`; an answer that comes later still serves the

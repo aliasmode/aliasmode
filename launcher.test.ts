@@ -4,6 +4,7 @@ import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, 
 import { join, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { proxyId } from "./proxy-pool.ts";
 import { ProfileStore } from "./store.ts";
 import { AutofillBridge } from "./autofill-bridge.ts";
 import { CloudBrowserCoordinator } from "./cloud-browser.ts";
@@ -6043,6 +6044,24 @@ test.each(PROXY_TIMEZONE_CASES)("proxied launch, %s", async (_name, engine, row)
   expect(store.getProfile(profile.id)!.timezone).toBe(row.opens);
   await launcher.stop(profile.id);
   if (row.asked !== undefined) expect(asked).toBe(row.asked);
+  store.close();
+});
+
+test("the exit lookup at launch marks a proxy whose exit country changed", async () => {
+  const store = new ProfileStore(":memory:");
+  const { chromiumRuntime: _runtime, identity: _identity, ...base } = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);
+  const profile = { ...base, proxy: PROXY_TIMEZONE_PROXY };
+  store.upsertProfile(profile);
+  store.noteProxyExit(proxyId(PROXY_TIMEZONE_PROXY), { country: "US", ip: "198.51.100.1" });
+  const launcher = newLauncher(store, fleet(), [], undefined, undefined, {
+    hostPlatform: "darwin",
+    hostArch: "arm64",
+    lookupExitLocation: async () => PROXY_TIMEZONE_PARIS,
+  });
+  await launcher.start(profile.id);
+  expect(store.listProxyCountryChanges().get(proxyId(PROXY_TIMEZONE_PROXY))).toEqual({ from: "US", to: "FR" });
+  expect(store.listProxyCheckProfiles().get(profile.id)).toBe(proxyId(PROXY_TIMEZONE_PROXY));
+  await launcher.stop(profile.id);
   store.close();
 });
 

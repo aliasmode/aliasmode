@@ -12,7 +12,7 @@ import "./community.css";
 import { AgentHost } from "./agent.tsx";
 import { TelegramPrompt, telegramGroup, useTelegramPrompt } from "./community.tsx";
 import { HeartIcon, SupportPanel, SupportPromptCard, SupporterBadge, DEFAULT_SUPPORT_CENTS, isActiveSupporter, supportBonusCents, supporterOf, tiersOf, useSupportPrompt, useSupportStatus, type SupportSource } from "./support.tsx";
-import { ProxiesPage, proxyProblemCount, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
+import { ProxiesPage, ProxyMoved, changeProxyIp, newExitText, proxyProblemCount, ProxyToolsError, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
 import type { ProxyHealth, SavedProxyView } from "../proxy-tools-types.ts";
 import { readPref, writePref } from "./shell-prefs.ts";
 import { ServicesPage } from "./services.tsx";
@@ -85,6 +85,8 @@ import {
   verifyCloudSignUp,
   selectAppMode,
   saveServicesHidden,
+  localApiKeySettings,
+  type LocalApiKeySettings,
   fetchProfiles,
   serialLoader,
   fetchHealth,
@@ -921,6 +923,12 @@ function FolderPath({ name }: { name: string }) {
 }
 
 /** host:port with the port set back, so a column of proxies scans by host. */
+/** An extension with the proxy permission can choose where the browser's traffic goes. */
+function ExtensionProxyWarning() {
+  const { t } = useTranslation();
+  return <p className="ext-proxy-warn"><Icon name="warning" className="sm" />{t("This extension can send traffic around the profile's proxy.")}</p>;
+}
+
 function ProxyText({ value }: { value: string }) {
   const cut = value.lastIndexOf(":");
   const port = cut > 0 ? value.slice(cut + 1) : "";
@@ -1885,6 +1893,7 @@ function App() {
   // Proxies that failed their last check: a number on the Proxies item and a mark on the profile rows.
   const [proxyHealth, setProxyHealth] = useState<ProxyHealth["profiles"]>({});
   const [savedProxyCount, setSavedProxyCount] = useState(0);
+  const [proxyMarks, setProxyMarks] = useState<Pick<ProxyHealth, "marks" | "marked">>({ marks: {}, marked: {} });
   const [proxyRefresh, setProxyRefresh] = useState(0);
   const [proxyAsk, setProxyAsk] = useState<{ filter: ProxyFilter; key: number }>({ filter: "all", key: 0 });
   const proxyToolsReady = !!appMode && !appMode.legacyRemote && workspaceReady && !restartRequired && loaded;
@@ -1893,13 +1902,40 @@ function App() {
     try {
       const response = await fetch("/ui/api/proxy-health");
       const body = response.ok ? await response.json() as ProxyHealth : null;
-      if (body?.ok) { setProxyHealth(body.profiles ?? {}); setSavedProxyCount(body.saved ?? 0); }
+      if (body?.ok) {
+        setProxyHealth(body.profiles ?? {}); setSavedProxyCount(body.saved ?? 0);
+        setProxyMarks({ marks: body.marks ?? {}, marked: body.marked ?? {} });
+      }
     } catch { /* the marks keep their last state */ }
   }, []);
   useEffect(() => {
     if (proxyToolsReady) void loadProxyHealth();
-    else { setProxyHealth({}); setSavedProxyCount(0); }
+    else { setProxyHealth({}); setSavedProxyCount(0); setProxyMarks({ marks: {}, marked: {} }); }
   }, [proxyToolsReady, proxyAccount, loadProxyHealth]);
+  // An open looks up the proxy's exit, so the marks are read again when the running browsers change.
+  const runningProfiles = profiles.filter((profile) => profile.running).map((profile) => profile.id).join();
+  useEffect(() => { if (proxyToolsReady) void loadProxyHealth(); }, [runningProfiles]);
+  const changeIp = async (profile: UiProfile, proxyId: string) => {
+    setActionErr(null);
+    flash(t("Changing the IP of {name}…", { name: profile.name }));
+    try {
+      const { text, problems } = newExitText(await changeProxyIp(proxyId, { ids: [profile.id], pool: [] }, t), t);
+      if (problems) setActionErr(text);
+      else flash(text);
+    } catch (error) {
+      // Only the fixed client messages reach the page.
+      setActionErr(error instanceof ProxyToolsError ? error.message : t("The change-IP link could not be opened. Check the link and your connection."));
+    } finally {
+      void loadProxyHealth();
+      setProxyRefresh((key) => key + 1);
+    }
+  };
+  const dismissCountry = async (proxyId: string) => {
+    try {
+      if (!(await proxyRequest("dismiss-country", { proxyId })).ok) throw new Error();
+      await loadProxyHealth();
+    } catch { setActionErr(t("The warning could not be dismissed. Try again.")); }
+  };
   useProxyAutoCheck(proxyToolsReady, proxyAccount, () => { void loadProxyHealth(); setProxyRefresh((key) => key + 1); });
   const proxyProblems = useMemo(() => proxyProblemCount(profiles, proxyHealth), [profiles, proxyHealth]);
   const showProxyProblems = () => { setProxyAsk((current) => ({ filter: "problem", key: current.key + 1 })); setView("proxies"); };
@@ -1973,7 +2009,12 @@ function App() {
   // One roster request at a time: on a slow link a large roster takes longer
   // than the poll interval, and stacked requests share the bandwidth until
   // every one of them fails.
-  const { load, poll: pollRoster } = rosterLoader.current;
+  const { load: reloadRoster, poll: pollRoster } = rosterLoader.current;
+  // A change can give a profile another proxy, so its marks are read again with the list.
+  const load = async () => {
+    await reloadRoster();
+    void loadProxyHealth();
+  };
 
   const loadRoster = async () => {
     try {
@@ -2869,6 +2910,7 @@ function App() {
   useEffect(() => {
     if (view !== "extensions" || !appMode || !workspaceReady || restartRequired) return;
     void reloadGroupExtensionDefaults();
+    void reloadExtensions();
   }, [view, appMode?.mode, restartRequired, workspaceReady]);
 
   useEffect(() => {
@@ -3077,6 +3119,33 @@ function App() {
       setServicesSettingErr(error instanceof Error ? error.message : String(error));
     }
   };
+  const [localApi, setLocalApi] = useState<LocalApiKeySettings | null>(null);
+  const [localApiKeyVisible, setLocalApiKeyVisible] = useState(false);
+  const [localApiKeyCopied, setLocalApiKeyCopied] = useState(false);
+  const [localApiErr, setLocalApiErr] = useState("");
+  const updateLocalApi = async (change?: Parameters<typeof localApiKeySettings>[0]) => {
+    setLocalApiErr("");
+    setLocalApiKeyCopied(false);
+    try {
+      setLocalApi(await localApiKeySettings(change));
+    } catch {
+      setLocalApiErr(change ? "Could not save the Local API key setting" : "Could not load the Local API key setting");
+    }
+  };
+  const copyLocalApiKey = async (key: string) => {
+    setLocalApiErr("");
+    try {
+      await copyPlainText(key);
+      setLocalApiKeyCopied(true);
+    } catch {
+      setLocalApiErr("Could not copy the key");
+    }
+  };
+  // A revealed key is hidden again when the user leaves the tab.
+  useEffect(() => {
+    setLocalApiKeyVisible(false);
+    if (view === "settings" && settingsTab === "developer") void updateLocalApi();
+  }, [view, settingsTab]);
   const toggleSidebar = () =>
     setSidebarCollapsed((collapsed) => {
       writeSetting(SIDEBAR_KEY, collapsed ? "0" : "1");
@@ -3122,13 +3191,13 @@ function App() {
   const editableDefaultGroups = groupExtensionDefaults.filter((item) => item.permission === "edit");
   const installedExtensionIds = new Set(extensions.map((item) => item.id));
   const storedGroupDefaultExts = groupExtensionDefaults.find((item) => item.name === groupDefaultName)?.extensions ?? [];
-  const editExtensionChoices = [
+  const editExtensionChoices: Array<Extension & { missing: boolean }> = [
     ...extensions.filter((item) => item.engine === editEngine).map((item) => ({ ...item, missing: false })),
     ...[...new Set([...editInitialExts, ...editExts])]
       .filter((id) => !installedExtensionIds.has(id) && extensionEngine(id) === editEngine)
-      .map((id) => ({ id, name: id, missing: true })),
+      .map((id) => ({ id, name: id, engine: extensionEngine(id), missing: true })),
   ];
-  const groupDefaultExtensionChoices = [
+  const groupDefaultExtensionChoices: Array<Extension & { missing: boolean }> = [
     ...extensions.map((item) => ({ ...item, missing: false })),
     ...[...new Set([...storedGroupDefaultExts, ...groupDefaultExts])]
       .filter((id) => !installedExtensionIds.has(id))
@@ -5034,7 +5103,7 @@ function App() {
 
       {!appMode?.legacyRemote && <>
         <ProxiesPage profilesWithoutProxy={profilesWithoutProxy} key={`proxies:${appMode?.mode}:${cloudAuth?.user?.id ?? ""}:${cloudAuth?.workspace?.id ?? ""}`}
-          active={view === "proxies"} groups={[...(isCloudMode ? [] : [""]), ...groups.slice(1)]} folders={folders} onChanged={load}
+          active={view === "proxies"} marks={proxyMarks.marks} groups={[...(isCloudMode ? [] : [""]), ...groups.slice(1)]} folders={folders} onChanged={load}
           onChecked={() => void loadProxyHealth()} refreshKey={proxyRefresh} request={proxyAsk}
           replacementOffer={storeSnapshot && !storeSells ? (quantity) => <ProxyProviderOffer placement="proxies-check-failed" replacement quantity={quantity} />
             : storeSnapshot?.catalog && cloudAuth?.workspace?.role === "owner" ? (quantity, onProxies, onLeave) => <ReplacementBuy catalog={storeSnapshot.catalog!}
@@ -5186,6 +5255,7 @@ function App() {
                       <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("add")}>{t("Add")}</button>
                       <button className="btn xs" disabled={!selected.size || !bulkExt} onClick={() => bulkAssignExt("remove")}>{t("Remove")}</button>
                     </div>
+                    {bulkExtensionChoices.some((x) => x.id === bulkExt && x.controlsProxy) && profiles.some((profile) => selected.has(profile.id) && profile.proxy) && <ExtensionProxyWarning />}
                   </>
                 )}
                 {presets.length > 0 && !appMode?.legacyRemote && (
@@ -5339,6 +5409,10 @@ function App() {
                             title={t("This proxy failed its last check. Open the proxy list.")} onClick={(event) => { event.stopPropagation(); showProxyProblems(); }}>
                             {proxyHealth[p.id]!.status === "failed" ? t("Dead") : t("Unstable")}</button>}<ProxyText value={p.proxy} /></>
                           : <span className="muted">—</span>}
+                    
+                      {proxyMarks.marks[proxyMarks.marked[p.id] ?? ""]?.moved && <div><ProxyMoved
+                        moved={proxyMarks.marks[proxyMarks.marked[p.id]!]!.moved!} onOpen={() => setView("proxies")}
+                        onDismiss={() => void dismissCountry(proxyMarks.marked[p.id]!)} /></div>}
                     </td>
                   )}
                   {columnVisible("action") && (
@@ -5381,7 +5455,7 @@ function App() {
                               onClick={(event) => {
                                 if (rowMenu?.id === p.id) { setRowMenu(null); return; }
                                 const rect = event.currentTarget.getBoundingClientRect();
-                                const up = window.innerHeight - rect.bottom < 190;
+                                const up = window.innerHeight - rect.bottom < 230;
                                 setRowMenu({ id: p.id, left: Math.max(8, rect.right - 200), ...(up ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) });
                               }}
                             ><Icon name="more" className="sm" /></button>
@@ -5395,6 +5469,14 @@ function App() {
                                   disabled={!!busy[p.id]}
                                   onClick={() => startNewIdentity(p)}
                                 ><Icon name="refresh" className="sm" />{t("New identity")}</button>
+                              )}
+                              {proxyMarks.marks[proxyMarks.marked[p.id] ?? ""]?.changeIp && (
+                                <button
+                                  className="pop-item"
+                                  role="menuitem"
+                                  aria-label={t("Change the IP of {profile}", { profile: p.name })}
+                                  onClick={() => void changeIp(p, proxyMarks.marked[p.id]!)}
+                                ><Icon name="activity" className="sm" />{t("Change IP")}</button>
                               )}
                               {canEditRow && (
                                 <button
@@ -5559,13 +5641,16 @@ function App() {
               ) : (
                 <div className="extlist">
                   {extensions.map((x) => (
-                    <div key={x.id} className="extrow">
+                    <KeyedFragment key={x.id}>
+                    <div className="extrow">
                       <Icon name="puzzle" className="sm" />
                       <span className="extname">{x.name}</span>
                       <span className="muted">{x.engine === "firefox" ? "Firefox" : "Chrome"}</span>
                       <span className="spacer" />
                       <button className="btn xs danger" onClick={() => doRemoveExtension(x.id, x.name)}>{t("Remove")}</button>
                     </div>
+                    {x.controlsProxy && x.onProxy && <ExtensionProxyWarning />}
+                    </KeyedFragment>
                   ))}
                 </div>
               )}
@@ -5596,7 +5681,8 @@ function App() {
                   {groupDefaultExtensionChoices.length > 0 ? (
                     <div className="extassign">
                       {groupDefaultExtensionChoices.map((item) => (
-                        <label key={item.id} className="extchk">
+                        <KeyedFragment key={item.id}>
+                        <label className="extchk">
                           <input
                             type="checkbox"
                             checked={groupDefaultExts.includes(item.id)}
@@ -5604,6 +5690,9 @@ function App() {
                           />
                           <span>{item.name} <span className="muted">· {item.engine === "firefox" ? "Firefox" : "Chrome"}</span>{item.missing && <span className="muted">{t(" · Not installed on this device")}</span>}</span>
                         </label>
+                        {item.controlsProxy && groupDefaultExts.includes(item.id) &&
+                          (item.onProxy || profiles.some((profile) => profile.group === groupDefaultName && profile.proxy)) && <ExtensionProxyWarning />}
+                        </KeyedFragment>
                       ))}
                     </div>
                   ) : (
@@ -6066,6 +6155,31 @@ function App() {
               </div>
             </section>
           )}
+          <section className="settings-card">
+            <header><Icon name="activity" className="sm" /><h2>{t("Local API")}</h2></header>
+            <div className="card-body">
+              <p>{t("Automation tools on this computer control AliasMode through the Local API.")}</p>
+              {localApi && <label className="extchk">
+                <input type="checkbox" role="switch" checked={localApi.required} onChange={(event) => void updateLocalApi({ required: event.target.checked })} />
+                <span>{t("Require a key")}</span>
+              </label>}
+              {localApi?.required && localApi.key && (
+                <>
+                  <label className="fld remote-mcp-field">
+                    <span>{t("API key")}</span>
+                    <span className="remote-mcp-value">
+                      <input className="mono" value={localApiKeyVisible ? localApi.key : "••••••••••••••••••••••••"} readOnly aria-label={t("API key")} />
+                      <button className="btn" type="button" onClick={() => setLocalApiKeyVisible((visible) => !visible)}>{localApiKeyVisible ? t("Hide") : t("Reveal")}</button>
+                      <button className="btn" type="button" onClick={() => void copyLocalApiKey(localApi.key!)}>{localApiKeyCopied ? t("Copied") : t("Copy")}</button>
+                      <button className="btn" type="button" onClick={() => void updateLocalApi({ newKey: true })}>{t("New key")}</button>
+                    </span>
+                  </label>
+                  <p className="hint">{t("Send it with every request in the header {header}.", { header: "Authorization: Bearer <key>" })}</p>
+                </>
+              )}
+              {localApiErr && <p className="modal-err" role="alert">{t(localApiErr)}</p>}
+            </div>
+          </section>
           {/* Logs are not a Cloud feature — a Local install needs them just as
               much, so this card is the one part of Advanced that always shows. */}
           <section className="settings-card">
@@ -6688,10 +6802,13 @@ function App() {
                       <span>{t("Extensions")}</span>
                       <div className="extassign">
                         {editExtensionChoices.map((x) => (
-                          <label key={x.id} className="extchk">
-                            <input type="checkbox" checked={editExts.includes(x.id)} onChange={() => toggleEditExt(x.id)} />
-                            <span>{x.name}{x.missing && <span className="muted">{t(" · Not installed on this device")}</span>}</span>
-                          </label>
+                          <KeyedFragment key={x.id}>
+                            <label className="extchk">
+                              <input type="checkbox" checked={editExts.includes(x.id)} onChange={() => toggleEditExt(x.id)} />
+                              <span>{x.name}{x.missing && <span className="muted">{t(" · Not installed on this device")}</span>}</span>
+                            </label>
+                            {editHasProxy && editExts.includes(x.id) && x.controlsProxy && <ExtensionProxyWarning />}
+                          </KeyedFragment>
                         ))}
                       </div>
                     </div>
