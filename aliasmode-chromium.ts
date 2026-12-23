@@ -23,9 +23,9 @@ const OWN_RELEASE = "aliasmode.1";
 const PINS = {
   windows: {
     version: "159.0.8154.113",
-    archiveSha256: "b0ca5831ebabeae30402d4d32cb4b51ccf5115e15dbe7a37a3f45dd9fe66b84d",
-    size: 215741336,
-    executableSha256: "34b19dee0df3e91259e204eac9157e40207d350df3a099ac8c1b1b291f536c23",
+    archiveSha256: "2a1542ace101ce9ef0679fe941d9614079d470b15ce394d7f74ed645ecadb0cc",
+    size: 215742066,
+    executableSha256: "14403bc9b5cec3b53c6465f2ba12518bcc4cb2041570b7f3952a96999f96f721",
   },
   macosArm64: {
     version: "159.0.8154.34",
