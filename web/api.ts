@@ -143,6 +143,7 @@ export interface AppModeConfig {
   localAnalytics: boolean;
   /** The user hid the Services page from the sidebar. */
   servicesHidden?: boolean;
+  ipCheckOff?: boolean;
   restartRequired?: boolean;
   legacyRemote?: boolean;
   /** Set when this host runs every Chromium profile on one runtime, so there is no version to choose. */
@@ -192,6 +193,17 @@ export async function fetchServices(): Promise<ServicesResult> {
   const body = await apiJson(response, path);
   if (!Array.isArray(body.services)) throw new Error(body.error || "The services list could not be loaded");
   return body as ServicesResult;
+}
+
+export async function saveIpCheckOff(off: boolean): Promise<void> {
+  const path = "/ui/api/ip-check";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ off }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) throw new Error(body.error || "Could not save the IP check setting");
 }
 
 export async function saveServicesHidden(hidden: boolean): Promise<void> {
