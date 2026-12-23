@@ -194,6 +194,13 @@ export function editedProfileHardware(profile: Profile, cores: number | undefine
   return (profile.engine ?? "chromium") === "chromium" && !profile.chromiumRuntime ? generateProfileHardware(profile.fingerprintSeed) : undefined;
 }
 
+/**
+ * The bars a desktop of a system may have at the left and the top of its screen, at most: the Dock and
+ * the menu bar on a Mac, GNOME's dock and top bar on Linux (the engine's own desktops, its
+ * furniture.json). No window manager puts a window on them.
+ */
+const DESKTOP_BARS: Record<string, { left: number; top: number }> = { macos: { left: 79, top: 33 }, linux: { left: 72, top: 32 } };
+
 /** A window's place on its screen and its size, as pages measure them. */
 export interface WindowPlace {
   left: number;
@@ -208,10 +215,10 @@ export interface WindowPlace {
  * for all profiles would show pages that they come from one program. The width is 58% to 75% of the
  * screen, so several profiles fit side by side, and at least 1024: below about 960 CSS px of page,
  * fingerprint checks such as iphey.com read a Chrome window that narrow as a different Chromium
- * browser (Naver Whale) and report the profile as inconsistent. The window stays above the taskbar,
- * on a Mac between the menu bar and the Dock, and is never larger than the screen, which Chromium
- * 155 refuses; a scaled display can make the screen smaller than the floors. On a smaller display,
- * `display` (its available area), it is made to fit.
+ * browser (Naver Whale) and report the profile as inconsistent. The window stays above the taskbar
+ * and off the bars at the top and left (DESKTOP_BARS), and is never larger than the screen, which
+ * Chromium 155 refuses; a scaled display can make the screen smaller than the floors. On a smaller
+ * display, `display` (its available area), it is made to fit.
  */
 export function launchWindow(
   profile: Pick<Profile, "fingerprintSeed" | "screenWidth" | "screenHeight">,
@@ -221,14 +228,14 @@ export function launchWindow(
   const { screenWidth, screenHeight } = profile;
   const draw = (name: string, from: number, to: number) =>
     Math.round(from + Math.max(0, to - from) * seedFraction(deterministicSeed(`${profile.fingerprintSeed}:window:${name}`)));
-  const barTop = os === "macos" ? 25 : 0;
+  const bars = DESKTOP_BARS[os] ?? { left: 0, top: 0 };
   const areaWidth = Math.min(screenWidth, display?.width ?? screenWidth);
-  const areaHeight = Math.min(screenHeight - (os === "macos" ? 76 : 48), display?.height ?? screenHeight);
+  const areaHeight = Math.min(screenHeight - 48, display?.height ?? screenHeight) - bars.top;
   const width = Math.min(areaWidth, draw("width", Math.max(1024, screenWidth * 0.58), Math.max(1200, screenWidth * 0.75)));
   const height = Math.min(areaHeight, draw("height", Math.max(480, screenHeight * 0.82), screenHeight * 0.92));
   return {
-    left: draw("left", 0, Math.min(areaWidth - width, screenWidth * 0.12)),
-    top: barTop + draw("top", 0, areaHeight - height),
+    left: Math.min(bars.left + draw("left", 0, Math.min(areaWidth - width, screenWidth * 0.12)), areaWidth - width),
+    top: bars.top + draw("top", 0, areaHeight - height),
     width,
     height,
   };
