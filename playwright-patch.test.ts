@@ -17,6 +17,9 @@ const chromiumBrowserPath = fileURLToPath(
 const firefoxNetworkPath = fileURLToPath(
   new URL("./node_modules/playwright-core/lib/server/firefox/ffNetworkManager.js", import.meta.url),
 );
+const firefoxPagePath = fileURLToPath(
+  new URL("./node_modules/playwright-core/lib/server/firefox/ffPage.js", import.meta.url),
+);
 
 function transportStats() {
   return (globalThis as any)[transportStatsKey] as {
@@ -123,6 +126,29 @@ describe("Playwright CDP compatibility patch", () => {
       expect(source).toContain('browserContextId: this._browserContextId, background: true');
     }
     expect(installed.match(/(?:this|transport)\._ws\.close\(\)/g)).toHaveLength(1);
+  });
+
+  test("a Firefox event for a removed frame changes nothing", () => {
+    // Before, the first event threw where nobody catches: the worker ended and closed the whole browser.
+    // The second one put the embedded frame in the place of the page's main frame.
+    const { FFPage } = require(firefoxPagePath);
+    const calls: string[] = [];
+    const page = Object.create(FFPage.prototype);
+    Object.assign(page, {
+      _workers: new Map(),
+      _page: { frameManager: {
+        frame: (id: string) => id === "main" ? {} : null,
+        frameCommittedNewDocumentNavigation: (id: string) => { calls.push(`navigated ${id}`); },
+        frameAttached: (id: string, parent?: string) => { calls.push(`attached ${id} to ${parent}`); },
+      } },
+    });
+    page._onNavigationCommitted({ frameId: "removed", url: "https://ad.example/" });
+    page._onFrameAttached({ frameId: "child", parentFrameId: "removed" });
+    expect(calls).toEqual([]);
+    page._onFrameAttached({ frameId: "main" });
+    page._onFrameAttached({ frameId: "child", parentFrameId: "main" });
+    page._onNavigationCommitted({ frameId: "main", url: "https://example.com/" });
+    expect(calls).toEqual(["attached main to undefined", "attached child to main", "navigated main"]);
   });
 
   test("creates internal Chromium pages without activating a minimized window", async () => {

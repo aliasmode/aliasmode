@@ -28,7 +28,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { textBucket, writeTextBucketFontconfig } from "../../real-variation.ts";
-import { softwareRendering } from "../../software-host.ts";
+import { type EngineKind, probeRenderer, softwareRendering } from "../../software-host.ts";
 import { defaultChromiumRuntime, ensureAliasmodeChromium, linuxChromiumSandboxBlocked } from "../../aliasmode-chromium.ts";
 import { AutofillBridge } from "../../autofill-bridge.ts";
 import { sha256File, windowsSystemTool } from "../../browser-install.ts";
@@ -57,12 +57,19 @@ export interface Spec {
   webRtcIp?: string;
 }
 
+/** As the app asks (cli.ts): without --no-sandbox the read gets no answer on a host that blocks Chrome's sandbox. */
+function drawsInSoftware(spec: Spec, kind: EngineKind, executable: string, os: string): Promise<boolean | undefined> {
+  const args = kind === "chromium" && spec.baseArgs.includes("--no-sandbox") ? ["--no-sandbox"] : [];
+  return softwareRendering(kind, executable, os, (k, e, o) => probeRenderer(k, e, o, args));
+}
+
 function launcher(store: ProfileStore, spec: Spec, dataRoot: string, autofill?: AutofillBridge): Launcher {
   return new Launcher({
     store, ...(autofill ? { autofill } : {}), dataRoot, chromiumRuntimeRoot: spec.runtimes, portRange: PORTS,
     ensureAliasmodeChromium: async () => spec.chromium,
     ...(spec.firefox ? { firefoxBinaryPath: spec.firefox.path, expectedFirefoxBinarySha256: spec.firefox.sha256 } : {}),
     baseArgs: spec.baseArgs, chromiumSandboxBlocked: () => false, ensureSearchProvider: ensureDuckDuckGoDefault,
+    softwareRendering: (kind, executable, os) => drawsInSoftware(spec, kind, executable, os),
     gracefulStopMs: 1000, teardownTimeoutMs: 1500, log: (line: string) => { if (/rejected|fail/i.test(line)) process.stderr.write(`launcher: ${line}\n`); },
   });
 }
@@ -79,7 +86,7 @@ export async function open(specFile: string, dir: string, url: string): Promise<
     // As the app launches it: a persona of this computer's OS on a computer that draws in software shows
     // that renderer and a text bucket, without noise. --switch software-host=off tests a claimed GPU there.
     const software = HOST_OS !== "macos" && spec.profile.platformOs === HOST_OS
-      && await softwareRendering("chromium", spec.chromium, HOST_OS) === true;
+      && await drawsInSoftware(spec, "chromium", spec.chromium, HOST_OS) === true;
     const args = l.buildArgs(spec.profile, PORTS.end, l.userDataDir(id), [], undefined, false, false, spec.webRtcIp, false, undefined, software);
     const env = software && HOST_OS === "linux"
       ? { ...process.env, FONTCONFIG_FILE: writeTextBucketFontconfig(join(dir, "text-buckets"), textBucket(spec.profile.fingerprintSeed, "linux"), process.env.FONTCONFIG_FILE || undefined) }

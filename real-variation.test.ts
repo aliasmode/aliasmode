@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  chromiumTextBucketArgs, firefoxTextBucketPrefs, TEXT_BUCKETS, textBucket, textBucketFontconfig, writeTextBucketFontconfig,
+  chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, TEXT_BUCKETS, textBucket, textBucketFontconfig, writeTextBucketFontconfig,
 } from "./real-variation.ts";
 
 test("a profile's text bucket comes from its seed alone, per OS, and macOS has none", () => {
@@ -39,6 +39,16 @@ test("Windows buckets map to stock Chrome's text switches and Firefox's ClearTyp
   expect(chromiumTextBucketArgs(system)).toEqual([]);
   expect(firefoxTextBucketPrefs(system)).toEqual({});
   expect(chromiumTextBucketArgs(undefined)).toEqual([]);
+});
+
+test("profiles on one Windows computer with a graphics card each draw text with their own gamma and contrast", () => {
+  const all = Array.from({ length: 200 }, (_, i) => chromiumTextCurveArgs((i + 1) * 7919));
+  expect(new Set(all.map(String)).size).toBe(200);
+  expect(chromiumTextCurveArgs(7919)).toEqual(all[0]!);
+  for (const [gamma, contrast] of all) {
+    expect(Number(gamma!.replace("--text-gamma=", ""))).toBeWithin(1.5, 2.101);
+    expect(Number(contrast!.replace("--text-contrast=", ""))).toBeWithin(0.2, 0.801);
+  }
 });
 
 test("a Linux bucket's fontconfig file loads the system's configuration, then sets every font's rendering", () => {

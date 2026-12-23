@@ -48,6 +48,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
   let receivedConfig: unknown;
   let receivedPrefs: unknown;
   let receivedFontconfig: string | undefined;
+  let receivedTimezone: string | undefined;
   let startupPreferences = "";
   let browserExecutable = "/fake/firefox.exe";
   let ownerExecutable = "node";
@@ -84,6 +85,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
         receivedConfig = args.config;
         receivedPrefs = args.prefs;
         receivedFontconfig = args.fontconfigFile;
+        receivedTimezone = args.timezone;
         startupPreferences = readFileSync(join(args.userDataDir, "user.js"), "utf8");
         ownerAlive = true;
         expect(hooks?.signal?.aborted).toBe(false);
@@ -113,6 +115,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
     config: () => { const { "aliasmode:closedLoopbackPorts": _ports, ...rest } = receivedConfig as Record<string, unknown>; return rest; },
     closedPorts: () => (receivedConfig as Record<string, unknown>)["aliasmode:closedLoopbackPorts"], prefs: () => receivedPrefs,
     fontconfigFile: () => receivedFontconfig,
+    timezone: () => receivedTimezone,
     startupPreferences: () => startupPreferences, navigated, fontPacks,
     failFontPacks: (error?: Error) => { fontPackFailure = error; },
     setProcessPaths: (browser: string, owner: string) => {
@@ -1062,6 +1065,15 @@ test("on a computer that draws in software, Firefox shows the host's renderer, d
       expect(f.fontconfigFile()).toBeUndefined();
       expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, hostPlatform, "x64"), ...firefoxTextBucketPrefs(bucket) });
     }
+  }
+});
+
+test("on Linux and macOS Firefox starts with its profile's zone as TZ, on Windows without one", async () => {
+  for (const hostPlatform of ["linux", "darwin", "win32"] as const) {
+    const f = fixture(hostPlatform);
+    f.store.upsertProfile({ ...f.profile, timezone: "Asia/Tokyo", timezoneManual: true });
+    await f.launcher.start(f.profile.id);
+    expect(f.timezone()).toBe(hostPlatform !== "win32" && existsSync("/usr/share/zoneinfo/Asia/Tokyo") ? "Asia/Tokyo" : undefined);
   }
 });
 

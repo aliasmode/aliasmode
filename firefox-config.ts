@@ -13,6 +13,7 @@ import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, Profile
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
 import { deterministicSeed, launchWindowSize, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
+import { isSoftwareRenderer } from "./software-host.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
 import type { ProfileGeolocation } from "./geoip.ts";
 
@@ -70,10 +71,14 @@ function fitThreads(config: Record<string, JsonValue>, os: PersonaOs, intelMac: 
   }
 }
 
+/** The end of every graphics card's name in Firefox (SanitizeRenderer.cpp). */
+const SIMILAR = ", or similar";
+
 /**
  * Real graphics identities per system from the engine's data set, weighted by how
  * common they are. Each has the vendor, the renderer and the matching WebGL limits.
- * Software renderers are left out: they are no device identity. On macOS only Apple's:
+ * Software renderers are left out: they are no device identity. So are names without
+ * ", or similar", recorded with an old or changed Firefox. On macOS only Apple's:
  * stock Firefox names every Apple Silicon GPU "Apple M1, or similar" (SanitizeRenderer.cpp),
  * and the set's Intel, AMD and Direct3D rows are no current Mac. Its 8192 texture limits are
  * the ones stock Firefox reports and enforces on every Mac (GLContext.cpp, bug 1544446).
@@ -87,7 +92,7 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
   database.close();
   const forSystem = (column: "win" | "mac" | "lin", accept = (_keys: Record<string, JsonValue>) => true) => rows.flatMap((row) => {
     const { webGl2Enabled, ...keys } = JSON.parse(row.data) as Record<string, JsonValue>;
-    return row[column] > 0 && webGl2Enabled === true && !/SwiftShader|Basic Render/i.test(row.renderer) && accept(keys)
+    return row[column] > 0 && webGl2Enabled === true && row.renderer.endsWith(SIMILAR) && !isSoftwareRenderer(row.renderer) && accept(keys)
       ? [{ weight: row[column], keys }]
       : [];
   });
@@ -130,6 +135,46 @@ function pickGraphics(options: GraphicsIdentity[], seed: number): Record<string,
     if (remaining < 0) return structuredClone(option.keys);
   }
   return structuredClone(options.at(-1)!.keys);
+}
+
+/** Extensions no release Firefox shows: drafts, and one for phones. */
+const NEVER_SHOWN_EXTENSIONS = new Set(["WEBGL_multi_draw", "WEBGL_clip_cull_distance", "WEBGL_compressed_texture_etc1"]);
+const MAX_UNIFORM_BLOCK_SIZE = "35376";
+
+/**
+ * Bring a stored graphics identity to what stock Firefox 159 shows on that card. The data set was
+ * recorded with Firefox 146 and older, and stored profiles keep its values. Since then Firefox:
+ * - shows EXT_depth_clamp, EXT_polygon_offset_clamp, EXT_clip_control and EXT_texture_mirror_clamp_to_edge
+ *   with Direct3D 11 and with the OpenGL drivers of Linux. OpenGL 4.1 of macOS has only the first.
+ * - shows EXT_texture_norm16 on WebGL2.
+ * - makes WebGL1 on the same OpenGL profile as WebGL2, so both show the same line and point sizes.
+ * - caps the uniform block size at 64 KiB.
+ * - ends every card's name in ", or similar" (SanitizeRenderer.cpp).
+ * The same rules as in the engine's own launcher (aliasmode-firefox typescript/src/webgl.ts).
+ */
+function currentWebGl(config: Record<string, JsonValue>, os: PersonaOs): void {
+  const renderer = config["webGl:renderer"];
+  if (typeof renderer === "string" && renderer && !renderer.endsWith(SIMILAR)) {
+    config["webGl:renderer"] = renderer.replace(/\/PCIe?\/SSE2$/, "") + SIMILAR;
+  }
+  const added = os === "macos" ? [] : ["EXT_depth_clamp", "EXT_polygon_offset_clamp", "EXT_clip_control", "EXT_texture_mirror_clamp_to_edge"];
+  for (const [context, own] of [["webGl", []], ["webGl2", ["EXT_texture_norm16"]]] as const) {
+    const list = config[`${context}:supportedExtensions`];
+    if (!isStrings(list)) continue;
+    const shown = new Set([...list.filter((name) => !NEVER_SHOWN_EXTENSIONS.has(name)), ...added, ...own]);
+    // Firefox lists them by name, ignoring case.
+    config[`${context}:supportedExtensions`] = [...shown].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+  }
+  const one = config["webGl:parameters"], two = config["webGl2:parameters"];
+  if (!isRecord(one) || !isRecord(two)) return;
+  const second = { ...two } as Record<string, JsonValue>;
+  if (Number(second[MAX_UNIFORM_BLOCK_SIZE]) > 65536) second[MAX_UNIFORM_BLOCK_SIZE] = 65536;
+  const first = { ...one } as Record<string, JsonValue>;
+  for (const [name, value] of Object.entries(second)) {
+    if (first[name] != null && value != null && typeof value !== "string") first[name] = value;
+  }
+  config["webGl:parameters"] = first;
+  config["webGl2:parameters"] = second;
 }
 
 function isAppleGraphics(config: Record<string, JsonValue>): boolean {
@@ -346,6 +391,7 @@ export function firefoxLaunchConfig(
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     Object.assign(config, graphics);
   }
+  currentWebGl(config, os);
   fitThreads(config, os, !!intelMac, (key) => seedFraction(seed(key)));
   // A count the user set wins, even one no real desktop of this card shows.
   if (profile.hardware) config["navigator.hardwareConcurrency"] = profile.hardware.cores;
@@ -366,6 +412,8 @@ export function firefoxLaunchConfig(
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }
+  // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
+  if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
   // The engine shows the label in the native window title, adding its own separator, and next to the
   // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
   // icon. An engine without the badge ignores the key.
@@ -539,8 +587,13 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
   const appleGraphics = renderer === undefined ? appleSilicon : String(renderer).startsWith("Apple");
   const webGpu = os === "windows" || (os === "macos" && appleGraphics);
   const host = hostPlatform === "win32" ? "windows" : hostPlatform === "darwin" ? "macos" : hostPlatform === "linux" ? "linux" : undefined;
+  // The processor whose rounding pages can compute (canvas, audio, Opus, the sign of NaN): 1 Intel, 2 AMD,
+  // 3 ARM. Only for a profile whose processor type is not this computer's; an Apple card means an Apple processor.
+  const arm = os === "macos" && appleGraphics;
+  const cpu = hostArch === "arm64" && !arm ? (/Radeon|AMD/.test(String(renderer)) ? 2 : 1) : hostArch === "x64" && arm ? 3 : 0;
   return {
     "intl.locale.requested": firefoxStartupLocale(profile),
+    ...(cpu ? { "general.cpu_identity": cpu } : {}),
     "dom.webgpu.enabled": webGpu,
     "dom.webgpu.service-workers.enabled": webGpu,
     ...(os === "macos" && appleSilicon ? {} : { "gfx.blacklist.webgpu": 4 }),
@@ -654,23 +707,36 @@ const WINDOWS_COLORS = {
 };
 
 /**
+ * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
+ * cos, tan and pow, double-click and middle-click, the full-screen change, and Windows 11's scrollbars.
+ */
+const WINDOWS_BEHAVIOR = {
+  "javascript.options.use_ucrt_math": true,
+  "layout.word_select.eat_space_to_next_word": true, "general.autoScroll": true,
+  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false,
+  "full-screen-api.transition-duration.enter": "200 200", "full-screen-api.transition-duration.leave": "200 200",
+  "widget.non-native-theme.scrollbar.style": 5,
+  "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
+};
+
+/**
  * The look stock Firefox 156 on Linux (GTK's default Adwaita theme) shows pages where a Linux
- * profile on Windows showed Windows' (measured): system colours, -moz-OddTreeRow's transparent
- * (Gecko's NS_TRANSPARENT), and overlay scrollbars that take no room in the page. AccentColor
- * follows the theme's accent on Linux; Windows shows Firefox's own unless use-theme-accent is on.
+ * profile on Windows showed Windows' (measured): system colours and -moz-OddTreeRow's transparent
+ * (Gecko's NS_TRANSPARENT). AccentColor follows the theme's accent on Linux; Windows shows Firefox's
+ * own unless use-theme-accent is on.
  */
 const LINUX_LOOK = {
   "widget.non-native-theme.use-theme-accent": true,
   "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.accentcolor": "#3584e4",
   "ui.-moz-dialog": "#fafafb", "ui.-moz-dialogtext": "#323237", "ui.-moz_menuhover": "#3584e4", "ui.-moz_menuhovertext": "#ffffff",
   "ui.-moz_menubarhovertext": "#000000", "ui.-moz-cellhighlight": "#e1e1e1", "ui.-moz_oddtreerow": "rgba(1, 0, 0, 0)",
-  "ui.useOverlayScrollbars": 1,
 };
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
- * generic and emoji fonts, the monospace size and Thai minimum size, and on Windows and Linux the
- * system colours (and Linux's overlay scrollbars).
+ * generic and emoji fonts, the monospace size and Thai minimum size, overlay scrollbars that take no
+ * room in the page, the doubled wheel step (not on macOS), and on Windows and Linux the system colours
+ * and Windows' behaviour.
  */
 function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
   const { emoji, groups } = PERSONA_FONTS[os];
@@ -680,7 +746,9 @@ function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
     families.forEach((family, index) => { prefs[`font.name-list.${GENERIC_FAMILIES[index]}.${group}`] = family; });
   }
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
-  return { ...prefs, ...os === "windows" ? WINDOWS_COLORS : linux ? LINUX_LOOK : {} };
+  prefs["ui.useOverlayScrollbars"] = 1;
+  prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
+  return { ...prefs, ...os === "windows" ? { ...WINDOWS_COLORS, ...WINDOWS_BEHAVIOR } : linux ? LINUX_LOOK : {} };
 }
 
 export function firefoxPersonaOs(profile: Profile, config: Record<string, JsonValue> = profile.firefox?.config ?? {}): PersonaOs {

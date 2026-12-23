@@ -6,11 +6,13 @@
  * that screen is bigger than the screen the page sees, and a page finds that in
  * one comparison (innerHeight > screen.height). This reads each window's bounds
  * over the browser's CDP socket. A maximized window stays maximized when the
- * display's available area, which it covers, fits the profile's available
- * screen. On a larger display, a maximize gives the window the profile's
+ * display's available area, which it covers, fits the profile's screen: this
+ * computer's taskbar or Dock is often smaller than the profile's, or hidden.
+ * On a larger display, a maximize gives the window the profile's
  * available screen at the display's corner, as a maximize on that smaller
  * screen would, and maximizing it again brings back the window from before.
- * A normal window dragged larger is shrunk to fit. The position is the user's:
+ * A normal window larger than the profile's screen is shrunk to its available screen; a snapped
+ * or tall one within that screen stays, as in stock Chrome. The position is the user's:
  * windows can still sit anywhere, on any monitor. Fullscreen and minimized
  * windows are left alone. It never attaches to a page.
  */
@@ -55,6 +57,9 @@ function maximizedBorder({ left = 0, top = 0 }: WindowBounds): number {
   return insets.length ? Math.min(...insets) : 0;
 }
 
+/** A window snapped on Windows reaches this far below the taskbar's edge: 974x1047 above a 40 px taskbar on a 1080 px screen. */
+const RESIZE_BORDER = 8;
+
 /**
  * The largest window size Chromium draws at `scale` that a page reads as no more than `size`.
  * It rounds a window out to whole device pixels and back: 566 at 125% is 708 px, read as 567.
@@ -68,9 +73,10 @@ function sizeAtScale(size: number, scale: number): number {
 /**
  * The bounds that make a window fit `area`'s size, or null when it already does or must be left
  * alone. At a fractional scale CDP rounds a maximized window's bounds outward: one that a page
- * reads as 1536x826 at 125% comes back as (-6,-6,1550,839), 2 px too large.
+ * reads as 1536x826 at 125% comes back as (-6,-6,1550,839), 2 px too large. A window
+ * may cover the profile's whole `screen`, and a normal one may pass it by its resize border.
  */
-export function fitWindow(bounds: WindowBounds, area: ScreenArea, scale = 1): ScreenArea | null {
+export function fitWindow(bounds: WindowBounds, area: ScreenArea, scale = 1, screen: Pick<ScreenArea, "width" | "height"> = area): ScreenArea | null {
   const { windowState } = bounds;
   if (windowState === "minimized" || windowState === "fullscreen") return null;
   if (bounds.left === undefined || bounds.top === undefined || bounds.width === undefined || bounds.height === undefined) return null;
@@ -80,8 +86,8 @@ export function fitWindow(bounds: WindowBounds, area: ScreenArea, scale = 1): Sc
   const top = bounds.top + border;
   const width = bounds.width - 2 * border;
   const height = bounds.height - 2 * border;
-  const slack = maximized && !Number.isInteger(scale) ? 2 : 0;
-  if (width <= area.width + slack && height <= area.height + slack) return null;
+  const slack = !maximized ? RESIZE_BORDER : Number.isInteger(scale) ? 0 : 2;
+  if (width <= screen.width + slack && height <= screen.height + slack) return null;
   return { left, top, width: Math.min(width, sizeAtScale(area.width, scale)), height: Math.min(height, sizeAtScale(area.height, scale)) };
 }
 
@@ -89,6 +95,8 @@ export interface WindowFitOptions {
   intervalMs?: number;
   /** The scale the browser draws at (--force-device-scale-factor). */
   scale?: number;
+  /** The profile's whole screen, taskbar included. */
+  screen?: Pick<ScreenArea, "width" | "height">;
   log?: (msg: string) => void;
   onClose?: () => void;
   WebSocket?: typeof WebSocket;
@@ -183,7 +191,7 @@ export function watchWindowFit(ws: string, area: ScreenArea, opts: WindowFitOpti
       const seen = JSON.stringify(bounds);
       const track = windows.get(windowId) ?? { seen: "", stable: 0, fixed: false };
       windows.set(windowId, track);
-      const fit = fitWindow(bounds, area, opts.scale);
+      const fit = fitWindow(bounds, area, opts.scale, opts.screen);
       track.stable = seen === track.seen ? track.stable + 1 : 0;
       track.seen = seen;
       if (!fit) { track.fixed = false; continue; }
@@ -197,7 +205,7 @@ export function watchWindowFit(ws: string, area: ScreenArea, opts: WindowFitOpti
       // Check the fix at once: by the next read the user may already have maximized again, and
       // that maximize must not look like a fix the window manager refused.
       const after: WindowBounds | undefined = (await send("Browser.getWindowBounds", { windowId }))?.bounds;
-      if (after && !fitWindow(after, area, opts.scale)) {
+      if (after && !fitWindow(after, area, opts.scale, opts.screen)) {
         track.fixed = false;
         track.seen = JSON.stringify(after);
         track.stable = 0;

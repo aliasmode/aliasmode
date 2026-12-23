@@ -67,7 +67,7 @@ import {
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
 import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
-import { chromiumTextBucketArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
+import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
 import type { EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
@@ -77,6 +77,7 @@ import {
   ALIASMODE_CHROMIUM_WINDOW_LABEL,
   chromiumComponentsDir,
   chromiumDeviceScale,
+  chromiumNoise,
   cloakBrowserExecutableSha256,
   ensureAliasmodeChromium,
   ensureCloakBrowser,
@@ -276,7 +277,6 @@ const PREFLIGHT_GUIDANCE = {
   firefox_fonts_download: "The fonts for this profile's operating system could not be downloaded. Check your internet connection, then open the profile again.",
   cloakbrowser_download: "CloakBrowser could not be downloaded. Check your internet connection, then open the profile again.",
   chromium155_host: "AliasMode Chromium requires Windows x64, macOS, or Linux x64.",
-  chromium155_macos_on_windows: "AliasMode Chromium cannot open a macOS profile on Windows. Open it on a Mac, or set its operating system to Windows.",
   chromium_sandbox: "This Linux computer blocks the Chrome sandbox. Run the AliasMode install command again. It asks for your password once to allow Chrome.",
   chromium155_download: "AliasMode Chromium could not be downloaded. Check your internet connection, then open the profile again.",
   stored_identity: "The saved browser launch does not match this profile's current identity. Close the existing browser, then reopen the profile.",
@@ -374,6 +374,16 @@ export type SpawnFn = (binary: string, args: string[], env?: Record<string, stri
 export const ALIASMODE_CHROMIUM_ENV: Readonly<Record<string, string>> = {
   GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no",
 };
+/**
+ * The TZ of a profile's browser on Linux and macOS: the profile's zone. The engines give page scripts
+ * that zone, but the times the browser makes with the C library follow TZ (document.lastModified, say).
+ * Windows has no such variable. Undefined for a zone this computer has no file of: the C library would
+ * then use UTC.
+ */
+export function browserTimezone(timezone: string | undefined, platform: NodeJS.Platform, exists: (path: string) => boolean = existsSync): string | undefined {
+  const zone = canonicalTimezone(timezone);
+  return platform !== "win32" && zone && exists(`/usr/share/zoneinfo/${zone}`) ? zone : undefined;
+}
 export type FetchFn = (url: string) => Promise<{ ok: boolean; json(): Promise<any> }>;
 export type LaunchNavigator = (ws: string, urls: string[], replacePages?: boolean) => Promise<void>;
 export interface BrowserProcessIdentity {
@@ -1494,11 +1504,6 @@ export class Launcher {
     if (profile.chromiumRuntime && !supportsChromium155Host(this.hostPlatform, this.hostArch)) {
       throw new BrowserLaunchError("preflight", "chromium155_host");
     }
-    // The engine gives its child processes a macOS identity on a command line longer than Windows
-    // allows (32,767 characters), and the browser stops at once ("GPU process isn't usable").
-    if (profile.chromiumRuntime && this.hostPlatform === "win32" && (profile.platformOs || platformFromUA(profile.ua)) === "macos") {
-      throw new BrowserLaunchError("preflight", "chromium155_macos_on_windows");
-    }
     if (isMobileUserAgent(profile.ua)) {
       throw new BrowserLaunchError("preflight", "persona_mobile");
     }
@@ -1586,9 +1591,10 @@ export class Launcher {
       // and across thousands of Cloud profiles that reached 166 GB on one operator's
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
-      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost),
-      // On a computer that draws in software, the profile's Windows text bucket (real-variation.ts).
-      ...(softwareHost && this.hostPlatform === "win32" ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : []),
+      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost, chromiumNoise(this.hostPlatform)),
+      // How this profile draws text on Windows; on a computer that draws in software, its text bucket (real-variation.ts).
+      ...(this.hostPlatform !== "win32" || !profile.chromiumRuntime ? []
+        : softwareHost ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : chromiumTextCurveArgs(profile.fingerprintSeed)),
       // Only profiles made with the engine's second media device table; the rest keep their devices.
       ...chromiumMediaArgs(profile, this.hostPlatform),
     ];
@@ -1775,8 +1781,10 @@ export class Launcher {
   private startWindowFit(profile: Profile, ws: string, sample: FingerprintSample | null): void {
     const profileId = profile.id;
     this.windowFits.get(profileId)?.stop();
-    const fit = this.watchWindowFitFn!(ws, claimedScreenArea(this.pageScreen(profile), sample), {
+    const claimed = this.pageScreen(profile);
+    const fit = this.watchWindowFitFn!(ws, claimedScreenArea(claimed, sample), {
       scale: this.deviceScale(profile),
+      screen: { width: claimed.screenWidth, height: claimed.screenHeight },
       log: (msg) => this.log(`${profileId}: ${msg}`),
       onClose: () => { if (this.windowFits.get(profileId) === fit) this.windowFits.delete(profileId); },
     });
@@ -2448,11 +2456,14 @@ export class Launcher {
       this.store.recordLaunch(provisionalLaunch);
       this.autofill?.install(provisionalLaunch);
       spawnAttempted = true;
+      const timezone = browserTimezone(profile.timezone, this.hostPlatform);
       try {
         proc = this.spawnFn(
           spawnVerifiedBinary.path,
           args,
-          profile.chromiumRuntime ? { ...ALIASMODE_CHROMIUM_ENV, ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}) } : undefined,
+          profile.chromiumRuntime
+            ? { ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}) }
+            : undefined,
         );
       } catch {
         throw new BrowserLaunchError("process_spawn");
@@ -2881,6 +2892,7 @@ export class Launcher {
           this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform), softwareHost),
         // On a computer that draws in software, the profile's text bucket (real-variation.ts).
         ...(softwareHost && this.hostPlatform === "linux" ? { fontconfigFile: this.textBucketFontconfig(profile) } : {}),
+        timezone: browserTimezone(profile.timezone, this.hostPlatform),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),

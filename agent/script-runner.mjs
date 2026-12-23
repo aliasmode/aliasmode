@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { chromium, firefox } from "playwright-core";
+import { connectChromium } from "../playwright-worker.mjs";
 
 const scriptPath = process.argv[2];
 if (!scriptPath) throw new Error("script path is missing");
@@ -35,7 +36,7 @@ async function run(input) {
   try {
     browser = input.engine === "firefox"
       ? await firefox.connect(input.endpoint, { timeout: 30_000 })
-      : await chromium.connectOverCDP(input.endpoint, { timeout: 30_000 });
+      : await connectChromium(chromium, input.endpoint, 30_000);
     const context = browser.contexts()[0];
     if (!context) throw new Error("AliasMode browser context is unavailable");
     const page = context.pages()[0] ?? await context.newPage();

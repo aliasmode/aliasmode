@@ -18,6 +18,29 @@ test("a maximized window larger than the profile's screen becomes its available 
   expect(fitWindow({ left: -8, top: -8, width: 1456, height: 868, windowState: "maximized" }, AREA)).toBeNull();
 });
 
+test("a maximized window stays when this computer's taskbar is smaller than the profile's, or hidden", () => {
+  const area = { left: 0, top: 0, width: 1920, height: 1032 };
+  const screen = { width: 1920, height: 1080 };
+  for (const height of [1056, 1096]) {
+    const bounds = { left: -8, top: -8, width: 1936, height };
+    expect(fitWindow({ ...bounds, windowState: "maximized" }, area, 1, screen)).toBeNull();
+  }
+  // A larger display still gives the profile's available screen.
+  expect(fitWindow({ left: -8, top: -8, width: 2576, height: 1416, windowState: "maximized" }, area, 1, screen)).toEqual(area);
+});
+
+test("a snapped or tall window stays, as in stock Chrome", () => {
+  const area = { left: 0, top: 0, width: 1920, height: 1040 };
+  const screen = { width: 1920, height: 1080 };
+  // Measured in Chrome 159 on Windows, 1920x1080: snapped left with the taskbar shown and hidden, and a tall window.
+  for (const [left, width, height] of [[-7, 974, 1047], [-7, 974, 1087], [100, 1300, 1070]] as const) {
+    expect(fitWindow({ left, top: 0, width, height, windowState: "normal" }, area, 1, screen)).toBeNull();
+  }
+  // Snapped on a 2560x1440 display it is taller than the profile's screen.
+  expect(fitWindow({ left: -7, top: 0, width: 1294, height: 1399, windowState: "normal" }, area, 1, screen))
+    .toEqual({ left: -7, top: 0, width: 1294, height: 1040 });
+});
+
 test("a normal window is shrunk only on the side that is too large, and never moved", () => {
   expect(fitWindow({ left: 0, top: 0, width: 936, height: 810, windowState: "normal" }, AREA)).toBeNull();
   expect(fitWindow({ left: 100, top: 20, width: 1700, height: 1000, windowState: "normal" }, AREA))
@@ -37,8 +60,7 @@ test("at a fractional scale a maximized window that fits is not taken for a larg
   expect(fitWindow(maximized, { left: 0, top: 0, width: 1536, height: 826 })).not.toBeNull();
   // A profile whose taskbar is taller than the display's still gets its own available screen.
   expect(fitWindow(maximized, { left: 0, top: 0, width: 1536, height: 816 }, 1.25)).toEqual({ left: 0, top: 0, width: 1536, height: 816 });
-  // The slack is only for the rounding of a maximized window's hidden border.
-  expect(fitWindow({ left: 0, top: 0, width: 1537, height: 800, windowState: "normal" }, { left: 0, top: 0, width: 1536, height: 826 }, 1.25))
+  expect(fitWindow({ left: 0, top: 0, width: 1560, height: 800, windowState: "normal" }, { left: 0, top: 0, width: 1536, height: 826 }, 1.25))
     .toEqual({ left: 0, top: 0, width: 1536, height: 800 });
 });
 

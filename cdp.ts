@@ -329,7 +329,7 @@ export async function openChromiumPages(endpoint: string, urls: string[], timeou
         ?? pages.find((page) => page.url === UNGOOGLED_FIRST_RUN_URL);
     let firstError: unknown;
 
-    const load = async (targetId: string, url: string, waitMs: number) => {
+    const load = async (targetId: string, url: string, waitMs: number, focus = false) => {
       const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
       const page = (method: string, params?: object) => cdp.send(method, params, sessionId);
       const loaded = new Set<string>();
@@ -342,10 +342,14 @@ export async function openChromiumPages(endpoint: string, urls: string[], timeou
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await page("Page.enable");
-        await page("Page.setLifecycleEventsEnabled", { enabled: true });
+        // A tab whose own page still loads answers these only after the navigation: DuckDuckGo's new tab
+        // page comes from its site, and loads for minutes where that site is blocked.
+        const listening = Promise.all([page("Page.enable"), page("Page.setLifecycleEventsEnabled", { enabled: true })]);
+        listening.catch(() => {});
+        if (focus) await page("Page.bringToFront");
         const navigation = await page("Page.navigate", { url });
         if (navigation.errorText) throw new Error(`navigation to ${url} failed: ${navigation.errorText}`);
+        await listening;
         loaderId = navigation.loaderId;
         if (!loaderId || loaded.has(loaderId)) return;
         await new Promise<void>((resolve, reject) => {
@@ -377,10 +381,14 @@ export async function openChromiumPages(endpoint: string, urls: string[], timeou
         firstError ??= error;
       }
     }
+    // The empty tab of a new window has the focus in its address bar, and a page that loads there
+    // never gets it, unlike a page the user opens. A new tab gets it by itself. A minimized window stays so.
+    const focused = blank && targets.length === 1
+      && (await cdp.send("Browser.getWindowForTarget", { targetId: blank.targetId }).catch(() => ({}))).bounds?.windowState !== "minimized";
     // The tabs exist in their order; they load at the same time, so an open waits for its slowest
     // page through the proxy, not for the sum of all pages.
     const errors = await Promise.all(tabs.map((targetId, index) => targetId
-      ? load(targetId, targets[index]!, timeout).then(() => undefined, (error) => error)
+      ? load(targetId, targets[index]!, timeout, focused).then(() => undefined, (error) => error)
       : undefined));
     for (const error of errors) if (error) firstError ??= error;
     if (firstError) throw firstError;

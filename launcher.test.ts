@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { chromiumTextBucketArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
+import { chromiumTextBucketArgs, chromiumTextCurveArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -37,6 +37,7 @@ import {
   platformHomeUrl,
   quoteWindowsCommandArg,
   readSnapshotChildBounded,
+  browserTimezone,
   shouldLaunchViaWindowsSession,
   splitLaunchUrls,
   type SpawnFn,
@@ -5479,8 +5480,16 @@ test("Chromium 155 keeps WebGL without a graphics card, sharp pages on scaled Wi
   expect(await launchArgs("darwin", "aliasmode")).not.toContain("--force-device-scale-factor=1");
   expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--force-device-scale-factor=1");
   // Each Chromium 155 profile draws its own canvas image. CloakBrowser varies it by itself.
-  expect(await launchArgs("win32", "aliasmode")).toContain("--fingerprint-noise");
-  expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--fingerprint-noise");
+  // Text keeps its stock widths where the engine takes an amount per surface; the Mac build does not.
+  const noise = { win32: "2,fonts=0", darwin: "2", linux: "2,fonts=0" };
+  for (const host of ["win32", "darwin", "linux"] as const) {
+    const args = await launchArgs(host, "aliasmode");
+    expect(args).toContain(`--fingerprint-noise=${noise[host]}`);
+    // Windows draws text with a gamma and contrast of the profile's own; the Linux engine does it by itself.
+    expect(args.filter((arg) => arg.startsWith("--text-")).length).toBe(host === "win32" ? 2 : 0);
+  }
+  expect((await launchArgs("win32", "cloakbrowser")).some((arg) => arg.startsWith("--text-"))).toBe(false);
+  expect((await launchArgs("win32", "cloakbrowser")).some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
 });
 
 test("AliasMode Chromium starts without the missing Google API keys bar; CloakBrowser keeps its environment", async () => {
@@ -5506,6 +5515,39 @@ test("AliasMode Chromium starts without the missing Google API keys bar; CloakBr
   };
   expect(await launchEnv("aliasmode")).toEqual([{ GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }]);
   expect(await launchEnv("cloakbrowser")).toEqual([undefined]);
+});
+
+test("on Linux and macOS an AliasMode Chromium starts with its profile's zone as TZ, on Windows without one", async () => {
+  const launchTz = async (hostPlatform: "win32" | "darwin" | "linux") => {
+    const store = new ProfileStore(":memory:");
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), timezone: "Asia/Tokyo", timezoneManual: true };
+    store.upsertProfile(profile);
+    const f = fleet();
+    const zones: Array<string | undefined> = [];
+    const launcher = newLauncher(store, f, [], undefined, undefined, {
+      hostPlatform,
+      hostArch: hostPlatform === "darwin" ? "arm64" : "x64",
+      chromiumRuntimeRoot: "/fake/runtimes",
+      ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
+      ensureFirefoxFontPack: async () => "/fake/fonts",
+      chromiumSandboxBlocked: () => false,
+      spawn: (bin, args, env) => { zones.push(env?.TZ); return f.spawn(bin, args); },
+    });
+    await launcher.start(profile.id);
+    await launcher.stop(profile.id);
+    store.close();
+    return zones[0];
+  };
+  // Only a zone this computer has a file of.
+  const known = existsSync("/usr/share/zoneinfo/Asia/Tokyo") ? "Asia/Tokyo" : undefined;
+  expect(await launchTz("linux")).toBe(known);
+  expect(await launchTz("darwin")).toBe(known);
+  expect(await launchTz("win32")).toBeUndefined();
+  const has = (path: string) => path === "/usr/share/zoneinfo/America/New_York";
+  expect(browserTimezone("America/New_York", "linux", has)).toBe("America/New_York");
+  expect(browserTimezone("Europe/Berlin", "linux", has)).toBeUndefined();
+  expect(browserTimezone("", "darwin", () => true)).toBeUndefined();
+  expect(browserTimezone(undefined, "linux", () => true)).toBeUndefined();
 });
 
 test("a Chromium 155 profile keeps the display scale of its first open on every Windows computer", async () => {
@@ -6286,24 +6328,6 @@ test("a Linux computer that blocks the Chrome sandbox gets a public preflight er
   store.close();
 });
 
-test("Chromium 155 refuses a macOS profile on Windows with a clear reason instead of crashing", async () => {
-  const store = new ProfileStore(":memory:");
-  const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), platformOs: "macos" as const };
-  store.upsertProfile(profile);
-  const launcher = new ProductionLauncher({
-    store,
-    dataRoot: testDataRoot(store),
-    hostPlatform: "win32",
-    hostArch: "x64",
-    ensureAliasmodeChromium: async () => "/unused",
-    spawn: () => { throw new Error("must not spawn"); },
-  });
-  const error = await launcher.start(profile.id).catch((failure) => failure);
-  expect(error).toEqual(new BrowserLaunchError("preflight", "chromium155_macos_on_windows"));
-  expect(error.guidance).toContain("macOS profile on Windows");
-  store.close();
-});
-
 test("Chromium 155 beta is refused on unsupported hosts before any download", async () => {
   const store = new ProfileStore(":memory:");
   const profile = buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false);
@@ -6357,7 +6381,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   const linux = await launch("linux", "linux", true);
   expect(linux.probed).toEqual(["chromium linux"]);
   expect(linux.args).toContain("--fingerprint-gpu-host");
-  expect(linux.args).not.toContain("--fingerprint-noise");
+  expect(linux.args.some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-anchor"))).toBe(false);
   expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
   const bucket = textBucket(linux.seed, "linux")!;
@@ -6373,9 +6397,9 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   // A GPU, an unknown answer, or a persona of another OS: the launch is as before.
   for (const [host, os, software] of [["win32", "windows", false], ["win32", "windows", undefined], ["linux", "windows", true]] as const) {
     const other = await launch(host, os, software);
-    expect(other.args).toContain("--fingerprint-noise");
+    expect(other.args).toContain("--fingerprint-noise=2,fonts=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
-    expect(other.args.some((arg) => arg.startsWith("--text-"))).toBe(false);
+    expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
     expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials");
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
     expect(other.args).not.toContain("--disable-gpu-rasterization");
