@@ -2222,12 +2222,13 @@ test("buildArgs keeps Chromium 155 Google logins off the TPM binding and merges 
   const features = (args: string[]) => args.filter((arg) => arg.startsWith("--disable-features="));
 
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", [])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials"]);
+    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend"]);
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", ["--disable-features=BackForwardCache"])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,BackForwardCache"]);
+    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,BackForwardCache"]);
   expect(features(launcher.buildArgs(cloak, 9333, "/data", []))).toEqual([]);
   // Chrome itself refuses a certificate that is in no public log.
-  const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling";
+  const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
+    + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none";
   expect(launcher.buildArgs(chromium155, 9333, "/data", [])).toContain(logged);
   expect(launcher.buildArgs(cloak, 9333, "/data", [])).not.toContain(logged);
   store.close();
@@ -6424,7 +6425,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(linux.args).toContain("--fingerprint-gpu-host");
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-anchor"))).toBe(false);
-  expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
+  expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
   const bucket = textBucket(linux.seed, "linux")!;
   expect(linux.env?.FONTCONFIG_FILE).toEndWith(`${bucket.id}.conf`);
   expect(readFileSync(linux.env!.FONTCONFIG_FILE!, "utf8")).toBe(textBucketFontconfig(bucket, process.env.FONTCONFIG_FILE || undefined));
@@ -6433,7 +6434,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(windows.args).toContain("--fingerprint-gpu-host");
   // As stock Chrome there: WebGL on the Basic Render Driver, with Chrome's blocklist for the rest.
   for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).not.toContain(arg);
-  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
+  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
   expect(windows.args.filter((arg) => arg.startsWith("--text-"))).toEqual(chromiumTextBucketArgs(textBucket(windows.seed, "windows")));
   expect(windows.env?.FONTCONFIG_FILE).toBeUndefined();
 
@@ -6443,7 +6444,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     expect(other.args).toContain("--fingerprint-noise=2,fonts=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
-    expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials");
+    expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend");
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);

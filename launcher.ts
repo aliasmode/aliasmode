@@ -1681,8 +1681,12 @@ export class Launcher {
     if (profile.chromiumRuntime) {
       // Chrome refuses a certificate that is in no public log. Chromium's source turns that check on only in
       // Google's own build, so a page could tell the two apart by one server with such a certificate.
-      args.push("--enable-features=CertificateTransparencyAskBeforeEnabling");
-      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials"];
+      // Built-in AI answers as Chrome does on a computer that cannot run its model, so a click on a page never
+      // downloads gigabytes through the profile's proxy. All three AI parts belong together: without the class
+      // "none" or with the processor path on, Chrome downloads the model.
+      args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
+        + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
+      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
       // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
       // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
       // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
