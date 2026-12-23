@@ -84,6 +84,7 @@ import {
   resendCloudSignUp,
   verifyCloudSignUp,
   selectAppMode,
+  saveIpCheckOff,
   saveServicesHidden,
   localApiKeySettings,
   type LocalApiKeySettings,
@@ -3146,6 +3147,16 @@ function App() {
     setLocalApiKeyVisible(false);
     if (view === "settings" && settingsTab === "developer") void updateLocalApi();
   }, [view, settingsTab]);
+  const showIpCheck = async (shown: boolean) => {
+    setServicesSettingErr("");
+    setAppMode((current) => current ? { ...current, ipCheckOff: !shown } : current);
+    try {
+      await saveIpCheckOff(!shown);
+    } catch (error) {
+      setAppMode((current) => current ? { ...current, ipCheckOff: shown } : current);
+      setServicesSettingErr(error instanceof Error ? error.message : String(error));
+    }
+  };
   const toggleSidebar = () =>
     setSidebarCollapsed((collapsed) => {
       writeSetting(SIDEBAR_KEY, collapsed ? "0" : "1");
@@ -5771,6 +5782,10 @@ function App() {
               {appMode && <label className="extchk">
                 <input type="checkbox" checked={!appMode.servicesHidden} onChange={(event) => void showServices(event.target.checked)} />
                 <span>{t("Show Services in the sidebar")}</span>
+              </label>}
+              {appMode && <label className="extchk">
+                <input type="checkbox" checked={!appMode.ipCheckOff} onChange={(event) => void showIpCheck(event.target.checked)} />
+                <span>{t("Check the IP on ipscore.gg when a profile opens without saved tabs or with a new proxy")}</span>
               </label>}
               {servicesSettingErr && <p className="modal-err" role="alert">{t(servicesSettingErr)}</p>}
             </div>

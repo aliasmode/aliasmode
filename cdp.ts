@@ -5,7 +5,7 @@
  */
 
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
-import { canonicalUserPageUrl } from "./session.ts";
+import { canonicalUserPageUrl, isIpCheckUrl } from "./session.ts";
 
 export interface CdpPageOptions {
   timeoutMs?: number;
@@ -384,6 +384,35 @@ export async function openChromiumPages(endpoint: string, urls: string[], timeou
       : undefined));
     for (const error of errors) if (error) firstError ??= error;
     if (firstError) throw firstError;
+  } finally {
+    cdp.close();
+  }
+}
+
+/**
+ * Open the IP check page in its own tab and close the one of an earlier open. It attaches to no
+ * tab. `unlessRestored`: Chromium may still be bringing back its last tabs; when one appears within
+ * `restoreMs`, the page does not open. The last tab never closes, because the browser would quit.
+ */
+export async function openChromiumIpCheck(endpoint: string, url: string | null, unlessRestored = false, restoreMs = 3_000): Promise<void> {
+  const cdp = await openCdp(endpoint, 30_000);
+  try {
+    const list = async () => ((await cdp.send("Target.getTargets")).targetInfos ?? [])
+      .filter((target: { type: string }) => target.type === "page") as Array<{ targetId: string; url: string }>;
+    let pages = await list();
+    if (url && unlessRestored) {
+      const restored = () => pages.some((page) => canonicalUserPageUrl(page.url) !== null);
+      const deadline = Date.now() + restoreMs;
+      while (!restored() && Date.now() < deadline) {
+        await Bun.sleep(100);
+        pages = await list();
+      }
+      if (restored()) url = null;
+    }
+    const old = pages.filter((page) => isIpCheckUrl(page.url));
+    if (url) await cdp.send("Target.createTarget", { url });
+    else if (old.length === pages.length) return;
+    for (const page of old) await cdp.send("Target.closeTarget", { targetId: page.targetId });
   } finally {
     cdp.close();
   }

@@ -718,6 +718,8 @@ export interface LaunchStartResult {
   nativeSessionRestored?: boolean;
   /** True when this fresh Chromium launch opened its own last on-disk session, cookies included. */
   nativeSessionLoaded?: boolean;
+  /** Set when AliasMode opened the saved tabs of a stored session. */
+  restoredTabs?: boolean;
   /** True when the browser was already running and this call only attached to it. */
   reattached?: boolean;
   /** Set when the browser opened anyway, but the user should know something. */
@@ -2692,7 +2694,11 @@ export class Launcher {
       if (profile.chromiumRuntime && !headless && this.watchWindowFitFn) {
         this.startWindowFit(profile, ws, sample);
       }
-      return { ws, port, nativeSessionRestored, ...(restoreLastSession ? { nativeSessionLoaded: true } : {}) };
+      return {
+        ws, port, nativeSessionRestored,
+        ...(restoreLastSession ? { nativeSessionLoaded: true } : {}),
+        ...(pendingSession && bundleTabUrls(pendingSession).length ? { restoredTabs: true } : {}),
+      };
     } catch (err) {
       // Roll back partial state so a failed start can't leak a zombie — including the relay, which
       // is brought up before the browser, so an error after that point would strand a listener.
@@ -2960,6 +2966,7 @@ export class Launcher {
         nativeSessionRestored = closedTabs.length > 0;
       }
       cancel.check();
+      let restoredTabs = !!pendingSession && bundleTabUrls(pendingSession).length > 0;
       if (pendingSession) {
         const home = platformHomeUrl(profile.platform, telegramHomeClient(pendingSession));
         const urls = (opts.autoNavigate ?? true)
@@ -2978,6 +2985,7 @@ export class Launcher {
           const savedTabs = opts.restoreLastSession === false ? [] : bundleTabUrls(this.store.getSessionBundle(profileId) ?? "");
           const home = platformHomeUrl(profile.platform);
           const urls = startupUrls.length ? startupUrls : nativeSessionRestored ? [] : closedTabs ?? (savedTabs.length ? savedTabs : home ? [home] : []);
+          restoredTabs = urls === savedTabs;
           await cancel.race(this.navigate(launch.ws, urls)).catch(() => {
             this.log(`${profileId}: startup navigation failed; open the site manually`);
           });
@@ -2987,7 +2995,7 @@ export class Launcher {
       this.requireUnchangedProfile(profileId, snapshot, "Firefox launch commit");
       this.markIdentityCertified(profileId);
       if (pendingSession) this.store.markSessionRestored(profileId, pendingSession);
-      return { ws: launch.ws, port, nativeSessionRestored, ...(nativeSessionLoaded ? { nativeSessionLoaded: true } : {}) };
+      return { ws: launch.ws, port, nativeSessionRestored, ...(nativeSessionLoaded ? { nativeSessionLoaded: true } : {}), ...(restoredTabs ? { restoredTabs } : {}) };
     } catch (error) {
       if (reserved) {
         const stopped = await this.doStop(profileId, launch).catch(() => false);
