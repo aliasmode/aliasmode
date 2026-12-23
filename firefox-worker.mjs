@@ -595,6 +595,11 @@ async function run() {
   }
   const ready = { version: VERSION, ok: true, result: { endpoint: address.href, pid: process.pid, browserPid, generation: input.owner.generation } };
   process.stdout.write(`${JSON.stringify(ready)}\n`);
+  // An error nobody caught ends Node, and Firefox with it. The user's open browser is worth more than
+  // one lost driver event: keep both, and leave the reason for the app's log.
+  const keepOpen = (error) => console.error(`kept Firefox open after: ${String(error?.stack ?? error).split("\n").slice(0, 3).join("\n")}`);
+  process.on("uncaughtException", keepOpen);
+  process.on("unhandledRejection", keepOpen);
   browser?.once?.("disconnected", () => { if (!closing) void shutdown(); });
   context.once?.("close", () => { if (!closing) void shutdown(); });
 }
