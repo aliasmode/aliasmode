@@ -26,7 +26,7 @@ permissions:
 # fonts of other operating systems; the app downloads those as font packs when a profile needs them.
 env:
   ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r3
-  ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256: 1d8716f122d075209dc2b681885e8570fab980bf673f5b6a8dbce9bf3a6cc23f
+  ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256: 4d9e0752576a595edb33173169c6dda9cd07c4f9057097d03f0ff2e9f32133cb
   ALIASMODE_FIREFOX_BUILD_RUN_ID: "51388351741"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
   ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
