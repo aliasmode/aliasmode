@@ -424,7 +424,7 @@ async function probeServer() {
 // ---------- Gate B: cross-profile linking ----------
 async function gateB(E) {
   const linking = readJson(join(HERE, "linking.json"));
-  const n = Number(opts.buckets ?? 3), passes = opts.buckets ? [1] : [1, 2];
+  const n = Number(opts.buckets ?? 3), passes = opts.buckets ? [1] : [1, 2, 3];
   const server = await probeServer();
   const result = { status: "pass", engines: {}, blockers: [] };
   for (const engine of ["chromium", "firefox"].filter((e) => (e === "chromium" ? E.chromium : E.firefox))) {
@@ -451,6 +451,10 @@ async function gateB(E) {
       runs[stockRun] = await pending;
       await browser.stop();
       log(`B: ${stockRun} ${runs[stockRun] ? "ok" : "no result"}`);
+      for (const again of ["b", "c"]) {
+        const run = `${stockRun}-${again}`, more = server.wait(run, 180_000), b2 = openStock(stockName, join(WORK, "B", stockRun), server.url("probe.html", run));
+        runs[run] = await more; await b2.stop(); log(`B: ${run} ${runs[run] ? "ok" : "no result"}`);
+      }
       // Without it a signal ours never reads cannot be told from one this host lacks.
       if (!runs[stockRun]) result.blockers.push({ engine, key: stockRun, detail: "the stock run gave no result: the all-null check is not possible", switchHint: "none" });
     }
