@@ -17,42 +17,51 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // AliasMode's own Windows, Linux and macOS builds of the patch series. The Windows package includes
 // Chromium's version manifest, which upstream's Windows archive omits. Each build gets its
 // own directory, so a browser still running from an earlier build keeps its files.
-// A new build changes the version, the release tag, and each target's two SHA-256 values and archive size.
-// Every pin is in this block; names, runtime folders and download URLs derive from OWN_VERSION and OWN_RELEASE.
-const OWN_VERSION = "159.0.8154.34";
+// A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
+// on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
+// TODO-PIN-159-113: v159.0.8154.113-aliasmode.1 is not published yet. Fill in the Windows and Linux SHA-256
+// values and archive sizes from the release's SHA256SUMS.txt, checked by download. Until then no download
+// can match these values, so no 159.0.8154.113 archive installs.
 const PINS = {
   windows: {
-    archiveSha256: "eb6eb8dc1f11d728f7e4546fefd3433e23e367878c203ab4f2099a41d113b9c3",
-    size: 214909917,
-    executableSha256: "e0a1b141108654a41fc4d03d1f6f95c92f16af954e5d8f16bec73a9aba24afcb",
+    version: "159.0.8154.113",
+    archiveSha256: "TODO-PIN-159-113",
+    size: 0, // TODO-PIN-159-113
+    executableSha256: "TODO-PIN-159-113",
   },
   macosArm64: {
+    version: "159.0.8154.34",
     archiveSha256: "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
     size: 167691557,
     executableSha256: "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
   },
   macosX64: {
+    version: "159.0.8154.34",
     archiveSha256: "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
     size: 177481569,
     executableSha256: "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
   },
   linux: {
-    archiveSha256: "bbc9a86fe2a0632fa79ba898e8834ec75769222c6bb31cee49191e2c3b864982",
-    size: 175301010,
-    executableSha256: "fa06640b9efc2b537a2de3775fb70e59f284c15ecf2dcda539ea1026f7c883d5",
+    version: "159.0.8154.113",
+    archiveSha256: "TODO-PIN-159-113",
+    size: 0, // TODO-PIN-159-113
+    executableSha256: "TODO-PIN-159-113",
   },
 };
-const OWN_RELEASE_URL = `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${OWN_VERSION}-${OWN_RELEASE}`;
-/** The pinned AliasMode Chromium version, e.g. "159.0.8154.34". */
-export const ALIASMODE_CHROMIUM_VERSION = OWN_VERSION;
-/** The folder under the runtimes root that holds the pinned build. */
-export const ALIASMODE_CHROMIUM_RUNTIME_DIR = `chromium-${OWN_VERSION}-${OWN_RELEASE}`;
+/** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
+function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension: string) {
+  const root = `aliasmode-chromium-${pin.version}-${target}`;
+  const release = `${pin.version}-${OWN_RELEASE}`;
+  return {
+    ...pin,
+    root,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${release}/${root}.${extension}`,
+    dir: `chromium-${release}`,
+  };
+}
 const WINDOWS_BUILD = {
-  root: `aliasmode-chromium-${OWN_VERSION}-windows-x64`,
-  url: `${OWN_RELEASE_URL}/aliasmode-chromium-${OWN_VERSION}-windows-x64.zip`,
-  dir: ALIASMODE_CHROMIUM_RUNTIME_DIR,
-  ...PINS.windows,
+  ...pinned(PINS.windows, "windows-x64", "zip"),
   executable: "chrome.exe",
   // Pages read and draw at --force-device-scale-factor, and
   // --aliasmode-window-label names the window without touching page titles.
@@ -67,10 +76,7 @@ const WINDOWS_BUILD = {
 // The Mac build is ad-hoc signed by the linker only (not notarized). The app downloads it with
 // curl, which sets no quarantine mark, so Gatekeeper does not check it.
 const MACOS_BUILD = {
-  root: `aliasmode-chromium-${OWN_VERSION}-macos-arm64`,
-  url: `${OWN_RELEASE_URL}/aliasmode-chromium-${OWN_VERSION}-macos-arm64.zip`,
-  dir: ALIASMODE_CHROMIUM_RUNTIME_DIR,
-  ...PINS.macosArm64,
+  ...pinned(PINS.macosArm64, "macos-arm64", "zip"),
   executable: "Chromium.app/Contents/MacOS/Chromium",
   hostScale: false,
   windowLabel: true,
@@ -79,15 +85,10 @@ const MACOS_BUILD = {
 };
 const MACOS_X64_BUILD = {
   ...MACOS_BUILD,
-  root: `aliasmode-chromium-${OWN_VERSION}-macos-x64`,
-  url: `${OWN_RELEASE_URL}/aliasmode-chromium-${OWN_VERSION}-macos-x64.zip`,
-  ...PINS.macosX64,
+  ...pinned(PINS.macosX64, "macos-x64", "zip"),
 };
 const LINUX_BUILD = {
-  root: `aliasmode-chromium-${OWN_VERSION}-linux-x64`,
-  url: `${OWN_RELEASE_URL}/aliasmode-chromium-${OWN_VERSION}-linux-x64.tar.zst`,
-  dir: ALIASMODE_CHROMIUM_RUNTIME_DIR,
-  ...PINS.linux,
+  ...pinned(PINS.linux, "linux-x64", "tar.zst"),
   executable: "chrome",
   hostScale: false,
   windowLabel: true,
@@ -131,7 +132,7 @@ interface PinnedRuntime {
 function chromium155(platform: NodeJS.Platform, arch: string): PinnedRuntime {
   const build = chromiumBuild(platform, arch);
   return {
-    label: `AliasMode Chromium ${OWN_VERSION.split(".")[0]}`,
+    label: `AliasMode Chromium ${build.version.split(".")[0]}`,
     runtime: "aliasmode",
     dir: build.dir,
     url: build.url,

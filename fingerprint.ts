@@ -379,8 +379,9 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   }
   // Without this flag every Chromium 155 profile on one computer draws the same canvas
   // and WebGL image, so a site can link them. The noise comes from the profile seed,
-  // so each profile keeps its own image on every launch.
-  if (profile.chromiumRuntime) flags.push("--fingerprint-noise");
+  // so each profile keeps its own image on every launch. Version 2 keeps grey pixels grey and also
+  // scales installed font sizes per profile on Linux; the macOS build only reads that the flag is there.
+  if (profile.chromiumRuntime) flags.push("--fingerprint-noise=2");
   flags.push(...chromiumGpuArgs(profile));
   return flags;
 }
