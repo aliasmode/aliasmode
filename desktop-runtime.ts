@@ -58,6 +58,8 @@ export interface ManagedDesktopRuntimeOptions {
   stopInbox?: () => void | Promise<void>;
   wait?: (ms: number) => Promise<void>;
   shutdownTimeoutMs?: number;
+  /** How long open requests, then running scripts, get to end before the browsers are closed. */
+  settleMs?: { requests: number; scripts: number };
 }
 
 export function agentControlNonce(
@@ -200,6 +202,24 @@ async function beforeDeadline<T>(pending: Promise<T>, deadline: number): Promise
   }
 }
 
+/**
+ * Wait for `pending`, but no longer than `ms`. One request that never ends (a stuck Cloud call, an
+ * open stream) used to take the whole shutdown time, so no browser was closed and an update failed.
+ * Bun cannot cut a connection after a graceful stop began; the process exit ends it.
+ */
+async function settleOrGoOn(pending: Promise<void>, ms: number, what: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<true>((resolve) => { timer = setTimeout(() => resolve(true), ms); });
+  try {
+    if (await Promise.race([pending.then(() => false), late])) {
+      pending.catch(() => {});
+      console.error(`desktop shutdown: ${what} did not end in ${ms} ms; closing the browsers now`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function stopServers(servers: ManagedServer[]): Promise<void> {
   const results = await Promise.allSettled(
     servers.map((server) => Promise.resolve().then(() => server.stop(false))),
@@ -230,17 +250,18 @@ export class ManagedDesktopRuntime {
       stopInbox = () => {},
       wait = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
       shutdownTimeoutMs = 7 * 60_000,
+      settleMs = { requests: 10_000, scripts: 30_000 },
     } = this.options;
 
     const deadline = Date.now() + shutdownTimeoutMs;
     let failure: unknown;
     try {
       cancelOpens?.();
-      await beforeDeadline(stopServers([
+      await settleOrGoOn(stopServers([
         server,
         ...(automationServer ? [automationServer] : []),
-      ]), deadline);
-      await beforeDeadline(server.stopScripts?.() ?? Promise.resolve(), deadline);
+      ]), settleMs.requests, "an open request");
+      await settleOrGoOn(server.stopScripts?.() ?? Promise.resolve(), settleMs.scripts, "a script or agent run");
       try {
         await beforeDeadline(Promise.resolve(stopInbox()), deadline);
       } catch (error) {

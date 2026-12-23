@@ -1769,8 +1769,10 @@ export class Launcher {
   private startWindowFit(profile: Profile, ws: string, sample: FingerprintSample | null): void {
     const profileId = profile.id;
     this.windowFits.get(profileId)?.stop();
-    const fit = this.watchWindowFitFn!(ws, claimedScreenArea(this.pageScreen(profile), sample), {
+    const claimed = this.pageScreen(profile);
+    const fit = this.watchWindowFitFn!(ws, claimedScreenArea(claimed, sample), {
       scale: this.deviceScale(profile),
+      screen: { width: claimed.screenWidth, height: claimed.screenHeight },
       log: (msg) => this.log(`${profileId}: ${msg}`),
       onClose: () => { if (this.windowFits.get(profileId) === fit) this.windowFits.delete(profileId); },
     });
