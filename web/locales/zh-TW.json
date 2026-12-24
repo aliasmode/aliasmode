@@ -888,6 +888,7 @@
   "Visit {name} (opens externally)": "前往 {name}（於外部開啟）",
   "Some links are affiliate links: AliasMode may earn a commission at no extra cost to you. Listings marked Sponsored are paid placements from Verified Sellers. Links open through aliasmode.com, which counts the click.": "部分連結為聯盟行銷連結：AliasMode 可能因此獲得佣金，您無須額外付費。標有「贊助」的項目為認證賣家的付費曝光。連結將透過 aliasmode.com 開啟並計算點擊次數。",
   "Show Services in the sidebar": "在側邊欄顯示「服務」",
+  "Check the IP on ipscore.gg when a profile opens without saved tabs or with a new proxy": "設定檔開啟時沒有已儲存的分頁或更換了代理時，在 ipscore.gg 檢查 IP",
   "Delete this chat?": "確定要刪除此對話嗎？",
   "Ask the workspace owner to add funds.": "請聯繫工作區擁有者進行儲值。",
   "Chats": "對話",

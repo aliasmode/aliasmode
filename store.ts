@@ -309,7 +309,7 @@ export class ProfileStore {
     // Migrations for stores predating the AdsPower-parity bookkeeping columns
     // (created_at: profile creation; last_open_at: most recent launch). Both
     // surface through the AdsPower /api/v1/user/list facade.
-    for (const col of ["created_at INTEGER NOT NULL DEFAULT 0", "last_open_at INTEGER NOT NULL DEFAULT 0", "cloud_version INTEGER"]) {
+    for (const col of ["created_at INTEGER NOT NULL DEFAULT 0", "last_open_at INTEGER NOT NULL DEFAULT 0", "cloud_version INTEGER", "ip_check_proxy TEXT"]) {
       try {
         this.db.exec(`ALTER TABLE profiles ADD COLUMN ${col}`);
       } catch {
@@ -518,6 +518,15 @@ export class ProfileStore {
   /** Whether another profile, in Trash or not, has this id in other letter case. */
   hasCaseVariant(id: string): boolean {
     return !!this.db.query(`SELECT 1 FROM profiles WHERE lower(id) = lower(?) AND id <> ?`).get(id, id);
+  }
+
+  /** The proxy (proxyId) of the last open that could show the IP check page; null before the first one. */
+  ipCheckProxy(id: string): string | null {
+    return this.db.query<{ proxy: string | null }, [string]>("SELECT ip_check_proxy AS proxy FROM profiles WHERE id = ?").get(id)?.proxy ?? null;
+  }
+
+  setIpCheckProxy(id: string, proxy: string): void {
+    this.db.query("UPDATE profiles SET ip_check_proxy = ? WHERE id = ?").run(proxy, id);
   }
 
   /** Pins (or clears, on an authoritative Cloud restore) the display scale a Chromium 155 profile's pages draw at. */
