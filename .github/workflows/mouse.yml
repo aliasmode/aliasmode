@@ -3,19 +3,16 @@ on: { push: { branches: [tmp/keys] } }
 permissions: { contents: read, actions: read }
 jobs:
   look:
-    strategy:
-      fail-fast: false
-      matrix: { runner: [macos-15-intel, windows-latest] }
-    runs-on: ${{ matrix.runner }}
+    strategy: { fail-fast: false, matrix: { who: [stock, windows, macos, linux] } }
+    runs-on: windows-latest
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: |
-          if [ "$(uname -s)" = Darwin ]; then C="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; F="/Applications/Firefox.app/Contents/MacOS/firefox"; ls /Applications | grep -i "fire\|chrome\|safari" || true
-          else C="C:/Program Files/Google/Chrome/Application/chrome.exe"; F="C:/Program Files/Mozilla Firefox/firefox.exe"; fi
-          export STEPS=clicks
-          node scripts/osp/mouse.mjs "$C" 2>&1 | sed "s/^/MOUSE chrome /" || true
-          [ -f "$F" ] && node scripts/osp/mouse.mjs "$F" 2>&1 | sed "s/^/MOUSE firefox /" || true
+          if [ "${{ matrix.who }}" = stock ]; then E="C:/Program Files/Google/Chrome/Application/chrome.exe"; F=(); else
+            gh release download gates-candidate-chromium-160-15 -R aliasmode/aliasmode-chromium -p '*windows-x64.zip' -O c.zip; 7z x -oc c.zip > /dev/null; E=$(find c -name chrome.exe | head -1); F=(--fingerprint=42 --fingerprint-platform=${{ matrix.who }} --disable-features=AllowSwiftShaderFallback); fi
+          node scripts/osp/mouse.mjs "$E" "${F[@]}" 2>&1 | sed "s/^/MOUSE ${{ matrix.who }} /"
