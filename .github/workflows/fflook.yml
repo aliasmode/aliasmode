@@ -3,18 +3,21 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51574476644" }
+env: { FIREFOX_VERSION: 159.0.1 }
 jobs:
   look:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, runner: ubuntu-latest, build: linux-x86_64 }
+          - { os: windows, runner: windows-latest, build: windows-x86_64, run: "51583385435" }
+          - { os: windows11, runner: windows-11-arm, build: windows-x86_64, run: "51583385435" }
+          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64, run: "51583385435" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
       GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      FIREFOX_RUN: ${{ matrix.run }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +72,11 @@ jobs:
             exe=$OURS; [ $who = stock ] && exe=$STOCK
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
             tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
+          done
+          for who in stock windows windows:b macos macos:b; do
+            exe=$OURS; [ $who = stock ] && exe=$STOCK
+            PROBES=gpu "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-gpu-${who/:/}.json" "$exe" $who > "look/${{ matrix.os }}-gpu-${who/:/}.log" 2>&1 || echo "$who: $?"
+            tail -c 200 "look/${{ matrix.os }}-gpu-${who/:/}.log" | cut -c1-200
           done
         timeout-minutes: 30
       - if: always()

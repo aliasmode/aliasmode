@@ -1,8 +1,8 @@
-// bun scripts/fflook/fflook.ts <out.json> <firefox exe> stock|windows|macos|linux: what a page reads in this Firefox. Ours opens as the app opens it.
+// bun scripts/fflook/fflook.ts <out.json> <firefox exe> stock|windows|macos|linux[:<other profile>]: what a page reads in this Firefox. Ours opens as the app opens it.
 import { spawn } from "node:child_process"; import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"; import { join, resolve } from "node:path"; import { tmpdir } from "node:os";
 import { buildProfile } from "../engine-audit/audit.ts"; import { sha256File } from "../../browser-install.ts";
-const [out, exe, who] = process.argv.slice(2) as [string, string, string], names = (process.env.PROBES || "look,probe,math,fonts,fonts3,fonts4").split(",");
+const [out, exe, name] = process.argv.slice(2) as [string, string, string], [who, twin = ""] = name.split(":") as [string, string?], names = (process.env.PROBES || "look,probe,math,fonts,fonts3,fonts4").split(",");
 const results: Record<string, unknown> = { who }; let done = () => {}; const finished = new Promise<void>((r) => { done = r; });
 const page = `<!doctype html><title>x</title><body></body><script>addEventListener("load", async () => { await new Promise((r) => setTimeout(r, 1500));
   for (const n of ${JSON.stringify(names)}) { let r; try { const s = await (await fetch("/p/" + n)).text(); document.body.innerHTML = ""; r = await (0, eval)(s); } catch (e) { r = { error: String(e), stack: String(e.stack) }; } await fetch("/r/" + n, { method: "POST", body: JSON.stringify(r) }); }
@@ -20,7 +20,7 @@ if (stock) {
   if (process.platform === "darwin") for (const at of [900, 2500]) setTimeout(() => { spawn("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${child!.pid}) to true`], { stdio: "inherit" }); }, at);
 } else {
   const runtimes = join(root, "fflook-runtimes"); mkdirSync(runtimes, { recursive: true });
-  const spec = { label: who, mode: "app", profile: buildProfile("firefox", who, `fflook-${who}`), runtimes, chromium: "", baseArgs: [`--aliasmode-launcher-pid=${process.pid}`], pidFile, firefox: { path: resolve(exe), sha256: await sha256File(resolve(exe)) } };
+  const spec = { label: who, mode: "app", profile: buildProfile("firefox", who, `fflook-${who}${twin}`), runtimes, chromium: "", baseArgs: [`--aliasmode-launcher-pid=${process.pid}`], pidFile, firefox: { path: resolve(exe), sha256: await sha256File(resolve(exe)) } };
   writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
   child = spawn(process.execPath, [new URL("../engine-audit/audit.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), "open", join(dir, "spec.json"), dir, url], { stdio: "inherit", env: process.env });
 }

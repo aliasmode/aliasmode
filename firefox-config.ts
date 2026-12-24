@@ -571,11 +571,11 @@ function firefoxStartupLocale(profile: Profile): string {
  * Preferences the engine applies at startup (CAMOU_PREFS_n). Without intl.locale.requested the
  * 156 engine keeps an English interface and Intl locale whatever the profile's language.
  * navigator.gpu shows where stock Firefox 156 has it: Windows and Apple graphics on macOS
- * (dom.webgpu.enabled; upstream Camoufox's set_webgpu). The WebGPU block keeps the computer's
- * real graphics card from showing through requestAdapter(), except for a macOS profile on an
- * Apple Silicon Mac: it claims that Mac's own card family. The app does not know a Windows
- * computer's card, so Windows profiles keep the block. The app restores sessions itself, so
- * Firefox's "Open previous tabs?" bar stays off. When the
+ * (dom.webgpu.enabled; upstream Camoufox's set_webgpu). requestAdapter() gives this computer's
+ * card to a Windows profile on Windows and to a macOS profile on an Apple Silicon Mac: Firefox
+ * names no card there, and its features and limits are those of the system. Any other profile
+ * would show the system of the computer, so WebGPU is blocked and the answer is null. The app
+ * restores sessions itself, so Firefox's "Open previous tabs?" bar stays off. When the
  * profile's font list hides the font the system picks for a character (CJK text with a Windows
  * font list on Linux), Firefox searches the listed fonts instead; asynchronous fallback skips
  * the ones whose character maps are still loading, so text measured in the first seconds after
@@ -610,7 +610,7 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     ...(cpu ? { "general.cpu_identity": cpu } : {}),
     "dom.webgpu.enabled": webGpu,
     "dom.webgpu.service-workers.enabled": webGpu,
-    ...(os === "macos" && appleSilicon ? {} : { "gfx.blacklist.webgpu": 4 }),
+    ...((os === "windows" && host === "windows") || (os === "macos" && appleSilicon) ? {} : { "gfx.blacklist.webgpu": 4 }),
     "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
     "browser.newtabpage.enabled": true,
@@ -766,12 +766,13 @@ const PERSONA_COLORS: Record<PersonaOs, Record<string, readonly [string, string]
 
 /**
  * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
- * cos, tan and pow, double-click and middle-click, and Windows 11's scrollbars.
+ * cos, tan and pow, double-click and middle-click, the context menu when the right button goes up,
+ * and Windows 11's scrollbars.
  */
 const WINDOWS_BEHAVIOR = {
   "javascript.options.use_ucrt_math": true,
   "layout.word_select.eat_space_to_next_word": true,
-  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false,
+  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false, "ui.context_menus.after_mouseup": true,
   "widget.non-native-theme.scrollbar.style": 5,
   "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
 };
