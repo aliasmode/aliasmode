@@ -11,6 +11,8 @@ export interface AppConfig {
   localAnalytics: boolean;
   /** Set when the user hid the Services page from the sidebar. */
   servicesHidden?: boolean;
+  /** Set when the user turned off the IP check page (ip-check.ts). */
+  ipCheckOff?: boolean;
 }
 
 const DEFAULT_CONFIG: AppConfig = {
@@ -46,6 +48,7 @@ export function parseAppConfig(value: unknown): AppConfig {
     ...(cloudUrl ? { cloudUrl } : {}),
     localAnalytics: raw.localAnalytics === true,
     ...(raw.servicesHidden === true ? { servicesHidden: true } : {}),
+    ...(raw.ipCheckOff === true ? { ipCheckOff: true } : {}),
   };
 }
 

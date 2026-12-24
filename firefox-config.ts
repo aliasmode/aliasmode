@@ -420,6 +420,9 @@ export function firefoxLaunchConfig(
   if (!profile.proxy) config["network:ipv4Only"] ??= true;
   fitDesktopPersona(config, os);
   setFirefoxWindow(config, profile.fingerprintSeed, os, hostAvail);
+  // A page of a macOS persona on another system reads every position lower by the menu bar, which the
+  // engine adds (its zz-window-menu-bar.patch), so the real window stands that much higher.
+  if (os === "macos" && hostOs !== "macos") config["window.screenY"] = Number(config["window.screenY"]) - BASELINE_AVAIL.macos.top;
   if (softwareHost) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     config["aliasmode:canvasSeed"] = 0;

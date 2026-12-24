@@ -692,6 +692,13 @@ test("the Intel Mac GPU vendor comes from system_profiler, Intel first on a Mac 
   expect(intelMacGraphicsVendor("not json")).toBeUndefined();
 });
 
+test("a macOS profile's window stands higher on another system by the menu bar that the engine adds there", () => {
+  const on = (host: "windows" | "macos" | "linux") => firefoxLaunchConfig(profile(11, { "navigator.platform": "MacIntel", "screen.width": 1920, "screen.height": 1080 }),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host) as Record<string, number>;
+  expect(on("macos")["window.screenY"]).toBeGreaterThanOrEqual(33);
+  for (const host of ["windows", "linux"] as const) expect(on(host)["window.screenY"]).toBe(on("macos")["window.screenY"]! - 25);
+});
+
 /** The usable area stock Firefox 156 reports with its baseline protection (GetSpoofedScreenAvailSize). */
 const baseline = { windows: [0, 48], macos: [25, 76], linux: [0, 0] } as const;
 

@@ -720,6 +720,8 @@ export interface LaunchStartResult {
   nativeSessionRestored?: boolean;
   /** True when this fresh Chromium launch opened its own last on-disk session, cookies included. */
   nativeSessionLoaded?: boolean;
+  /** Set when AliasMode opened the saved tabs of a stored session. */
+  restoredTabs?: boolean;
   /** True when the browser was already running and this call only attached to it. */
   reattached?: boolean;
   /** Set when the browser opened anyway, but the user should know something. */
@@ -1681,8 +1683,12 @@ export class Launcher {
     if (profile.chromiumRuntime) {
       // Chrome refuses a certificate that is in no public log. Chromium's source turns that check on only in
       // Google's own build, so a page could tell the two apart by one server with such a certificate.
-      args.push("--enable-features=CertificateTransparencyAskBeforeEnabling");
-      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials"];
+      // Built-in AI answers as Chrome does on a computer that cannot run its model, so a click on a page never
+      // downloads gigabytes through the profile's proxy. All three AI parts belong together: without the class
+      // "none" or with the processor path on, Chrome downloads the model.
+      args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
+        + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
+      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
       // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
       // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
       // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
@@ -2692,7 +2698,11 @@ export class Launcher {
       if (profile.chromiumRuntime && !headless && this.watchWindowFitFn) {
         this.startWindowFit(profile, ws, sample);
       }
-      return { ws, port, nativeSessionRestored, ...(restoreLastSession ? { nativeSessionLoaded: true } : {}) };
+      return {
+        ws, port, nativeSessionRestored,
+        ...(restoreLastSession ? { nativeSessionLoaded: true } : {}),
+        ...(pendingSession && bundleTabUrls(pendingSession).length ? { restoredTabs: true } : {}),
+      };
     } catch (err) {
       // Roll back partial state so a failed start can't leak a zombie — including the relay, which
       // is brought up before the browser, so an error after that point would strand a listener.
@@ -2961,6 +2971,7 @@ export class Launcher {
         nativeSessionRestored = closedTabs.length > 0;
       }
       cancel.check();
+      let restoredTabs = !!pendingSession && bundleTabUrls(pendingSession).length > 0;
       if (pendingSession) {
         const home = platformHomeUrl(profile.platform, telegramHomeClient(pendingSession));
         const urls = (opts.autoNavigate ?? true)
@@ -2979,6 +2990,7 @@ export class Launcher {
           const savedTabs = opts.restoreLastSession === false ? [] : bundleTabUrls(this.store.getSessionBundle(profileId) ?? "");
           const home = platformHomeUrl(profile.platform);
           const urls = startupUrls.length ? startupUrls : nativeSessionRestored ? [] : closedTabs ?? (savedTabs.length ? savedTabs : home ? [home] : []);
+          restoredTabs = urls === savedTabs;
           await cancel.race(this.navigate(launch.ws, urls)).catch(() => {
             this.log(`${profileId}: startup navigation failed; open the site manually`);
           });
@@ -2988,7 +3000,7 @@ export class Launcher {
       this.requireUnchangedProfile(profileId, snapshot, "Firefox launch commit");
       this.markIdentityCertified(profileId);
       if (pendingSession) this.store.markSessionRestored(profileId, pendingSession);
-      return { ws: launch.ws, port, nativeSessionRestored, ...(nativeSessionLoaded ? { nativeSessionLoaded: true } : {}) };
+      return { ws: launch.ws, port, nativeSessionRestored, ...(nativeSessionLoaded ? { nativeSessionLoaded: true } : {}), ...(restoredTabs ? { restoredTabs } : {}) };
     } catch (error) {
       if (reserved) {
         const stopped = await this.doStop(profileId, launch).catch(() => false);

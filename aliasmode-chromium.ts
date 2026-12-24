@@ -20,15 +20,12 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
 // on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
-// TODO-PIN-159-113: v159.0.8154.113-aliasmode.1 is not published yet, and its Linux build is not made yet. Fill in
-// the Linux SHA-256 values and archive size, and check every value by download from the release. Until then no
-// 159.0.8154.113 archive installs.
 const PINS = {
   windows: {
     version: "159.0.8154.113",
-    archiveSha256: "b0ca5831ebabeae30402d4d32cb4b51ccf5115e15dbe7a37a3f45dd9fe66b84d",
-    size: 215741336,
-    executableSha256: "34b19dee0df3e91259e204eac9157e40207d350df3a099ac8c1b1b291f536c23",
+    archiveSha256: "dddc9f673a6acae1a00e5880fa202e474288ecaed7069d3ed3080daa28615274",
+    size: 215743913,
+    executableSha256: "14403bc9b5cec3b53c6465f2ba12518bcc4cb2041570b7f3952a96999f96f721",
   },
   macosArm64: {
     version: "159.0.8154.34",
@@ -44,9 +41,9 @@ const PINS = {
   },
   linux: {
     version: "159.0.8154.113",
-    archiveSha256: "TODO-PIN-159-113",
-    size: 0, // TODO-PIN-159-113
-    executableSha256: "TODO-PIN-159-113",
+    archiveSha256: "b9a1c12c79291af87f0292566b69fa5ee208aa37f15a8ce7b509f6960ee25c6e",
+    size: 175288528,
+    executableSha256: "29a037cf23dab06900496b8828fbc3b545366ef97b33f20012f0e2a9d9d8b471",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */

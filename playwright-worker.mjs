@@ -137,6 +137,17 @@ export async function connectChromium(chromium, endpoint, timeout) {
   return chromium.connectOverCDP(endpoint, { timeout: timeout - first });
 }
 
+/**
+ * For scripts and MCP tools: a tab they open comes to the front, as in Playwright. A tab in the background draws
+ * no frames, so a click there never ends. The app's own helpers use connectChromium and leave the user's tab alone.
+ */
+export async function connectChromiumForTools(chromium, endpoint, timeout) {
+  const browser = await connectChromium(chromium, endpoint, timeout);
+  const own = browser._connection?.toImpl?.(browser);
+  if (own) own.opensPagesInFront = true;
+  return browser;
+}
+
 async function withBrowser(chromium, endpoint, timeout, operation, run) {
   const deadline = Date.now() + timeout;
   const sessionOperation = operation === "session-restore" || operation === "session-capture";
@@ -220,6 +231,9 @@ function canonicalWebOrigin(value) {
 // the storage reads and restores below do. The Web Store keeps no login, so its storage is skipped.
 const WEB_STORE_ORIGINS = new Set(["https://chromewebstore.google.com", "https://chrome.google.com"]);
 
+// Same as session.ts.
+const isIpCheckUrl = (url) => /^https:\/\/ipscore\.gg\/.*#am=1(&|$)/.test(url);
+
 function canonicalUserPageUrl(value) {
   if (typeof value !== "string") return undefined;
   try {
@@ -231,6 +245,7 @@ function canonicalUserPageUrl(value) {
     if (parsed.hostname === "127.0.0.1"
       && parsed.pathname === "/card"
       && parsed.searchParams.has("id")) return undefined;
+    if (isIpCheckUrl(parsed.href)) return undefined;
     return parsed.href;
   } catch {
     return undefined;
@@ -1268,6 +1283,17 @@ export async function operatePersistentContext(browser, context, operation, payl
   if (operation === "cookie-harvest") return context.cookies(Array.isArray(payload.urls) && payload.urls.length ? payload.urls : SESSION_URLS);
   if (operation === "navigate") {
     await navigatePages(context, payload.urls, !!payload.replacePages, true);
+    return null;
+  }
+  if (operation === "ip-check") {
+    const pages = [...context.pages()];
+    const old = pages.filter((page) => isIpCheckUrl(page.url()));
+    if (payload.url) {
+      const page = (pages.length ? await openTabBeside(context, pages.at(-1)) : undefined) ?? await context.newPage();
+      await page.goto(payload.url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+      await page.bringToFront().catch(() => {});
+    } else if (old.length === pages.length) return null;
+    for (const page of old) await page.close().catch(() => {});
     return null;
   }
   if (operation === "profile-card") {
