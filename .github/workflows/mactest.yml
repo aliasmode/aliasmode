@@ -1,0 +1,25 @@
+name: font test numbers of a Mac
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  names:
+    strategy: { fail-fast: false, matrix: { include: [ { os: macos-15-intel, arch: x64 } ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          mkdir -p out; cd "$RUNNER_TEMP"
+          curl -sSf --retry 4 --retry-all-errors -m 300 -o beta.dmg https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg &
+          curl -sSfL --retry 4 --retry-all-errors -m 300 -o ours.zip https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-${{ matrix.arch }}.zip &
+          wait; hdiutil attach -nobrowse -quiet -mountpoint "$RUNNER_TEMP/m" beta.dmg; cp -R "$RUNNER_TEMP/m/Google Chrome Beta.app" "$RUNNER_TEMP/"; ditto -x -k ours.zip ours; find ours -maxdepth 6 -path '*MacOS*' -type f | head
+      - run: |
+          B="$RUNNER_TEMP/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"; O=$(find "$RUNNER_TEMP/ours" -maxdepth 5 -path '*Contents/MacOS/*' -type f | head -1); echo "$O"
+          export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
+          one() { n=$1; shift; PROBE=./$1.js; shift; PROBE=$PROBE node scripts/osp/p.mjs "$@" --use-mock-keychain --force-device-scale-factor=1 > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 400); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; true; }
+          one stock mactest "$B"; one ours mactest "$O" --fingerprint=42 --fingerprint-platform=macos; cat out/stock.json | head -c 6000; ls -la out; gzip -9 out/*.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "mactest-${{ matrix.os }}", path: out }
