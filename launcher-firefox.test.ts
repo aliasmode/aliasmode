@@ -903,9 +903,9 @@ test("a Firefox profile of another OS opens with that OS's font pack", async () 
   expect(f.store.getProfile(profile.id)!.firefox!.config).not.toHaveProperty("aliasmode:fontsDir");
 });
 
-test("a Firefox launch has WebGPU where stock Firefox has it, with this computer's adapter only for a macOS profile on an Apple Silicon Mac", async () => {
+test("a Firefox launch has WebGPU where stock Firefox has it, with an adapter only for a profile of this computer's own system", async () => {
   for (const [platform, arch, persona, enabled, blocked] of [
-    ["darwin", "arm64", "macos", true, false], ["win32", "x64", "macos", false, true], ["darwin", "arm64", "windows", true, true],
+    ["darwin", "arm64", "macos", true, false], ["win32", "x64", "macos", false, true], ["darwin", "arm64", "windows", true, true], ["win32", "x64", "windows", true, false],
   ] as const) {
     const f = fixture(platform, arch);
     const profile = persona === "macos" ? macosPersona(f) : f.profile;

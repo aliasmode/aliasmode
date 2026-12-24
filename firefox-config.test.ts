@@ -177,7 +177,7 @@ test("a Firefox profile with blockMedia blocks images and video autoplay, and ot
   expect(off).not.toHaveProperty("media.autoplay.default");
 });
 
-test("WebGPU shows where stock Firefox 156 has it, with this computer's adapter only for a macOS profile on an Apple Silicon Mac", () => {
+test("WebGPU shows where stock Firefox 156 has it, with an adapter only for a profile of this computer's own system", () => {
   const macos = (config: Record<string, JsonValue> = {}) => ({ ...profile(5, { "navigator.platform": "MacIntel", ...config }), platformOs: "macos" as const });
   const webgpu = (persona: Profile, platform?: NodeJS.Platform, arch?: string) => {
     const prefs = firefoxStartupPrefs(persona, platform, arch);
@@ -197,9 +197,9 @@ test("WebGPU shows where stock Firefox 156 has it, with this computer's adapter 
   // On an Intel Mac a macOS profile shows an Intel or AMD card, and stock Firefox there has no WebGPU.
   expect(webgpu(macos(graphicsIdentity("macos", 1)), "darwin", "x64")).toEqual([false, true]);
   expect(webgpu(macos(intelCard), "darwin", "x64")).toEqual([false, true]);
-  // Windows always has navigator.gpu, and the app does not know the computer's card; Linux has none.
-  for (const [platform, arch] of [["win32", "x64"], ["darwin", "arm64"], [undefined, undefined]] as const) {
-    expect(webgpu(profile(5), platform, arch)).toEqual([true, true]);
+  // Windows always has navigator.gpu, with an adapter on Windows only; Linux has none.
+  for (const [platform, arch] of [["win32", "x64"], ["win32", "arm64"], ["darwin", "arm64"], ["linux", "x64"], [undefined, undefined]] as const) {
+    expect(webgpu(profile(5), platform, arch)).toEqual([true, platform !== "win32"]);
     expect(webgpu(profile(5, { "navigator.platform": "Linux x86_64" }), platform, arch)).toEqual([false, true]);
   }
 });
