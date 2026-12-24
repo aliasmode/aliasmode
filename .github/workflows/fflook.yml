@@ -10,10 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows, runner: windows-latest, build: windows-x86_64, run: "51583385435" }
           - { os: macos, runner: macos-15, build: macos-arm64, run: "51583385435" }
           - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64, run: "51583385435" }
-          - { os: linux, runner: ubuntu-latest, build: linux-x86_64, run: "51596144709" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -65,7 +63,7 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "emoji", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
+        env: { PROBES: "emoji2", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
         run: |
           mkdir -p look
           look() { bun scripts/fflook/fflook.ts "look/$1.json" "$2" "$3" > "look/$1.log" 2>&1 || echo "$1: $?"; echo "$1 $(cat "look/$1.json" | cut -c1-900)"; }
