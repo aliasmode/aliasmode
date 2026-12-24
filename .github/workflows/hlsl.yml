@@ -1,9 +1,9 @@
-name: shader text test
+name: text pictures test
 on: { push: { branches: [tmp/hlsl] } }
 permissions: { contents: read }
 jobs:
   text:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-2022, macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
@@ -12,18 +12,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: |
-          mkdir -p out; T=$RUNNER_TEMP
-          if [ "$RUNNER_OS" = Windows ]; then P=win64; S="/c/Program Files/Google/Chrome/Application/chrome.exe"; X=chrome-win64/chrome.exe; else P=mac-arm64; S="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; X="chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"; fi
-          V=$(curl -sSf https://googlechromelabs.github.io/chrome-for-testing/latest-versions-per-milestone.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).milestones[160].version))'); echo "160 is $V"
-          curl -sSf -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/$P/chrome-$P.zip"; mkdir -p "$T/c"; if [ "$RUNNER_OS" = Windows ]; then 7z x -y -o"$(cygpath -w "$T/c")" "$(cygpath -w "$T/c.zip")" > /dev/null; else ditto -x -k "$T/c.zip" "$T/c"; fi
-          C=$T/c/$X
-          one() { n=$1; shift; PROBE=./shtest.js node scripts/osp/p.mjs "$@" > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 80); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -l "out/$n.json"; head -c 300 "out/$n.err"; }
-          W="--use-angle=d3d11-warp --ignore-gpu-blocklist"
-          one cft160 "$C" $W
-          if [ "$RUNNER_OS" = Windows ]; then
-            one cft160-nvidia "$C" $W --enable-angle-features=skipVSConstantRegisterZero,getDimensionsIgnoresBaseLevel
-            one cft160-intel "$C" $W --enable-angle-features=preAddTexelFetchOffsets
-          fi
+          mkdir -p out
+          if [ "$RUNNER_OS" = Windows ]; then S="/c/Program Files/Google/Chrome/Application/chrome.exe"; else S="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; fi
+          one() { n=$1; shift; PROBE=./txt.js node scripts/osp/p.mjs "$@" --use-mock-keychain > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -l "out/$n.json"; head -c 300 "out/$n.err"; }
+          one stock "$S"
+          one stock-1.5 "$S" --force-device-scale-factor=1.5
+          [ "$RUNNER_OS" != Windows ] || powershell -Command "Get-ItemProperty 'HKCU:\Software\Microsoft\Avalon.Graphics\*' -ErrorAction SilentlyContinue | Out-String; Get-ItemProperty 'HKCU:\Control Panel\Desktop' | Select-Object FontSmoothing*,ClearType* | Out-String"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "text-${{ runner.os }}", path: out }
+        with: { name: "text-${{ matrix.os }}", path: out }
