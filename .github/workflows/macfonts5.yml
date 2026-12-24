@@ -1,0 +1,19 @@
+name: fonts of a Mac 5
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  web:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; mkdir -p out; swiftc -O scripts/osp/macfonts5.swift -o macfonts5
+          (time ./macfonts5 web scripts/osp/wf out/web.json) > out/web.log 2>&1 &
+          n=0; for f in Lato-Regular PT_Serif-Web-Regular PTM55FT Pacifico-Regular; do
+            n=$((n+1)); (time ./macfonts5 runs out/run$n.json scripts/osp/wf/real-$f.ttf) > out/run$n.log 2>&1 & done
+          wait; tail -5 out/*.log; gzip -9 out/*.json; ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macweb-${{ matrix.os }}", path: out }
