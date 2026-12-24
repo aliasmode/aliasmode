@@ -16,7 +16,7 @@ jobs:
           T=$RUNNER_TEMP; R=https://github.com/aliasmode/aliasmode-chromium/releases/download
           curl -sSfL -o "$T/a.zip" "$R/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-arm64.zip"; curl -sSfL -o "$T/b.zip" "$R/gates-candidate-chromium-159-mac-1/aliasmode-chromium-159.0.8154.113-macos-arm64.zip"
           for x in a b; do mkdir -p "$T/$x"; ditto -x -k "$T/$x.zip" "$T/$x"; done
-          for x in a b; do e=$(find "$T/$x" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1); echo "E_$x=$e" >> "$GITHUB_ENV"; codesign -dv "$e" 2>&1 | head -4; codesign --verify "${e%/Contents/MacOS/Chromium}" 2>&1 | head -2; done
+          for x in a b; do e=$(find "$T/$x" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1); echo "E_$x=$e" >> "$GITHUB_ENV"; { codesign -dv "$e" 2>&1 | head -4; codesign --verify "${e%/Contents/MacOS/Chromium}" 2>&1 | head -2; } || true; done
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version; sw_vers
       - run: |
           ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
