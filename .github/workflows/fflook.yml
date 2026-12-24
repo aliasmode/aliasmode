@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, runner: ubuntu-latest, build: linux-x86_64, run: "51553731871" }
+          - { os: macos, runner: macos-15, build: macos-arm64, run: "51556725092" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
