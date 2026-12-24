@@ -13,7 +13,7 @@
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
 import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaOs, normalizeChromiumRuntime, syncFirefoxTimezone } from "./firefox-config.ts";
 import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
-import { deterministicSeed, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
+import { deterministicSeed, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff, WINDOWS_FONT_PACK_RELEASE } from "./fingerprint.ts";
 import { hostGpuVendor } from "./host-gpu.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
@@ -123,7 +123,9 @@ function newProfileGpuVendor(): string | undefined {
 /** The identity of an AliasMode Chromium profile with this system, made on this computer. */
 function chromiumIdentityHere(platformOs: string, gpuVendor: string | undefined) {
   const host = hostPlatformOs();
-  return newChromiumIdentity(newProfileGpuIdentity(platformOs, host, gpuVendor), platformOs === host ? hostOsRelease() : undefined);
+  // On another system a Windows profile has the fonts and the emoji of the font pack.
+  const osRelease = platformOs === host ? hostOsRelease() : platformOs === "windows" ? WINDOWS_FONT_PACK_RELEASE : undefined;
+  return newChromiumIdentity(newProfileGpuIdentity(platformOs, host, gpuVendor), osRelease);
 }
 
 /** `gpuVendor` is this computer's GPU vendor: a new profile claims a GPU of that vendor where it can. */

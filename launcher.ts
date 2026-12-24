@@ -43,7 +43,7 @@ import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
   chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
-  platformFromUA, proxyServerFlag,
+  platformFromUA, proxyServerFlag, WINDOWS_FONT_PACK_RELEASE,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
 import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
@@ -1586,8 +1586,8 @@ export class Launcher {
       // Only profiles made with the engine's second media device table; the rest keep their devices.
       ...chromiumMediaArgs(profile),
       ...chromiumGpuCatalogueArgs(profile),
-      ...chromiumOsReleaseArgs(profile),
-      // A Windows profile on another system: the font files of Windows, which the engine shows as Windows does.
+      // A Windows profile on another system: the font files of Windows 11, which the engine shows as Windows does.
+      ...chromiumOsReleaseArgs(profile, windowsFonts ? WINDOWS_FONT_PACK_RELEASE : undefined),
       ...(windowsFonts ? [`--aliasmode-windows-fonts=${windowsFonts}`] : []),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,
