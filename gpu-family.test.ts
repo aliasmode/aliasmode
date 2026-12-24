@@ -340,8 +340,8 @@ test("a Windows profile with the font pack has the release of its fonts, unless 
   const made = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, "");
   expect(made.identity?.osRelease).toBe(hostPlatformOs() === "windows" ? hostOsRelease() : 11);
   const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "linux", hostArch: "x64" });
-  const release = (identity: typeof made.identity, windowsFonts?: string) => launcher
-    .buildArgs({ ...made, identity }, 9444, "/data/profile", [], undefined, false, false, undefined, false, undefined, false, windowsFonts)
+  const release = (identity: typeof made.identity, dir?: string) => launcher
+    .buildArgs({ ...made, identity }, 9444, "/data/profile", [], undefined, false, false, undefined, false, undefined, false, dir ? { os: "windows", dir } : undefined)
     .filter((arg) => arg.startsWith("--fingerprint-os-release="));
   expect(release({ mediaCatalogue: 2 }, "/fonts")).toEqual(["--fingerprint-os-release=11"]);
   expect(release({ osRelease: 10 }, "/fonts")).toEqual(["--fingerprint-os-release=10"]);
