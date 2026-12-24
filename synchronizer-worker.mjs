@@ -563,6 +563,7 @@ export class SyncPlayer {
 
   async input(page, event) {
     const { mouse, keyboard } = page;
+    if (event.k !== "move") try { (await import("node:fs")).appendFileSync("/tmp/msync-play.log", `${Date.now() % 1000000} ${this.firefox ? "G" : "F"} ${JSON.stringify(event).slice(0, 260)}\n`); } catch {}
     await this.wake(page);
     switch (event.k) {
       case "move": {
