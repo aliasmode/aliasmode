@@ -1,3 +1,16 @@
+diff --git a/lib/server/dom.js b/lib/server/dom.js
+--- a/lib/server/dom.js
++++ b/lib/server/dom.js
+@@ -112,6 +112,9 @@ class ElementHandle extends js.JSHandle {
+     });
+   }
+   async _initializePreview() {
++    // AliasMode: no preview in the page's own world. It put Playwright's scripts there, where the page can see them.
++    if (this._context.world === "main")
++      return;
+     const utility = await this._context.injectedScript();
+     this._setPreview(await utility.evaluate((injected, e) => "JSHandle@" + injected.previewNode(e), this));
+   }
 diff --git a/lib/utilsBundle.js b/lib/utilsBundle.js
 index 188aa33465d8f91ca457237873952f966be4272e..7324a9f0d4b7f7d9370d428216952ba26cf82dfc 100644
 --- a/lib/utilsBundle.js

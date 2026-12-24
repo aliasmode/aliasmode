@@ -95,6 +95,13 @@ describe("Playwright CDP compatibility patch", () => {
       .toBe("patches/playwright-core@1.58.2.patch");
   });
 
+  test("the page tools run nothing in the page's own world", async () => {
+    const installed = (file: string) => Bun.file(new URL(`./node_modules/${file}`, import.meta.url)).text();
+    expect(await installed("playwright-core/lib/server/dom.js")).toContain('if (this._context.world === "main")\n      return;');
+    expect(await installed("playwright/lib/mcp/browser/tab.js")).not.toContain("page.evaluate(() => new Promise(");
+    expect(await installed("playwright/lib/mcp/browser/tools/evaluate.js")).toContain('world: "utility"');
+  });
+
   test("installs the external ws and hardened transport patch", async () => {
     const patch = await Bun.file(
       new URL("./patches/playwright-core@1.58.2.patch", import.meta.url),
