@@ -215,26 +215,16 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.monospace.x-western": "Consolas", "font.name-list.cursive.x-western": "Comic Sans MS",
     "font.name-list.fantasy.x-western": "", "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla",
     "font.name-list.sans-serif.zh-CN": "Microsoft YaHei, SimHei, Noto Sans CJK SC, Noto Sans SC",
-<<<<<<< HEAD
-    "font.size.monospace.x-western": 13, "font.minimum-size.th": 10,
-=======
     "font.name-list.sans-serif.x-devanagari": "Nirmala UI", "font.default.x-devanagari": "sans-serif", "font.name-list.serif.x-math": "Cambria Math, Times New Roman",
     "font.size.monospace.x-western": 13, "font.minimum-size.th": 10, "gfx.font_loader.delay": 0, "browser.tabs.inTitlebar": 1,
->>>>>>> 01e968e259d536030aeeab59580bda826dccb3c3
     // Windows 11's colours, for light pages and for dark ones.
     "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
     "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
     "ui.-moz-dialog": "#ffffff", "ui.-moz-dialog.dark": "#23222b", "ui.-moz-dialogtext": "#000000",
   });
-<<<<<<< HEAD
-  // Windows has no fantasy default but in x-western, where stock Firefox draws it in Arial.
-  expect(crossOs(onLinux).filter((key) => key.startsWith("font.name-list.fantasy."))).toEqual(["font.name-list.fantasy.x-western"]);
-  expect(firefoxStartupPrefs(windows, "darwin", "arm64")).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4" });
-=======
   const windowsOnMac = firefoxStartupPrefs(windows, "darwin", "arm64");
   expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
   expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
->>>>>>> 01e968e259d536030aeeab59580bda826dccb3c3
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
   // Each of the 29 language groups gets its five lists, so none of this computer's own is left. One that names no font of a
   // stock computer is empty: Firefox draws it in the default font of the OS. No fantasy family has a font on Windows.
