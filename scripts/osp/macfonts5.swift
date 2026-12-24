@@ -32,7 +32,9 @@ if args[1] == "web" {
   var ui: [[Any]] = []
   for italic in [false, true] { for w in [100, 300, 400, 410, 450, 500, 501, 510, 550, 590, 599, 600, 601, 650, 700, 800, 900, 1000] {
     var f = CTFontCreateUIFontForLanguage(.system, 16, nil)!
-    let t: CTFontSymbolicTraits = (italic ? [.traitItalic] : []).union(w >= 600 ? [.traitBold] : [])
+    var t: CTFontSymbolicTraits = []
+    if italic { t.insert(.traitItalic) }
+    if w >= 600 { t.insert(.traitBold) }
     if t.rawValue != 0 { f = CTFontCreateCopyWithSymbolicTraits(f, 16, nil, t, t)! }
     if w != 400 {
       let d = CTFontDescriptorCreateWithAttributes([kCTFontVariationAttribute: [NSNumber(value: 0x77676874): NSNumber(value: Float(w))]] as CFDictionary)
