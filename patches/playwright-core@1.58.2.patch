@@ -184,6 +184,15 @@ diff --git a/lib/server/browserContext.js b/lib/server/browserContext.js
 diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
 --- a/lib/server/chromium/crPage.js
 +++ b/lib/server/chromium/crPage.js
+@@ -62,7 +62,7 @@ class CRPage {
+     this._targetId = targetId;
+     this._opener = opener;
+     const dragManager = new import_crDragDrop.DragManager(this);
+-    this.rawKeyboard = new import_crInput.RawKeyboardImpl(client, browserContext._browser._platform() === "mac", dragManager);
++    this.rawKeyboard = new import_crInput.RawKeyboardImpl(client, process.platform === "darwin", dragManager); // AliasMode: this computer's shortcuts, not the ones of the system that the profile shows.
+     this.rawMouse = new import_crInput.RawMouseImpl(this, client, dragManager);
+     this.rawTouchscreen = new import_crInput.RawTouchscreenImpl(client);
+     this._pdf = new import_crPdf.CRPDF(client);
 @@ -107,8 +107,12 @@ class CRPage {
    _sessionForFrame(frame) {
      while (!this._sessions.has(frame._id)) {
