@@ -1,0 +1,19 @@
+name: font files of a Mac
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  files:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          sw_vers; mkdir -p out/files; swiftc -O scripts/osp/macfiles.swift -o macfiles
+          ./macfiles out/files.json out/files
+          ls -la out/files; ls -la /System/Library/Fonts | wc -l
+          for d in /System/Library/AssetsV2/com_apple_MobileAsset_Font*; do echo "$d"; ls "$d" | head -5; done
+      - run: bun scripts/gates/lab.mjs seal out macfiles.enc
+        env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: macfiles, path: macfiles.enc, retention-days: 1, compression-level: 0 }
