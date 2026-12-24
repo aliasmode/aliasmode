@@ -63,7 +63,7 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "macnames" }
+        env: { PROBES: "maclocal" }
         run: |
           mkdir -p look; osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSFontManager.sharedFontManager.availableFontFamilies).join("\\n")' > "look/${{ matrix.os }}-families.txt" || true
           x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
