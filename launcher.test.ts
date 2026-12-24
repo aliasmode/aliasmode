@@ -5539,7 +5539,7 @@ test("AliasMode Chromium starts without the missing Google API keys bar; CloakBr
 test("on Linux and macOS an AliasMode Chromium starts with its profile's zone as TZ, on Windows without one", async () => {
   const launchTz = async (hostPlatform: "win32" | "darwin" | "linux") => {
     const store = new ProfileStore(":memory:");
-    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode" }, () => false), timezone: "Asia/Tokyo", timezoneManual: true };
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "linux" }, () => false), timezone: "Asia/Tokyo", timezoneManual: true };
     store.upsertProfile(profile);
     const f = fleet();
     const zones: Array<string | undefined> = [];
