@@ -1,0 +1,18 @@
+name: window numbers
+on: { push: { branches: [tmp/win-frame] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { runner: [windows-latest, windows-11-arm, ubuntu-latest] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          ST="C:/Program Files/Google/Chrome/Application/chrome.exe"; X=""; [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"
+          [ "$(uname -s)" = Linux ] && { ST=$(command -v google-chrome); X="xvfb-run -a -s '-screen 0 1920x1080x24'"; }
+          eval "$X" node scripts/osp/win.mjs '"$ST"' > o.json 2> e.txt || tail -c 600 e.txt
+          echo "WINF $(cat o.json)"
