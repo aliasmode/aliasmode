@@ -20,7 +20,7 @@ if (stock) {
   if (process.platform === "darwin") for (const at of [900, 2500]) setTimeout(() => { spawn("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${child!.pid}) to true`], { stdio: "inherit" }); }, at);
 } else {
   const runtimes = join(root, "fflook-runtimes"); mkdirSync(runtimes, { recursive: true });
-  const spec = { label: who, mode: "app", profile: buildProfile("firefox", who, `fflook-${who}${twin}`), runtimes, chromium: "", baseArgs: [`--aliasmode-launcher-pid=${process.pid}`], pidFile, firefox: { path: resolve(exe), sha256: await sha256File(resolve(exe)) } };
+  const spec = { label: who, mode: "app", profile: buildProfile("firefox", who, `fflook-${who}${twin}`, twin ? 4242 : undefined), runtimes, chromium: "", baseArgs: [`--aliasmode-launcher-pid=${process.pid}`], pidFile, firefox: { path: resolve(exe), sha256: await sha256File(resolve(exe)) } };
   writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
   child = spawn(process.execPath, [new URL("../engine-audit/audit.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), "open", join(dir, "spec.json"), dir, url], { stdio: "inherit", env: process.env });
 }
