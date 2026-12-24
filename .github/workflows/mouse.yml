@@ -1,0 +1,20 @@
+name: mouse places
+on: { push: { branches: [tmp/keys] } }
+permissions: { contents: read, actions: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix: { runner: [macos-15, macos-15-intel, windows-latest] }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          if [ "$(uname -s)" = Darwin ]; then C="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; F="/Applications/Firefox.app/Contents/MacOS/firefox"; ls /Applications | grep -i "fire\|chrome\|safari" || true
+          else C="C:/Program Files/Google/Chrome/Application/chrome.exe"; F="C:/Program Files/Mozilla Firefox/firefox.exe"; fi
+          node scripts/osp/mouse.mjs "$C" 2>&1 | sed "s/^/MOUSE chrome /" || true
+          [ -f "$F" ] && node scripts/osp/mouse.mjs "$F" 2>&1 | sed "s/^/MOUSE firefox /" || true

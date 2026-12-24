@@ -53,6 +53,9 @@ function run(argv) {
     case "type": typeText(rest.join(" ")); return "";
     case "key": rest.forEach(press); return "";
     case "click": clickAt(Number(rest[0]), Number(rest[1])); return "";
+    case "moves": for (let i = 0; i < rest.length; i += 2) { mouse($.kCGEventMouseMoved, Number(rest[i]), Number(rest[i + 1])); pause(0.1); } return "";
+    case "wheel": { const [unit, n, combo = ""] = rest; const FL = { cmd: 1 << 20, shift: 1 << 17, alt: 1 << 19, control: 1 << 18 };
+      const e = $.CGEventCreateScrollWheelEvent2(null, unit === "px" ? 0 : 1, 1, Number(n), 0, 0); let f = 0; for (const m of combo.split("+")) f |= FL[m] || 0; if (f) $.CGEventSetFlags(e, f); $.CGEventPost($.kCGHIDEventTap, e); pause(0.3); return ""; }
     case "seq": { const M = { cmd: [55, 1 << 20], rcmd: [54, 1 << 20], shift: [56, 1 << 17], alt: [58, 1 << 19], control: [59, 1 << 18], caps: [0, 1 << 16] };
       const send = (code, down, flags) => { const e = $.CGEventCreateKeyboardEvent(null, code, down); $.CGEventSetFlags(e, flags); $.CGEventPost($.kCGHIDEventTap, e); pause(0.06); };
       for (const combo of rest) { const parts = combo.split("+"), code = Number(parts.pop()); let flags = 0;

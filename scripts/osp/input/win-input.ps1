@@ -26,6 +26,7 @@ public static class GatesInput {
   public static void Char(char c) {
     foreach (var up in new[] { false, true }) { var i = new INPUT { type = 1 }; i.ki.scan = c; i.ki.flags = 4u | (up ? 2u : 0u); Send(i); }
   }
+  public static void Wheel(int steps) { var i = new INPUT { type = 0 }; i.mi.flags = 0x800u; i.mi.data = unchecked((uint)(steps * 120)); Send(i); }
   public static void Click() {
     foreach (var f in new[] { 2u, 4u }) { var i = new INPUT { type = 0 }; i.mi.flags = f; Send(i); }
   }
@@ -60,6 +61,8 @@ switch ($Command) {
   'type' { TypeText ($Rest -join ' ') }
   'key' { foreach ($k in $Rest) { Press $k } }
   'click' { ClickAt ([int]$Rest[0]) ([int]$Rest[1]) }
+  'moves' { for ($i = 0; $i -lt $Rest.Count; $i += 2) { [void][GatesInput]::SetCursorPos([int][double]$Rest[$i], [int][double]$Rest[$i + 1]); Start-Sleep -Milliseconds 120 } }
+  'wheel' { [GatesInput]::Wheel([int]$Rest[1]); Start-Sleep -Milliseconds 300 }
   'accelclick' { [void][GatesInput]::SetCursorPos([int]$Rest[0], [int]$Rest[1]); Start-Sleep -Milliseconds 200; [GatesInput]::Key(0x11, $false); [GatesInput]::Click(); [GatesInput]::Key(0x11, $true) }
   'geometry' { $r = Geometry; "$($r.Left) $($r.Top) $($r.Right - $r.Left) $($r.Bottom - $r.Top)" }
   'copytext' {

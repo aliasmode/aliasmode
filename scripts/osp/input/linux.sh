@@ -37,6 +37,8 @@ open)
   xdotool key --clearmodifiers Return;;
 type) xdotool type --clearmodifiers --delay 60 -- "$*";;
 key) xdotool key --clearmodifiers "$@";;
+moves) while [ $# -ge 2 ]; do xdotool mousemove "$1" "$2"; sleep 0.1; shift 2; done;;
+wheel) n=$2; b=4; [ "$n" -lt 0 ] && { b=5; n=$((-n)); }; for _ in $(seq "$n"); do xdotool click $b; done; sleep 0.3;;
 click) xdotool mousemove "$1" "$2"; sleep 0.2; xdotool click 1;;
 accelclick) xdotool mousemove "$1" "$2"; sleep 0.2; xdotool keydown ctrl; xdotool click 1; xdotool keyup ctrl;;
 geometry)
