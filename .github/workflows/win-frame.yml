@@ -7,7 +7,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
-    env: { GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", SCALES: "1,1.5" }
+    env: { GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", SCALES: "2,1.25" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
