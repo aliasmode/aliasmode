@@ -1,0 +1,34 @@
+name: fonts of a Mac
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  data:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; mkdir -p out; swiftc -O scripts/osp/macfonts.swift -o macfonts && time ./macfonts scripts/osp/families.txt out/data.json; gzip -9 out/data.json; ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macdata-${{ matrix.os }}", path: out }
+  chrome:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          mkdir -p out; curl -sSf -m 300 -o beta.dmg https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg
+          hdiutil attach -nobrowse -quiet -mountpoint "$RUNNER_TEMP/m" beta.dmg; cp -R "$RUNNER_TEMP/m/Google Chrome Beta.app" "$RUNNER_TEMP/"; B="$RUNNER_TEMP/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"; "$B" --version | tee out/version.txt
+          one() { n=$1; shift; PROBE=./$1.js; shift; PROBE=$PROBE node scripts/osp/p.mjs "$@" --use-mock-keychain > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 200); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; true; }
+          for f in fonts fonts3 fonts4 names ink; do one $f $f "$B" --force-device-scale-factor=1; done; ls -la out
+      - if: always()
+        run: |
+          B="$RUNNER_TEMP/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"; WHO=mac node scripts/osp/fallback.mjs "$B" --use-mock-keychain > out/fallback.txt 2> out/fallback.err & p=$!; for i in $(seq 1500); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; tail -5 out/fallback.err; ls -la out; gzip -9 out/*.json out/fallback.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macchrome-${{ matrix.os }}", path: out }
