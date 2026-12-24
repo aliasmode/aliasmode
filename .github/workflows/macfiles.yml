@@ -9,10 +9,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: |
-          sw_vers; mkdir -p out/files; swiftc -O scripts/osp/macfiles.swift -o macfiles
-          ./macfiles out/files.json out/files
-          ls -la out/files; ls -la /System/Library/Fonts | wc -l
-          for d in /System/Library/AssetsV2/com_apple_MobileAsset_Font*; do echo "$d"; ls "$d" | head -5; done
+          sw_vers; mkdir -p out
+          find /System/Library/Fonts /System/Library/PrivateFrameworks/FontServices.framework/Resources -type f -print0 | xargs -0 shasum -a 256 > out/sha.txt; wc -l out/sha.txt
+          find /System/Library/Fonts /System/Library/PrivateFrameworks/FontServices.framework/Resources -type f -print0 | xargs -0 stat -f '%z %N' > out/size.txt
       - run: bun scripts/gates/lab.mjs seal out macfiles.enc
         env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
       - uses: actions/upload-artifact@v4
