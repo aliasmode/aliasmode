@@ -1,0 +1,23 @@
+name: key presses
+on: { push: { branches: [tmp/keys] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { runner: [macos-15-intel, windows-latest] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          ST="C:/Program Files/Google/Chrome/Application/chrome.exe"; [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"
+          one() { echo "== $1"; (node scripts/osp/keys.mjs "${@:2}" 2>&1 || true) | sed "s/^/KEYS $1 /"; }
+          if [ "$(uname -s)" = Darwin ]; then
+            ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; "$ST" --version
+            T=$RUNNER_TEMP; curl -sSfL -o "$T/a.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-x64.zip"; mkdir -p "$T/a"; ditto -x -k "$T/a.zip" "$T/a"
+            one stock "$ST"
+            one ours-win "$(find "$T/a" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" --fingerprint=7919 --fingerprint-platform=windows --fingerprint-noise=2
+          else one stock "$ST"; fi
