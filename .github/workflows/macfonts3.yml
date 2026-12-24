@@ -1,0 +1,17 @@
+name: fonts of a Mac 2
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  data2:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; mkdir -p out; swiftc -O scripts/osp/macfonts2.swift -o macfonts2
+          for p in lists styles names pingfang; do (time ./macfonts2 $p scripts/osp/macfamilies.json scripts/osp/macnames.json out/$p.json) > out/$p.log 2>&1 & done
+          wait; tail -4 out/*.log; gzip -9 out/*.json; ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macdata3-${{ matrix.os }}", path: out }

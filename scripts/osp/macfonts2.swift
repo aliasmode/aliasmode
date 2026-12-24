@@ -1,4 +1,4 @@
-// swift macfonts2.swift all <names.json> <out.json> | runs <out.json>: more questions to macOS about its fonts
+// swift macfonts2.swift lists|styles|names|pingfang <families.json> <names.json> <out.json> | runs <out.json>: more questions to macOS about its fonts
 import AppKit
 import CoreText
 import Foundation
@@ -50,6 +50,7 @@ var faces: [String] = []
 for f in families.union(try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [String]) {
   for m in fm.availableMembers(ofFontFamily: f) ?? [] { faces.append(m[0] as! String); families.insert(f) }
 }
+if args[1] == "lists" {
 var lists: [String: Int] = [:], listed: [String] = [], classes: [String: Int] = [:]
 for n in Set(faces).union(bases).sorted() {
   let c = CTFontCopyDefaultCascadeListForLanguages(base(n), ["en"] as CFArray) as? [CTFontDescriptor] ?? []
@@ -75,7 +76,10 @@ for n in ["AppleColorEmoji", ".AppleColorEmojiUI"] {
   out["emoji " + n] = runs(CTFontCreateWithFontDescriptor(d, 100, nil), emoji)
 }
 
+}
+
 // The best style of a family, as Chrome asks for it when a character's font has another style.
+if args[1] == "styles" {
 let weights: [Double] = [-0.80, -0.60, -0.40, 0, 0.23, 0.30, 0.40, 0.56, 0.62].map { Double(Float($0)) }
 var styles: [String: Any] = [:], baseTraits: [String: Double] = [:]
 var shapes: [(String, UInt32)] = [("0", 0)]
@@ -91,7 +95,10 @@ for f in families.sorted() {
 }
 out["styles"] = styles; out["traits"] = baseTraits
 
+}
+
 // Names in every language.
+if args[1] == "names" {
 let names = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[3]))) as! [String]
 var known: [String: Any] = [:]
 for n in names {
@@ -100,7 +107,10 @@ for n in names {
 }
 out["names"] = known; out["available"] = fm.availableFonts
 
+}
+
 // PingFang by size: widths of all its characters but the usual ideographs, and boxes.
+if args[1] == "pingfang" {
 var pf: [String: Any] = [:]
 for r in ["SC", "TC", "HK", "MO"] { for w in ["Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold"] {
   let n = "PingFang\(r)-\(w)"; let big = CTFontCreateWithName(n as CFString, 1000, nil); if ps(big) != n { continue }
@@ -120,4 +130,5 @@ for r in ["SC", "TC", "HK", "MO"] { for w in ["Ultralight", "Thin", "Light", "Re
            "tables": (CTFontCopyAvailableTables(big, []) as? [NSNumber] ?? []).map { t in String(bytes: [24, 16, 8, 0].map { UInt8(t.uint32Value >> $0 & 255) }, encoding: .ascii)! }]
 } }
 out["pingfang"] = pf
-save(args[4]); print("lists", listed.count, "families", families.count, "names", known.count, "pingfang", pf.count)
+}
+save(args[4]); print(args[1], out.keys.sorted())
