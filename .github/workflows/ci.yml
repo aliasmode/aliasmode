@@ -99,7 +99,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "artifacts/firefox" | Out-Null
-          gh release download $env:ALIASMODE_FIREFOX_RELEASE --repo aliasmode/aliasmode-firefox --pattern "aliasmode-159.0-beta.43-win.x86_64.zip" --dir "artifacts/firefox"
+          gh run download $env:ALIASMODE_FIREFOX_BUILD_RUN_ID --repo aliasmode/aliasmode-firefox --name AliasModeBuilds-windows-x86_64 --dir "artifacts/firefox"
+          Get-ChildItem "artifacts/firefox" -Filter "SHA256SUMS*" | Remove-Item
           $sha = (Get-FileHash -LiteralPath "artifacts/firefox/aliasmode-159.0-beta.43-win.x86_64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sha -cne $env:ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256) { throw "released AliasMode Firefox archive SHA-256 mismatch: $sha" }
       - name: Verify owned AliasMode Firefox artifact
