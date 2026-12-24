@@ -3,17 +3,18 @@ on: { push: { branches: [tmp/win-frame] } }
 permissions: { contents: read }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { runner: [macos-15-intel, macos-15] } }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    strategy: { fail-fast: false, matrix: { who: [stock, windows, macos, linux] } }
+    runs-on: windows-latest
+    timeout-minutes: 15
     defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", SCALES: "1,1.5" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: |
-          ST="C:/Program Files/Google/Chrome/Application/chrome.exe"; X=""; [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"
-          [ "$(uname -s)" = Linux ] && { ST=$(command -v google-chrome); X="xvfb-run -a -s '-screen 0 1920x1080x24'"; }
-          [ "$(uname -s)" = Darwin ] && { ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; "$ST" --version; export SCALES=1,2; }
-          eval "$X" node scripts/osp/win.mjs '"$ST"' > o.json 2> e.txt || tail -c 600 e.txt
+          if [ "${{ matrix.who }}" = stock ]; then E="C:/Program Files/Google/Chrome/Application/chrome.exe"; F=(); else
+            gh release download gates-candidate-chromium-160-11 -R aliasmode/aliasmode-chromium -p '*windows-x64.zip' -O c.zip; 7z x -oc c.zip > /dev/null; E=$(find c -name chrome.exe | head -1); F=(--fingerprint=42 --fingerprint-platform=${{ matrix.who }} --disable-features=AllowSwiftShaderFallback); fi
+          node scripts/osp/win.mjs "$E" "${F[@]}" > o.json 2> e.txt || tail -c 600 e.txt
           echo "WINF $(cat o.json)"
+          node scripts/osp/first2.mjs "$E" 5 "${F[@]}" --window-size=900,700 --window-position=60,40 || true
