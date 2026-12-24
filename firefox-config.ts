@@ -510,12 +510,16 @@ const MACOS_HIDDEN_FONTS = new Set([
 ]);
 
 /**
- * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, and
- * the styles of Sitka, which Windows 10 names as families of their own. The font pack's Sitka is Windows 11's,
- * one variable font with the family Sitka Text, and a listed font that never loads is a tell.
+ * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, the
+ * styles of Sitka, which Windows 10 names as families of their own, and two of Segoe UI Variable, which Windows
+ * Server 2025 has. The font pack's Sitka is Windows 11's, one variable font with the family Sitka Text, and a
+ * listed font that never loads is a tell.
  */
 const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
-  windows: ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner", ...WINDOWS_11_FONTS],
+  windows: [
+    "Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner",
+    "Segoe UI Variable Display", "Segoe UI Variable Small", ...WINDOWS_11_FONTS,
+  ],
   macos: ["PingFang MO", ...MACOS_15_FONTS],
 };
 

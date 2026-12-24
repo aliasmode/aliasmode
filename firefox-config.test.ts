@@ -526,7 +526,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG"];
   for (let seed = 1; seed <= 40; seed++) {
     const list = firefoxLaunchConfig(stocked(seed, "Win32")).fonts as string[];
-    expect(new Set(list)).toEqual(new Set([...windowsStock, ...sitka, ...windows11]));
+    expect(new Set(list)).toEqual(new Set([...windowsStock, ...sitka, "Segoe UI Variable Display", "Segoe UI Variable Small", ...windows11]));
     // With the font pack on another OS only Sitka Text of SitkaVF loads.
     expect(firefoxLaunchConfig(stocked(seed, "Win32"), undefined, "/data/runtimes/firefox-fonts/windows-1/fonts").fonts).toEqual([...windowsStock, ...windows11]);
     for (const font of [...core.Win32!, "Gabriola", "Segoe Print", "Microsoft Himalaya", "Mongolian Baiti", "Ebrima", "Segoe UI Historic", "Sylfaen", "SimSun-ExtB", "MingLiU-ExtB"]) {
