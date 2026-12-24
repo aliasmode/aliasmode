@@ -200,6 +200,24 @@ jobs:
           $id = $null
           if (-not [System.TimeZoneInfo]::TryConvertIanaIdToWindowsId($tz, [ref]$id)) { throw "no Windows time zone for the proxy's zone" }
           Set-TimeZone -Id $id
+      - name: The Firefox build under test (Windows)
+        if: runner.os == 'Windows' && contains(needs.spec.outputs.engine_build, 'firefox:run')
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh run download 51505836040 -R aliasmode/aliasmode-firefox -n AliasModeBuilds-windows-x86_64 -D "$env:RUNNER_TEMP\ffb"
+          7z x (Get-ChildItem "$env:RUNNER_TEMP\ffb\*.zip")[0].FullName "-o$env:RUNNER_TEMP\ffx" -y | Select-Object -Last 1
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter aliasmode.exe)[0].FullName.Replace("\", "/")
+          "FF_UNDER_TEST=$exe" >> $env:GITHUB_ENV
+      - name: The Firefox build under test (macOS)
+        if: runner.os == 'macOS' && contains(needs.spec.outputs.engine_build, 'firefox:run')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          a=arm64; [ "$(uname -m)" = x86_64 ] && a=x86_64
+          gh run download 51505836040 -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-macos-$a" -D "$RUNNER_TEMP/ffb"
+          mkdir -p "$RUNNER_TEMP/ffx"; ditto -x -k "$(ls "$RUNNER_TEMP"/ffb/*.zip | head -1)" "$RUNNER_TEMP/ffx"
+          exe=$(find "$RUNNER_TEMP/ffx" -path '*Contents/MacOS/aliasmode' | head -1); test -x "$exe"
+          echo "FF_UNDER_TEST=$exe" >> "$GITHUB_ENV"
       - name: Gates
         shell: bash
         # Hosted Windows runners were lost after about 2 h 20 min of Gate C (2026-11-28, three times). Stopping the
@@ -212,6 +230,7 @@ jobs:
           GATES_SWITCHES: ${{ needs.spec.outputs.switches }}
           GATES_SITES: ${{ needs.spec.outputs.sites }}
         run: |
+          if [ -n "$FF_UNDER_TEST" ]; then GATES_ENGINE_BUILD="${GATES_ENGINE_BUILD/firefox:run/firefox:$FF_UNDER_TEST}"; fi
           proxy=(); case ",$GATES_ONLY," in *,c,*) proxy=(--proxy env:GATES_PROXY);; esac
           # A second IP: a site where stock fails on the first IP is retried there (stock, then ours).
           if [ ${#proxy[@]} -gt 0 ] && [ -n "$GATES_PROXY_SPARE" ]; then proxy+=(--spare-proxy env:GATES_PROXY_SPARE); fi
