@@ -14,7 +14,7 @@ jobs:
         with: { node-version: 22 }
       - run: |
           if [ "${{ matrix.who }}" = stock ]; then E="C:/Program Files/Google/Chrome/Application/chrome.exe"; F=(); else
-            gh release download gates-candidate-chromium-160-11 -R aliasmode/aliasmode-chromium -p '*windows-x64.zip' -O c.zip; 7z x -oc c.zip > /dev/null; E=$(find c -name chrome.exe | head -1); F=(--fingerprint=42 --fingerprint-platform=${{ matrix.who }} --disable-features=AllowSwiftShaderFallback); fi
+            gh release download gates-candidate-chromium-160-13 -R aliasmode/aliasmode-chromium -p '*windows-x64.zip' -O c.zip; 7z x -oc c.zip > /dev/null; E=$(find c -name chrome.exe | head -1); F=(--fingerprint=42 --fingerprint-platform=${{ matrix.who }} --disable-features=AllowSwiftShaderFallback); fi
           node scripts/osp/win.mjs "$E" "${F[@]}" > o.json 2> e.txt || tail -c 600 e.txt
           echo "WINF $(cat o.json)"
           node scripts/osp/first2.mjs "$E" 5 "${F[@]}" --window-size=900,700 --window-position=60,40 || true
