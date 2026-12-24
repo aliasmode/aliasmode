@@ -1,0 +1,26 @@
+name: mac sync test
+on: { push: { branches: [tmp/mac-sync] } }
+permissions: { contents: read, actions: read }
+jobs:
+  sync:
+    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel, macos-14, macos-26] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: bun install --frozen-lockfile
+      - name: Firefox under test
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          a=arm64; [ "$(uname -m)" = x86_64 ] && a=x86_64
+          gh run download 51467585674 -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-macos-$a" -D "$RUNNER_TEMP/ffb"
+          mkdir -p "$RUNNER_TEMP/ffx"; ditto -x -k "$(ls "$RUNNER_TEMP"/ffb/*.zip | head -1)" "$RUNNER_TEMP/ffx"
+          echo "FF=$(find "$RUNNER_TEMP/ffx" -path '*Contents/MacOS/aliasmode' | head -1)" >> "$GITHUB_ENV"
+      - run: bun scripts/macsync/macsync.ts "$FF" out 2>&1 | tee out.txt; mkdir -p out; mv out.txt out/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "sync-${{ matrix.runner }}", path: out, if-no-files-found: warn }
