@@ -11,7 +11,6 @@ jobs:
       matrix:
         include:
           - { os: windows, runner: windows-latest, build: windows-x86_64 }
-          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -66,10 +65,10 @@ jobs:
         env: { PROBES: "ink,txt" }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
-          for who in stock windows macos; do
-            exe=$OURS; [ $who = stock ] && exe=$STOCK
-            "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
-            tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
+          P=gfx.font_rendering.cleartype_params
+          "${x[@]}" bun scripts/fflook/fflook.ts look/stock.json "$STOCK" stock > look/stock.log 2>&1 || true
+          n=0; for e in '{}' "{\"$P.cleartype_level\":0}" "{\"$P.cleartype_level\":0,\"$P.rendering_mode\":5}" "{\"$P.cleartype_level\":0,\"$P.rendering_mode\":5,\"$P.enhanced_contrast\":0,\"$P.gamma\":1000}" "{\"$P.cleartype_level\":0,\"$P.rendering_mode\":4,\"$P.enhanced_contrast\":0}"; do
+            EXTRA_PREFS="$e" bun scripts/fflook/fflook.ts "look/macos-$n.json" "$OURS" macos > "look/macos-$n.log" 2>&1 || echo "$n: $?"; echo "$n $e"; tail -c 200 "look/macos-$n.log"; n=$((n+1))
           done
         timeout-minutes: 30
       - if: always()

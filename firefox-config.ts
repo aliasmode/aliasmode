@@ -618,6 +618,7 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
     ...(host && host !== os ? personaOsPrefs(os, host) : {}),
+    ...(process.env.EXTRA_PREFS ? JSON.parse(process.env.EXTRA_PREFS) : {}),
     // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
     // geolocation:* position near the exit; one without fails like a computer that cannot locate itself.
     "geo.provider.use_corelocation": false,
