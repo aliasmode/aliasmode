@@ -25,7 +25,9 @@ if args[1] == "web" {
     if lists[s] == nil { lists[s] = listed.count; listed.append(s) }
     // Greek, Cyrillic, Hebrew, Arabic, Thai, Devanagari, a hiragana, an ideograph, Hangul, arrows, a check mark, a box, an emoji
     let some = [0x3B1, 0x416, 0x5D0, 0x627, 0xE01, 0x905, 0x3042, 0x4E2D, 0xAC00, 0x2192, 0x2713, 0x25A0, 0x1F600, 0x20AC, 0x2022].map { answer(f, UInt32($0)) }
-    rows.append([name, ps(f), CTFontGetSymbolicTraits(f).rawValue, weight(f), lists[s]!, some])
+    let t = CTFontCopyTraits(f) as NSDictionary
+    let more = [kCTFontWidthTrait, kCTFontSlantTrait].map { (t[$0 as String] as? NSNumber)?.doubleValue ?? -99 }
+    rows.append([name, ps(f), CTFontGetSymbolicTraits(f).rawValue, weight(f), lists[s]!, some, more])
   }
   out["lists"] = listed; out["fonts"] = rows
   // The bold trait of system-ui at the weights between.
