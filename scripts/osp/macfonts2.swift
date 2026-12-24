@@ -1,4 +1,4 @@
-// swift macfonts2.swift lists|styles|names|pingfang <families.json> <names.json> <out.json> | runs <out.json>: more questions to macOS about its fonts
+// swift macfonts2.swift lists|styles|names|pingfang <families.json> <names.json> <out.json> | runs <out.json> [font names]: more questions to macOS about its fonts
 import AppKit
 import CoreText
 import Foundation
@@ -39,7 +39,7 @@ func runs(_ font: CTFont, _ chars: [UInt32]) -> [String: Any] {
 if args[1] == "runs" {
   let chars = assigned([0x21...0x323AF])
   var r: [String: Any] = [:]
-  for b in bases { r[b] = runs(base(b), chars) }
+  for b in args.count > 3 ? Array(args[3...]) : bases { r[b] = runs(base(b), chars) }
   out["runs"] = r
   save(args[2]); print(out["languages"]!); exit(0)
 }
@@ -126,8 +126,7 @@ for r in ["SC", "TC", "HK", "MO"] { for w in ["Ultralight", "Thin", "Light", "Re
     bySize[String(s)] = a.map { (Double($0.width) * 100000 / Double(s)).rounded() / 100 }
   }
   var b = [CGRect](repeating: .zero, count: g.count); CTFontGetBoundingRectsForGlyphs(big, .horizontal, g, &b, g.count)
-  pf[n] = ["chars": chars, "widths": bySize, "boxes": b.map { [$0.minX, $0.minY, $0.maxX, $0.maxY].map { (Double($0) * 10).rounded() / 10 } },
-           "tables": (CTFontCopyAvailableTables(big, []) as? [NSNumber] ?? []).map { t in String(bytes: [24, 16, 8, 0].map { UInt8(t.uint32Value >> $0 & 255) }, encoding: .ascii)! }]
+  pf[n] = ["chars": chars, "widths": bySize, "boxes": b.map { [$0.minX, $0.minY, $0.maxX, $0.maxY].map { (Double($0) * 10).rounded() / 10 } }]
 } }
 out["pingfang"] = pf
 }

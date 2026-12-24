@@ -1,0 +1,18 @@
+name: fonts of a Mac 4
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  bases:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; mkdir -p out; swiftc -O scripts/osp/macfonts2.swift -o macfonts2
+          n=0; for p in "Baskerville Georgia Optima-Regular GillSans AppleChancery" "Zapfino Herculanum AndaleMono Monaco Symbol" "ZapfDingbatsITC HiraginoSans-W3 PingFangSC-Regular STSongti-SC-Regular AppleColorEmoji" "NotoSansArmenian-Regular GeezaPro HelveticaNeue-Bold Kailasa Thonburi"; do
+            n=$((n+1)); (time ./macfonts2 runs out/bases$n.json $p) > out/bases$n.log 2>&1 & done
+          wait; tail -4 out/*.log; gzip -9 out/*.json; ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macbases-${{ matrix.os }}", path: out }
