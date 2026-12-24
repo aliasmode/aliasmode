@@ -75,7 +75,7 @@ test("Firefox owner passes native proxy preferences", () => {
     },
   });
   expect(firefoxLaunchOptions({ executablePath: "firefox.exe", proxy })).not.toHaveProperty("firefoxUserPrefs.browser.startup.page");
-  // Pages follow the computer's colour scheme and accessibility settings, never Playwright's light defaults.
+  // Pages follow the computer's colour scheme and contrast, never Playwright's light defaults.
   expect(firefoxLaunchOptions({ executablePath: "firefox.exe" })).toMatchObject({
     colorScheme: null, reducedMotion: null, forcedColors: null, contrast: null,
   });
@@ -86,6 +86,7 @@ test("Firefox owner passes native proxy preferences", () => {
   expect(firefoxLaunchOptions({ executablePath: "firefox.exe" }).firefoxUserPrefs).toEqual({
     "media.peerconnection.ice.default_address_only": true,
     "juggler.networkDetail": false,
+    "ui.prefersReducedMotion": 0,
   });
 });
 

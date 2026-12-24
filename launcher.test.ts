@@ -2226,6 +2226,13 @@ test("buildArgs keeps Chromium 155 Google logins off the TPM binding and merges 
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", ["--disable-features=BackForwardCache"])))
     .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,BackForwardCache"]);
   expect(features(launcher.buildArgs(cloak, 9333, "/data", []))).toEqual([]);
+  // A Mac's scroll bars take no room in a page, so a Windows or Linux profile there gets those of Windows and Linux.
+  const mac = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn, hostPlatform: "darwin" });
+  for (const [platformOs, overlay] of [["windows", false], ["linux", false], ["macos", true]] as const) {
+    expect(features(mac.buildArgs({ ...chromium155, platformOs }, 9333, "/data", []))[0]!.endsWith(",OverlayScrollbar")).toBe(!overlay);
+  }
+  // A Windows server has its animations off; its profiles do not tell pages.
+  expect(launcher.buildArgs(chromium155, 9333, "/data", [])).toContain("--force-prefers-no-reduced-motion");
   // Chrome itself refuses a certificate that is in no public log.
   const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
     + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none";

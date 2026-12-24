@@ -1555,7 +1555,8 @@ export class Launcher {
     const screen = this.pageScreen(profile);
     const timezone = canonicalTimezone(profile.timezone);
     const fingerprintProfile = timezone !== screen.timezone ? { ...screen, timezone } : screen;
-    const window = launchWindow(screen, profile.platformOs || platformFromUA(profile.ua) || hostPersonaOs(this.hostPlatform), this.displayAvail(profile));
+    const system = profile.platformOs || platformFromUA(profile.ua) || hostPersonaOs(this.hostPlatform);
+    const window = launchWindow(screen, system, this.displayAvail(profile));
     const args = [
       `--remote-debugging-port=${port}`,
       `--remote-debugging-address=127.0.0.1`,
@@ -1693,6 +1694,8 @@ export class Launcher {
       // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
       // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
       if (softwareHost) features.push("AllowSwiftShaderFallback");
+      // A Mac's scroll bars lie over the page and take no room; those of Windows and Linux are 15 px wide.
+      if (this.hostPlatform === "darwin" && system !== "macos") features.push("OverlayScrollbar");
       for (const arg of forwardedArgs) if (arg.startsWith(disableFeatures)) features.push(arg.slice(disableFeatures.length));
       args.push(`${disableFeatures}${features.join(",")}`);
       // A Google web login also signs Chromium 155 itself in (Dice). The build has no OAuth client,
@@ -1700,6 +1703,8 @@ export class Launcher {
       // calls accounts.google.com/Logout?source=ChromiumAccountReconcilorDice: Google ends the web
       // session and every Google cookie is gone. Keep browser sign-in off so web logins stay web-only.
       args.push("--allow-browser-signin=false");
+      // A Windows server has its animations off, so every profile there told pages that it wants less motion.
+      args.push("--force-prefers-no-reduced-motion");
     }
     args.push(...this.baseArgs, ...forwardedArgs.filter((arg) => !profile.chromiumRuntime || !arg.startsWith(disableFeatures)));
     return args;

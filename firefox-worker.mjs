@@ -178,13 +178,18 @@ const NETWORK_DETAIL_OFF = { "juggler.networkDetail": false };
 
 export function firefoxLaunchOptions(input) {
   // A stored graphics identity must show on every computer, also where the browser would turn WebGL off.
-  const graphics = input.config?.["webGl:vendor"] ? { "webgl.force-enabled": true } : {};
+  const everywhere = {
+    ...NETWORK_DETAIL_OFF,
+    ...(input.config?.["webGl:vendor"] ? { "webgl.force-enabled": true } : {}),
+    // A Windows server has its animations off, so every profile there told pages that it wants less motion.
+    "ui.prefersReducedMotion": 0,
+  };
   return {
     executablePath: input.executablePath,
     viewport: null,
-    // Pages see the computer's colour scheme, motion, contrast and forced colours, as in stock
-    // Firefox. Playwright otherwise emulates light, no-preference and none in every page; null
-    // ("no-override") leaves them to the system, as upstream Camoufox's STOCK_MEDIA_DEFAULTS do.
+    // Pages see the computer's colour scheme, contrast and forced colours, as in stock Firefox.
+    // Playwright otherwise emulates light, no-preference and none in every page; null ("no-override")
+    // leaves them to the system, as upstream Camoufox's STOCK_MEDIA_DEFAULTS do.
     colorScheme: null,
     reducedMotion: null,
     forcedColors: null,
@@ -201,12 +206,11 @@ export function firefoxLaunchOptions(input) {
         // When the proxy fails, Firefox's own update, Widevine and OpenH264 requests fail too, instead
         // of going around it. Only Firefox's own requests can go around a proxy; a page's never do.
         "network.proxy.failover_direct": false,
-        ...NETWORK_DETAIL_OFF,
-        ...graphics,
+        ...everywhere,
       },
     } : {
       // No proxy: keep WebRTC on the default route so a system VPN's IP is used, not the real NIC.
-      firefoxUserPrefs: { "media.peerconnection.ice.default_address_only": true, ...NETWORK_DETAIL_OFF, ...graphics },
+      firefoxUserPrefs: { "media.peerconnection.ice.default_address_only": true, ...everywhere },
     }),
     ...(input.headless === undefined ? {} : { headless: input.headless }),
     ...(input.args ? { args: input.args } : {}),
