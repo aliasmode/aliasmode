@@ -53,6 +53,13 @@ function run(argv) {
     case "type": typeText(rest.join(" ")); return "";
     case "key": rest.forEach(press); return "";
     case "click": clickAt(Number(rest[0]), Number(rest[1])); return "";
+    case "seq": { const M = { cmd: [55, 1 << 20], rcmd: [54, 1 << 20], shift: [56, 1 << 17], alt: [58, 1 << 19], control: [59, 1 << 18], caps: [0, 1 << 16] };
+      const send = (code, down, flags) => { const e = $.CGEventCreateKeyboardEvent(null, code, down); $.CGEventSetFlags(e, flags); $.CGEventPost($.kCGHIDEventTap, e); pause(0.06); };
+      for (const combo of rest) { const parts = combo.split("+"), code = Number(parts.pop()); let flags = 0;
+        for (const m of parts) { flags |= M[m][1]; if (M[m][0]) send(M[m][0], true, flags); }
+        send(code, true, flags); send(code, false, flags);
+        for (const m of parts.reverse()) { flags &= ~M[m][1]; if (M[m][0]) send(M[m][0], false, flags); } pause(0.3); }
+      return ""; }
     case "accelclick": { const [x, y] = rest.map(Number); mouse($.kCGEventMouseMoved, x, y); pause(0.2); const cmd = (d) => { const e = $.CGEventCreateKeyboardEvent(null, 55, d); $.CGEventPost($.kCGHIDEventTap, e); pause(0.1); }; cmd(true); for (const t of [$.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) { const e = $.CGEventCreateMouseEvent(null, t, { x, y }, $.kCGMouseButtonLeft); $.CGEventSetFlags(e, 1 << 20); $.CGEventPost($.kCGHIDEventTap, e); pause(0.1); } cmd(false); return ""; }
     case "geometry": { const g = geometry(); return `${g.x} ${g.y} ${g.width} ${g.height}`; }
     case "copytext": {

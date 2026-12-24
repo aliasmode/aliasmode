@@ -21,7 +21,8 @@ public static class GatesInput {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   static void Send(INPUT i) { SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT))); System.Threading.Thread.Sleep(25); }
-  public static void Key(ushort vk, bool up) { var i = new INPUT { type = 1 }; i.ki.vk = vk; i.ki.flags = up ? 2u : 0u; Send(i); }
+  public static void Key(ushort vk, bool up) { var i = new INPUT { type = 1 }; i.ki.vk = vk; i.ki.scan = (ushort)MapVirtualKey(vk, 0); i.ki.flags = up ? 2u : 0u; Send(i); }
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
   public static void Char(char c) {
     foreach (var up in new[] { false, true }) { var i = new INPUT { type = 1 }; i.ki.scan = c; i.ki.flags = 4u | (up ? 2u : 0u); Send(i); }
   }
@@ -30,7 +31,7 @@ public static class GatesInput {
   }
 }
 '@
-$VK = @{ ctrl = 0x11; control = 0x11; shift = 0x10; alt = 0x12; Return = 0x0D; enter = 0x0D; Tab = 0x09; space = 0x20; Escape = 0x1B; BackSpace = 0x08; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27 }
+$VK = @{ slash = 0xBF; caps = 0x14; lctrl = 0xA2; rctrl = 0xA3; lshift = 0xA0; lalt = 0xA4; ctrl = 0x11; control = 0x11; shift = 0x10; alt = 0x12; Return = 0x0D; enter = 0x0D; Tab = 0x09; space = 0x20; Escape = 0x1B; BackSpace = 0x08; Up = 0x26; Down = 0x28; Left = 0x25; Right = 0x27 }
 function Press([string]$combo) {
   $codes = foreach ($part in $combo -split '\+') {
     if ($VK.ContainsKey($part)) { [uint16]$VK[$part] } elseif ($part.Length -eq 1) { [uint16][char]$part.ToUpper() } else { throw "unknown key $part" }
