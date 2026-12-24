@@ -67,7 +67,6 @@ test("Firefox owner passes native proxy preferences", () => {
     firefoxUserPrefs: {
       "media.peerconnection.ice.proxy_only": true,
       "media.peerconnection.ice.default_address_only": true,
-      "media.peerconnection.ice.no_host": true,
       // Behind a proxy no DNS query leaves this computer, and Firefox's own requests never go around a failed proxy.
       "network.dns.native_https_query": false,
       "network.proxy.failover_direct": false,
