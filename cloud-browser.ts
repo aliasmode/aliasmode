@@ -60,6 +60,8 @@ export interface CloudBrowserOpenResult {
   error?: string;
   /** The profile was closed while it was opening. */
   cancelled?: true;
+  /** Saved tabs came back. */
+  restoredTabs?: boolean;
   warning?: string;
 }
 
@@ -1149,6 +1151,7 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
         ok: true,
         ws: restoredLaunch.ws,
         port: restoredLaunch.debugPort,
+        ...(launched.nativeSessionRestored || savedTabs.length > 0 ? { restoredTabs: true } : {}),
         ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
       };
     } catch (error) {

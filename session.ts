@@ -219,6 +219,9 @@ function canonicalWebOrigin(value: string): string | null {
 // the storage captures and restores here do. The Web Store keeps no login, so its storage is skipped.
 const WEB_STORE_ORIGINS = new Set(["https://chromewebstore.google.com", "https://chrome.google.com"]);
 
+/** The IP check page AliasMode opened (ip-check.ts). It is never one of the profile's saved tabs. */
+export const isIpCheckUrl = (url: string): boolean => /^https:\/\/ipscore\.gg\/.*#am=1(&|$)/.test(url);
+
 /** Canonical user-visible web page URL, excluding AliasMode's temporary/internal pages. */
 export function canonicalUserPageUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -231,6 +234,7 @@ export function canonicalUserPageUrl(value: unknown): string | null {
     if (parsed.hostname === "127.0.0.1"
       && parsed.pathname === "/card"
       && parsed.searchParams.has("id")) return null;
+    if (isIpCheckUrl(parsed.href)) return null;
     return parsed.href;
   } catch {
     return null;

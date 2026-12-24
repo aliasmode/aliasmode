@@ -37,6 +37,7 @@ import { checkProxy as runProxyCheck, type ProxyCheckResult } from "./proxy-chec
 import { handleProxyToolsRequest } from "./proxy-tools.ts";
 import { handleProxyMarkRequest } from "./proxy-marks.ts";
 import { proxyHealth, proxyId } from "./proxy-pool.ts";
+import { ipCheckAfterOpen, openIpCheck, type IpCheckOpener, type OpenedTabs } from "./ip-check.ts";
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
@@ -658,6 +659,8 @@ export interface UiRuntimeOptions {
   servicesFetch?: typeof fetch;
   /** Sets cookies in an open browser. Defaults to Playwright's addCookies. */
   setCookies?: (ws: string, cookies: CookieRecord[]) => Promise<void>;
+  /** Opens the IP check page in an open browser. Defaults to a new tab (ip-check.ts). */
+  openIpCheck?: IpCheckOpener;
   /** Mode whose runtimes were wired when this process started. */
   runtimeMode?: "unconfigured" | "local" | "cloud";
 }
@@ -1111,6 +1114,16 @@ export async function handleUiRequest(
     if (typeof body.hidden !== "boolean") return noStoreJson({ ok: false, error: "hidden must be true or false" }, 400);
     const config = options.appConfig.write({ ...options.appConfig.read(), servicesHidden: body.hidden });
     return noStoreJson({ ok: true, hidden: config.servicesHidden === true });
+  }
+
+  if (pathname === "/ui/api/ip-check" && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    if (!options.appConfig) return noStoreJson({ ok: false, error: "app configuration is unavailable" }, 503);
+    const body = (await req.json().catch(() => ({}))) as { off?: unknown };
+    if (typeof body.off !== "boolean") return noStoreJson({ ok: false, error: "off must be true or false" }, 400);
+    const config = options.appConfig.write({ ...options.appConfig.read(), ipCheckOff: body.off });
+    return noStoreJson({ ok: true, off: config.ipCheckOff === true });
   }
 
   if (pathname === "/ui/api/cloud-events" && req.method === "GET") {
@@ -2969,11 +2982,21 @@ export async function handleUiRequest(
   const action = pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/(open|close|clear-cache)$/);
   if (action && req.method === "POST") {
     const id = decodeURIComponent(action[1]!);
+    // Only for a person who opens a profile here: opens through the API and by agents do not come
+    // through this route. The open does not wait for the page, and a failed page changes nothing.
+    const showIpCheck = (opened: OpenedTabs) => {
+      if (!opened.ws || !options.appConfig || options.appConfig.read().ipCheckOff || store.getLaunch(id)?.headless) return;
+      const check = ipCheckAfterOpen(store, id, opened, readShellLanguage(options.paths));
+      if (check) void (options.openIpCheck ?? openIpCheck)(opened.ws, check).catch(() => {});
+    };
     if (options.cloudBrowser) {
       try {
         if (action[2] === "open") {
           const result = await options.cloudBrowser.open(id);
-          if (result.ok) options.scripts?.scheduler?.enqueueOpen(id);
+          if (result.ok) {
+            options.scripts?.scheduler?.enqueueOpen(id);
+            showIpCheck(result);
+          }
           return result.ok
             ? openResponse(store.getProfile(id), result)
             : Response.json({ ok: false, error: result.error ?? "open failed", ...(result.cancelled ? { cancelled: true } : {}) }, { status: result.cancelled ? 409 : 500 });
@@ -2996,6 +3019,7 @@ export async function handleUiRequest(
           const r = await remote.open(id, [], force);
           if (r.ok) {
             options.scripts?.scheduler?.enqueueOpen(id);
+            showIpCheck(r);
             return openResponse(profile, r);
           }
           return Response.json(
@@ -3019,6 +3043,7 @@ export async function handleUiRequest(
       if (action[2] === "open") {
         const r = await launcher.start(id);
         options.scripts?.scheduler?.enqueueOpen(id);
+        showIpCheck(r);
         return openResponse(profile, r);
       }
       if (action[2] === "close") {

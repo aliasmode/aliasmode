@@ -2471,6 +2471,31 @@ test("Firefox opens a page beside the open tabs and shows it, leaving them untou
   expect(front).toBe("tab1");
 });
 
+test("Firefox opens the IP check beside the open tabs and closes the old one", async () => {
+  const closed: string[] = [];
+  const visits: string[] = [];
+  let resolveTab: ((page: unknown) => void) | undefined;
+  const makePage = (name: string, url: string) => ({
+    url: () => url,
+    async goto(target: string) { visits.push(`${name} ${target}`); },
+    async evaluate() { resolveTab?.(makePage("tab", "about:blank")); },
+    async bringToFront() {},
+    async close() { closed.push(name); },
+  });
+  const open = [makePage("old", "https://ipscore.gg/#am=1"), makePage("user", "https://example.org/")];
+  const context = {
+    pages: () => open,
+    async newPage(): Promise<unknown> { throw new Error("a new page is a new window"); },
+    waitForEvent: () => new Promise((resolve) => { resolveTab = resolve; }),
+  };
+  await operatePersistentContext({}, context, "ip-check", { url: "https://ipscore.gg/#am=1" });
+  expect(visits).toEqual(["tab https://ipscore.gg/#am=1"]);
+  expect(closed).toEqual(["old"]);
+  open.pop();
+  await operatePersistentContext({}, context, "ip-check", { url: null });
+  expect(closed).toEqual(["old"]);
+});
+
 test("Firefox restore waits for a slow first window while many browsers start at once", async () => {
   let currentUrl = "about:blank";
   const waits: number[] = [];

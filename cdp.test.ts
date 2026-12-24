@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { openChromiumPages, withCdpPage } from "./cdp.ts";
+import { openChromiumIpCheck, openChromiumPages, withCdpPage } from "./cdp.ts";
 import { replaceStuckNewTabs } from "./playwright-worker.mjs";
 
 function stalledBrowser() {
@@ -428,4 +428,21 @@ test("raw CDP loads every page and then reports the first failed one", async () 
   } finally {
     browser.stop();
   }
+});
+
+test("the IP check opens in its own tab, replaces the old one, and yields to restored tabs", async () => {
+  const page = "https://ipscore.gg/#am=1";
+  const run = async (pages: Parameters<typeof fakeChromium>[0], url: string | null, unlessRestored = false) => {
+    const browser = fakeChromium(pages);
+    try {
+      await openChromiumIpCheck(browser.endpoint, url, unlessRestored, 200);
+      return browser.calls.filter((call) => !call.startsWith("Target.getTargets"));
+    } finally { browser.stop(); }
+  };
+  const user = { targetId: "user", url: "https://x.com/home" }, old = { targetId: "old", url: "https://ipscore.gg/zh/#am=1" };
+  expect(await run([user, old], page)).toEqual([`Target.createTarget ${page}`, "Target.closeTarget old"]);
+  expect(await run([user, old], page, true)).toEqual(["Target.closeTarget old"]);
+  expect(await run([user, old], null)).toEqual(["Target.closeTarget old"]);
+  expect(await run([old], null)).toEqual([]);
+  expect(await run([{ targetId: "blank", url: "chrome://newtab/" }], page, true)).toEqual([`Target.createTarget ${page}`]);
 });
