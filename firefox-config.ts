@@ -510,12 +510,16 @@ const MACOS_HIDDEN_FONTS = new Set([
 ]);
 
 /**
- * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, and
- * the styles of Sitka, which Windows 10 names as families of their own. The font pack's Sitka is Windows 11's,
- * one variable font with the family Sitka Text, and a listed font that never loads is a tell.
+ * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, the
+ * styles of Sitka, which Windows 10 names as families of their own, and two of Segoe UI Variable, which Windows
+ * Server 2025 has. The font pack's Sitka is Windows 11's, one variable font with the family Sitka Text, and a
+ * listed font that never loads is a tell.
  */
 const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
-  windows: ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner", ...WINDOWS_11_FONTS],
+  windows: [
+    "Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner",
+    "Segoe UI Variable Display", "Segoe UI Variable Small", ...WINDOWS_11_FONTS,
+  ],
   macos: ["PingFang MO", ...MACOS_15_FONTS],
 };
 
@@ -792,11 +796,7 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
-<<<<<<< HEAD
- * generic and emoji fonts, the monospace size and Thai minimum size, overlay scrollbars that take no
-=======
  * generic and emoji fonts, the tabs in the title bar, the monospace size and Thai minimum size, overlay scrollbars that take no
->>>>>>> 01e968e259d536030aeeab59580bda826dccb3c3
  * room in the page, the doubled wheel step (not on macOS), the system colours, what Firefox is built
  * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
  * come from Firefox's own code (fdlibm), as there.

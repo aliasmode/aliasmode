@@ -3,14 +3,14 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1 }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51574476644" }
 jobs:
   look:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, runner: macos-15, build: macos-arm64, run: "51556725092" }
+          - { os: linux, runner: ubuntu-latest, build: linux-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -e; T=${RUNNER_TEMP//\\//}; V=$FIREFOX_VERSION; B=https://ftp.mozilla.org/pub/firefox/releases/$V
-          gh run download "${{ matrix.run }}" -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-${{ matrix.build }}" -D "$T/ffb"
+          gh run download "$FIREFOX_RUN" -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-${{ matrix.build }}" -D "$T/ffb"
           zip=$(ls "$T"/ffb/*.zip | head -1); mkdir -p "$T/ffx" "$T/stock"
           case "$RUNNER_OS" in
             Windows) 7z x "$zip" "-o$T/ffx" -y | tail -1; ours=$(find "$T/ffx" -name aliasmode.exe | head -1)
