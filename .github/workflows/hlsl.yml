@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/hlsl] } }
 permissions: { contents: read }
 jobs:
   text:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
@@ -18,11 +18,13 @@ jobs:
           curl -sSf -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/$P/chrome-$P.zip"; mkdir -p "$T/c"; if [ "$RUNNER_OS" = Windows ]; then 7z x -y -o"$(cygpath -w "$T/c")" "$(cygpath -w "$T/c.zip")" > /dev/null; else ditto -x -k "$T/c.zip" "$T/c"; fi
           C=$T/c/$X
           one() { n=$1; shift; PROBE=./hlsl.js node scripts/osp/p.mjs "$@" > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 80); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -l "out/$n.json"; head -c 300 "out/$n.err"; }
-          one stock159 "$S" --use-mock-keychain
-          one cft160 "$C" --use-mock-keychain
+          W="--use-angle=d3d11-warp --ignore-gpu-blocklist"
+          one cft160 "$C" $W
+          one cft160-plain "$C" --ignore-gpu-blocklist
+          one cft160-soft "$C" --enable-unsafe-swiftshader --use-angle=d3d11
           if [ "$RUNNER_OS" = Windows ]; then
-            one cft160-nvidia "$C" --enable-angle-features=skipVSConstantRegisterZero,getDimensionsIgnoresBaseLevel
-            one cft160-intel "$C" --enable-angle-features=preAddTexelFetchOffsets
+            one cft160-nvidia "$C" $W --enable-angle-features=skipVSConstantRegisterZero,getDimensionsIgnoresBaseLevel
+            one cft160-intel "$C" $W --enable-angle-features=preAddTexelFetchOffsets
           fi
       - uses: actions/upload-artifact@v4
         if: always()
