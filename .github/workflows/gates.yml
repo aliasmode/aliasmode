@@ -200,6 +200,15 @@ jobs:
           7z x (Get-ChildItem "$env:RUNNER_TEMP\ffb\*.zip")[0].FullName "-o$env:RUNNER_TEMP\ffx" -y | Select-Object -Last 1
           $exe = (Get-ChildItem "$env:RUNNER_TEMP\ffx" -Recurse -Filter aliasmode.exe)[0].FullName.Replace("\", "/")
           "FF_UNDER_TEST=$exe" >> $env:GITHUB_ENV
+      - name: The Firefox build under test (macOS)
+        if: runner.os == 'macOS' && contains(needs.spec.outputs.engine_build, 'firefox:run')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          a=arm64; [ "$(uname -m)" = x86_64 ] && a=x86_64
+          gh run download 51467585674 -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-macos-$a" -D "$RUNNER_TEMP/ffb"
+          mkdir -p "$RUNNER_TEMP/ffx"; ditto -x -k "$(ls "$RUNNER_TEMP"/ffb/*.zip | head -1)" "$RUNNER_TEMP/ffx"
+          exe=$(find "$RUNNER_TEMP/ffx" -path '*Contents/MacOS/aliasmode' | head -1); test -x "$exe"
+          echo "FF_UNDER_TEST=$exe" >> "$GITHUB_ENV"
       - name: Gates
         shell: bash
         # Hosted Windows runners were lost after about 2 h 20 min of Gate C (2026-11-28, three times). Stopping the
