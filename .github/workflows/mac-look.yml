@@ -26,6 +26,8 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
       - run: |
           [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"; N="${{ matrix.runner }}"; X=""; [ "$(uname -s)" = Linux ] && X="xvfb-run -a"
-          one() { PROBE=./fonts3.js $X node scripts/osp/p.mjs "${@:2}" > "$RUNNER_TEMP/o-$1.json" 2> "$RUNNER_TEMP/e-$1.txt" || tail -c 400 "$RUNNER_TEMP/e-$1.txt"; node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));const s=JSON.stringify({who:process.argv[2],...d.light});for(let i=0;i<s.length;i+=30000)console.log("OSP "+JSON.stringify({w:process.argv[2],i:i/30000,p:s.slice(i,i+30000)}))' "$RUNNER_TEMP/o-$1.json" "$N $1" || true; }
+          one() { PROBE=./fonts4.js $X node scripts/osp/p.mjs "${@:2}" > "$RUNNER_TEMP/o-$1.json" 2> "$RUNNER_TEMP/e-$1.txt" || tail -c 400 "$RUNNER_TEMP/e-$1.txt"; node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));const s=JSON.stringify({who:process.argv[2],...d.light});for(let i=0;i<s.length;i+=30000)console.log("OSP "+JSON.stringify({w:process.argv[2],i:i/30000,p:s.slice(i,i+30000)}))' "$RUNNER_TEMP/o-$1.json" "$N $1" || true; }
           one stock "$ST"
           one ours "$CR" --fingerprint=7919 --fingerprint-platform=windows
+          one mac "$CR" --fingerprint=7919 --fingerprint-platform=macos
+          one linux "$CR" --fingerprint=7919 --fingerprint-platform=linux
