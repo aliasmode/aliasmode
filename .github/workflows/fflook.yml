@@ -3,19 +3,19 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1 }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51583385435" }
 jobs:
   look:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, runner: macos-15, build: macos-arm64, run: "51596144709" }
+          - { os: windows, runner: windows-latest, build: windows-x86_64 }
+          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
       GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
-      FIREFOX_RUN: ${{ matrix.run }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -63,18 +63,13 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { LOOKS: "", PROBES: "look,probe,math,names,fonts,fonts3,fonts4" }
+        env: { PROBES: "ink,txt" }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
-          for who in ${LOOKS-stock windows macos}; do
+          for who in stock windows macos; do
             exe=$OURS; [ $who = stock ] && exe=$STOCK
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
             tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
-          done
-          for who in stock windows windows:b macos macos:b; do
-            exe=$OURS; [ $who = stock ] && exe=$STOCK
-            PROBES=gpu "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-gpu-${who/:/}.json" "$exe" $who > "look/${{ matrix.os }}-gpu-${who/:/}.log" 2>&1 || echo "$who: $?"
-            tail -c 200 "look/${{ matrix.os }}-gpu-${who/:/}.log" | cut -c1-200
           done
         timeout-minutes: 30
       - if: always()
