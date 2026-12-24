@@ -1,0 +1,21 @@
+name: fonts of a Mac 2
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  data2:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; mkdir -p out; swiftc -O scripts/osp/macfonts2.swift -o macfonts2
+          (time ./macfonts2 all scripts/osp/macfamilies.json scripts/osp/macnames.json out/all.json) > out/all.log 2>&1 &
+          for l in ja ko zh-Hans zh-Hant zh-Hant-HK ar ur fa he hi th ru; do
+            defaults write -g AppleLanguages -array "$l" en; sleep 1; ./macfonts2 runs "out/runs-$l.json" > "out/runs-$l.log" 2>&1 & sleep 4
+            while [ "$(jobs -r | wc -l)" -ge 4 ]; do sleep 1; done
+          done
+          wait; tail -4 out/*.log; gzip -9 out/*.json; ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macdata2-${{ matrix.os }}", path: out }
