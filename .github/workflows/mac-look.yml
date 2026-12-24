@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read, actions: read }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { runner: [windows-latest, windows-2022, windows-11-arm] } }
+    strategy: { fail-fast: false, matrix: { runner: [windows-latest, windows-11-arm, ubuntu-latest, macos-15, macos-15-intel] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults: { run: { shell: bash } }
@@ -24,16 +24,8 @@ jobs:
               echo "CR=$(find "$T/cx" -name chrome.exe | head -1)" >> "$GITHUB_ENV"; echo "ST=C:/Program Files/Google/Chrome/Application/chrome.exe" >> "$GITHUB_ENV";;
           esac
         env: { GH_TOKEN: "${{ github.token }}" }
-      - name: Machine
-        shell: pwsh
-        run: |
-          (Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).BuildNumber + '.' + (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
-          Get-ChildItem "C:/Program Files/Google/Chrome/Application", "C:/Program Files (x86)/Google/Chrome/Application" -ErrorAction SilentlyContinue | ForEach-Object Name
-          'FILES ' + ((Get-ChildItem C:\Windows\Fonts -File | ForEach-Object { $_.Name + ':' + $_.Length }) -join ' ')
       - run: |
-          [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"; who="$(uname -s | cut -c1-20)-$RUNNER_ARCH-$(basename "$RUNNER_TEMP")"; N="${{ matrix.runner }}"
-          one() { PROBE=./fonts2.js node scripts/osp/p.mjs "${@:2}" > "$RUNNER_TEMP/o-$1.json" 2> "$RUNNER_TEMP/e-$1.txt" || tail -c 400 "$RUNNER_TEMP/e-$1.txt"; node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));const s=JSON.stringify({who:process.argv[2],...d.light});for(let i=0;i<s.length;i+=30000)console.log("OSP "+JSON.stringify({w:process.argv[2],i:i/30000,p:s.slice(i,i+30000)}))' "$RUNNER_TEMP/o-$1.json" "$N $1" || true; }
-          fb() { PART=$2 WHO="$N $1 fb-$2" node scripts/osp/fallback.mjs "${@:3}" 2> "$RUNNER_TEMP/f-$1-$2.txt" || true; echo "$1 $2 $(tail -2 "$RUNNER_TEMP/f-$1-$2.txt" | tr '\n' ' ')"; }
+          [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"; N="${{ matrix.runner }}"; X=""; [ "$(uname -s)" = Linux ] && X="xvfb-run -a"
+          one() { PROBE=./fonts3.js $X node scripts/osp/p.mjs "${@:2}" > "$RUNNER_TEMP/o-$1.json" 2> "$RUNNER_TEMP/e-$1.txt" || tail -c 400 "$RUNNER_TEMP/e-$1.txt"; node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));const s=JSON.stringify({who:process.argv[2],...d.light});for(let i=0;i<s.length;i+=30000)console.log("OSP "+JSON.stringify({w:process.argv[2],i:i/30000,p:s.slice(i,i+30000)}))' "$RUNNER_TEMP/o-$1.json" "$N $1" || true; }
           one stock "$ST"
-          fb stock a "$ST" > "$RUNNER_TEMP/1.txt" & fb stock b "$ST" > "$RUNNER_TEMP/2.txt" & fb stock c "$ST" > "$RUNNER_TEMP/3.txt" & wait; cat "$RUNNER_TEMP"/[123].txt
-          if [ "$RUNNER_ARCH" = X64 ]; then O="--fingerprint=7919 --fingerprint-platform=windows"; one ours "$CR" $O; fb ours a "$CR" $O > "$RUNNER_TEMP/4.txt" & fb ours c "$CR" $O > "$RUNNER_TEMP/5.txt" & wait; cat "$RUNNER_TEMP"/[45].txt; fi
+          one ours "$CR" --fingerprint=7919 --fingerprint-platform=windows
