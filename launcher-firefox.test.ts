@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -18,7 +18,7 @@ import { Launcher, BrowserLaunchError, decodeMozLz4, type HostProcessSnapshot, t
 import { FirefoxOwnerError } from "./firefox-runtime.ts";
 import { profileGeolocation } from "./geoip.ts";
 import { ProfileStore } from "./store.ts";
-import type { Profile } from "./types.ts";
+import type { LaunchInfo, Profile } from "./types.ts";
 
 const cleanup: Array<() => void> = [];
 const LABEL = "Firefox profile · #1";
@@ -1022,6 +1022,35 @@ test("a Firefox launch has the engine answer the app's own loopback ports as clo
   // Only for this launch: the saved profile never holds it.
   expect(proxied.store.getProfile(proxied.profile.id)!.firefox!.config).not.toHaveProperty("aliasmode:closedLoopbackPorts");
   await proxied.launcher.stop(proxied.profile.id);
+});
+
+test("a clean-up while Firefox still starts leaves its launch and its proxy relay alone", async () => {
+  const f = fixture();
+  f.store.upsertProfile({ ...f.profile, proxy: { type: "http", host: "proxy.example", port: "8080", user: "name", pass: "secret" } });
+  const runtime = f.options.firefoxRuntime!;
+  let during: LaunchInfo | null = null;
+  const launcher: Launcher = new Launcher({
+    ...f.options,
+    firefoxRuntime: {
+      ...runtime,
+      start: async (args, hooks) => {
+        // A slow computer: the browser is not in the process list yet when the dashboard looks.
+        setSystemTime(Date.now() + 10_000);
+        try {
+          expect(await launcher.reconcileOrphans()).toEqual({ cleared: 0 });
+          during = f.store.getLaunch(f.profile.id);
+          expect(await launcher.reconcileOrphan(f.profile.id, during!)).toBe("alive");
+        } finally { setSystemTime(); }
+        return runtime.start(args, hooks);
+      },
+    },
+  });
+  await launcher.start(f.profile.id);
+  expect(during!.relayPort).toBeGreaterThan(0);
+  expect(f.store.getLaunch(f.profile.id)!.relayPort).toBe(during!.relayPort);
+  const relay = await Bun.connect({ hostname: "127.0.0.1", port: during!.relayPort!, socket: { data() {} } });
+  relay.end();
+  await launcher.stop(f.profile.id);
 });
 
 test("a Local Firefox on macOS stops after its last window closes, and a window that comes back keeps it", async () => {
