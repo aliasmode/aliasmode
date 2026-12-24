@@ -22,9 +22,13 @@ jobs:
           ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           one() { s=$(date +%s); PROBE=./first.js node scripts/osp/p.mjs "${@:2}" > "$RUNNER_TEMP/o-$1.json" 2> "$RUNNER_TEMP/e-$1.txt" & p=$!; for i in $(seq 90); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$1 no answer"; echo "$1 took $(( $(date +%s) - s )) s"; tail -c 400 "$RUNNER_TEMP/e-$1.txt"
             node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));const s=JSON.stringify({who:process.argv[2],...d.light});for(let i=0;i<s.length;i+=30000)console.log("OSP "+JSON.stringify({w:process.argv[2],i:i/30000,p:s.slice(i,i+30000)}))' "$RUNNER_TEMP/o-$1.json" "$1" || true; }
+          export SHOWLOG=1
+          one new "$E_b" --enable-logging=stderr --fingerprint=7919 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0
+          tail -c 6000 "$RUNNER_TEMP/e-new.txt" | cut -c1-400; screencapture -x "$RUNNER_TEMP/s.png" || true
+          one plain "$E_b" --enable-logging=stderr
+          tail -c 3000 "$RUNNER_TEMP/e-plain.txt" | cut -c1-400
           one stock "$ST"
-          one stock2 "$ST"
           one old "$E_a" --fingerprint=7919 --fingerprint-platform=macos --fingerprint-noise=2
-          one new "$E_b" --fingerprint=7919 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0
           one new2 "$E_b" --fingerprint=7919 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0
+          tail -c 3000 "$RUNNER_TEMP/e-new2.txt" | cut -c1-400
           ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
