@@ -240,6 +240,11 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
     "font.name-list.monospace.x-tamil": "Menlo, InaiMathi", "font.name-list.serif.x-geor": "", "font.default.x-devanagari": "serif",
   });
+  // Windows gives letters coloured edges, macOS none; the text of the other profiles is drawn as this computer draws it.
+  const colouredEdges = "gfx.font_rendering.cleartype_params.cleartype_level";
+  expect(macOnWindows).toHaveProperty([colouredEdges], 0);
+  for (const prefs of [onLinux, windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
+    expect(prefs).not.toHaveProperty([colouredEdges]);
   expect(macOnWindows).toMatchObject({
     "ui.highlight": "rgba(103, 176, 255, 0.498)", "ui.highlight.dark": "#3f638b", "ui.accentcolor": "#007aff", "ui.-moz-dialog": "#ececec",
   });

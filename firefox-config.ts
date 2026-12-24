@@ -816,6 +816,8 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   }
   // Core Text calls Impact a bold font and macOS does not make it bolder; Windows does.
   if (os === "windows" && host === "macos") prefs["font.weight-override.Impact"] = 400;
+  // macOS gives letters no coloured edges, Windows does on an opaque canvas. On Linux fontconfig says it (personaText in real-variation.ts).
+  if (os === "macos" && host === "windows") prefs["gfx.font_rendering.cleartype_params.cleartype_level"] = 0;
   // Windows and macOS have the tabs in the title bar; a Linux desktop can put a title bar of its own above them.
   if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
