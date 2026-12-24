@@ -31,22 +31,23 @@ export interface FirefoxFontPack {
 // macOS revision 2 adds Apple's Hiragino faces and a cmap that Firefox off macOS reads for Geneva, Apple
 // Symbols, Big Caslon and STHeiti, so every family a macOS profile lists draws on Windows and Linux.
 // Windows revision 3 holds the fonts of Windows 11 25H2 (26200.10251). The earlier one was an older
-// Windows' and had no Cascadia Code, Cascadia Mono, Sans Serif Collection or SimSun-ExtG.
+// Windows' and had no Cascadia Code, Cascadia Mono, Sans Serif Collection or SimSun-ExtG. The Windows and
+// the Linux pack also hold Firefox's own emoji font, which Firefox for macOS does not come with.
 const FONT_PACK_RELEASE = "aliasmode-runtime-159.0-beta.43-r2";
 
 export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> = {
+  // TODO-PIN-160: windows-3 and linux-3 are published with the next engine release; name that release's tag here.
   windows: {
-    // TODO-PIN-160: published with the next engine release; name that release's tag here.
-    os: "windows", asset: "aliasmode-fonts-windows-3.zip", release: "aliasmode-runtime-159.0-beta.43-r4", size: 202268920, files: 145,
-    sha256: "0339ad17ff05f1a8ac026926714ab9215275af807bbc88ce26bea4f10faaadda",
+    os: "windows", asset: "aliasmode-fonts-windows-3.zip", release: "aliasmode-runtime-159.0-beta.43-r4", size: 202999253, files: 146,
+    sha256: "c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92",
   },
   macos: {
     os: "macos", asset: "aliasmode-fonts-macos-2.zip", size: 419614561, files: 367,
     sha256: "fc4de0170568abf66d2a3f31ea42ea35d3ded632775ae15aecc44e3c731aa89f",
   },
   linux: {
-    os: "linux", asset: "aliasmode-fonts-linux-2.zip", size: 29123241, files: 143,
-    sha256: "09caec637ecba08ad267955db9903b0635d7c799b0c5a9157e274b6b812e1a62",
+    os: "linux", asset: "aliasmode-fonts-linux-3.zip", release: "aliasmode-runtime-159.0-beta.43-r4", size: 29853574, files: 144,
+    sha256: "3e09889741999c753db6307be57f49d12f0fe6fe1fb8a2d0520292d1d3c82ce3",
   },
 };
 

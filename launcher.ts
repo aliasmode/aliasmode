@@ -1169,16 +1169,16 @@ export class Launcher {
   }
 
   /**
-   * The font pack this profile needs on this computer, if any. AliasMode Chromium on Linux reads
-   * fonts through fontconfig, so a Windows or Mac profile there gets the pack Firefox uses.
+   * The font pack this profile needs on this computer, if any. AliasMode Chromium uses the packs of
+   * Firefox: a Windows profile on Linux and macOS, and a Mac profile on Linux.
    */
   private fontPack(profile: Profile): FirefoxFontPack | undefined {
     if (profile.engine === "firefox") {
       return profile.firefox ? firefoxFontPackFor(firefoxPersonaOs(profile), this.hostPlatform) : undefined;
     }
+    if (!profile.chromiumRuntime || !supportsChromium155Host(this.hostPlatform, this.hostArch)) return undefined;
     const persona = profile.platformOs || platformFromUA(profile.ua);
-    return this.hostPlatform === "linux" && supportsChromium155Host(this.hostPlatform, this.hostArch) && profile.chromiumRuntime
-      && (persona === "windows" || persona === "macos") ? FIREFOX_FONT_PACKS[persona] : undefined;
+    return persona === "windows" && this.hostPlatform !== "win32" || persona === "macos" && this.hostPlatform === "linux" ? FIREFOX_FONT_PACKS[persona] : undefined;
   }
 
   /**
@@ -1546,6 +1546,7 @@ export class Launcher {
     keepAlive = false,
     geolocation?: ProfileGeolocation,
     softwareHost = false,
+    windowsFonts?: string,
   ): string[] {
     const { chromeArgs } = splitLaunchUrls(launchArgs);
     const forwardedArgs = validateForwardedLaunchArgs(chromeArgs);
@@ -1586,6 +1587,8 @@ export class Launcher {
       ...chromiumMediaArgs(profile),
       ...chromiumGpuCatalogueArgs(profile),
       ...chromiumOsReleaseArgs(profile),
+      // A Windows profile on another system: the font files of Windows, which the engine shows as Windows does.
+      ...(windowsFonts ? [`--aliasmode-windows-fonts=${windowsFonts}`] : []),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,
     // and macOS stops the second build with a password prompt. The runtimes that the app
@@ -2292,11 +2295,11 @@ export class Launcher {
     }
     const webRtcIp = this.chromiumWebRtcIp(profile) ? this.webRtcExitIp(profile, exit) : undefined;
     const geolocation = profile.chromiumRuntime ? this.exitGeolocation(profile, exit) : undefined;
-    // Without the fonts of its OS, the browser shows this computer's fonts in place of them.
+    // Without the fonts of its OS, the browser shows this computer's fonts in place of them. The engine reads
+    // those of Windows itself (--aliasmode-windows-fonts); on Linux every other lookup goes through fontconfig.
     const fontPack = this.fontPack(profile);
-    let fontconfigFile = fontPack
-      ? chromiumFontconfigFile(await cancel.race(this.installFontPack(fontPack)), process.env.FONTCONFIG_FILE || undefined)
-      : undefined;
+    const fontsDir = fontPack && await cancel.race(this.installFontPack(fontPack));
+    let fontconfigFile = fontsDir && this.hostPlatform === "linux" ? chromiumFontconfigFile(fontsDir, process.env.FONTCONFIG_FILE || undefined) : undefined;
 
     // A fresh generation is never spawned until the configured executable has
     // been canonicalized and matched byte-for-byte against the deployment pin.
@@ -2421,7 +2424,7 @@ export class Launcher {
       }
       const args = this.buildArgs(
         profile, port, userDataDir, chromeArgs, relayPort, headless, restoreLastSession, webRtcIp, opts.keepAliveWithoutWindows, geolocation,
-        softwareHost,
+        softwareHost, fontPack?.os === "windows" ? fontsDir : undefined,
       );
       this.log(`launching ${profileId} on port ${port} (seed ${profile.fingerprintSeed})`);
       launchStartedAt = Date.now();

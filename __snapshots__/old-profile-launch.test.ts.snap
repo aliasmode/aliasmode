@@ -26,8 +26,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 a1x42": [
     "--remote-debugging-port=9333",
@@ -57,6 +58,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 a2x777": [
     "--remote-debugging-port=9333",
@@ -82,8 +84,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 a3x789": [
     "--remote-debugging-port=9333",
@@ -112,8 +115,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 a4x647": [
     "--remote-debugging-port=9333",
@@ -141,6 +145,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 a5x1": [
     "--remote-debugging-port=9333",
@@ -168,8 +173,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 a6x295": [
     "--remote-debugging-port=9333",
@@ -195,8 +201,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-arm64 c0x1": [
     "--remote-debugging-port=9333",
@@ -379,8 +386,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 a1x42": [
     "--remote-debugging-port=9333",
@@ -410,6 +418,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 a2x777": [
     "--remote-debugging-port=9333",
@@ -435,8 +444,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 a3x789": [
     "--remote-debugging-port=9333",
@@ -465,8 +475,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 a4x647": [
     "--remote-debugging-port=9333",
@@ -494,6 +505,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 a5x1": [
     "--remote-debugging-port=9333",
@@ -521,8 +533,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 a6x295": [
     "--remote-debugging-port=9333",
@@ -548,8 +561,9 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,OverlayScrollbar",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "darwin-x64 c0x1": [
     "--remote-debugging-port=9333",
@@ -734,6 +748,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 a1x42": [
     "--remote-debugging-port=9333",
@@ -763,6 +778,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 a2x777": [
     "--remote-debugging-port=9333",
@@ -790,6 +806,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 a3x789": [
     "--remote-debugging-port=9333",
@@ -820,6 +837,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 a4x647": [
     "--remote-debugging-port=9333",
@@ -847,6 +865,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 a5x1": [
     "--remote-debugging-port=9333",
@@ -876,6 +895,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 a6x295": [
     "--remote-debugging-port=9333",
@@ -903,6 +923,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "linux-x64 c0x1": [
     "--remote-debugging-port=9333",
@@ -1090,6 +1111,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "win32-x64 a2x777": [
     "--remote-debugging-port=9333",
@@ -1120,6 +1142,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "win32-x64 a3x789": [
     "--remote-debugging-port=9333",
@@ -1153,6 +1176,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "win32-x64 a5x1": [
     "--remote-debugging-port=9333",
@@ -1185,6 +1209,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "win32-x64 a6x295": [
     "--remote-debugging-port=9333",
@@ -1215,6 +1240,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
     "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
     "--allow-browser-signin=false",
+    "--force-prefers-no-reduced-motion",
   ],
   "win32-x64 c0x1": [
     "--remote-debugging-port=9333",
@@ -2831,9 +2857,9 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     ],
     "webGl:vendor": "Apple",
     "webrtc:ipv4": "203.0.113.9",
-    "window.outerHeight": 927,
-    "window.outerWidth": 1274,
-    "window.screenX": 160,
+    "window.outerHeight": 935,
+    "window.outerWidth": 1290,
+    "window.screenX": 152,
     "window.screenY": 19,
   },
   {
@@ -3565,9 +3591,9 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     },
     "webGl:renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
     "webGl:vendor": "Google Inc. (NVIDIA)",
-    "window.outerHeight": 939,
-    "window.outerWidth": 1405,
-    "window.screenX": 145,
+    "window.outerHeight": 947,
+    "window.outerWidth": 1421,
+    "window.screenX": 137,
     "window.screenY": 49,
   },
   {
@@ -4614,9 +4640,9 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
       "WEBGL_provoking_vertex",
     ],
     "webGl:vendor": "Apple",
-    "window.outerHeight": 955,
-    "window.outerWidth": 1270,
-    "window.screenX": 207,
+    "window.outerHeight": 963,
+    "window.outerWidth": 1286,
+    "window.screenX": 199,
     "window.screenY": 35,
   },
   {
@@ -5350,9 +5376,9 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "webGl:renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
     "webGl:vendor": "Google Inc. (NVIDIA)",
     "webrtc:ipv4": "203.0.113.9",
-    "window.outerHeight": 938,
-    "window.outerWidth": 1416,
-    "window.screenX": 134,
+    "window.outerHeight": 946,
+    "window.outerWidth": 1432,
+    "window.screenX": 126,
     "window.screenY": 92,
   },
   {

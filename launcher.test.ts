@@ -5790,7 +5790,7 @@ test("a Cloud launch of Chromium 155 keeps the browser after its last window; ot
   }
 });
 
-test("a Windows or Mac profile of Chromium 155 on Linux gets its font pack through fontconfig; others keep the system fonts", async () => {
+test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac one on Linux, get the font pack of their system", async () => {
   const launch = async (
     hostPlatform: NodeJS.Platform,
     engine: "aliasmode" | "cloakbrowser",
@@ -5803,6 +5803,7 @@ test("a Windows or Mac profile of Chromium 155 on Linux gets its font pack throu
     store.upsertProfile(engine === "aliasmode" ? chromium155 : cloakbrowser);
     const f = fleet();
     const envs: Array<Record<string, string> | undefined> = [];
+    const spawned: string[][] = [];
     const packs: string[] = [];
     const fontsDir = join(testDataRoot(store), "font-pack", "fonts");
     const launcher = newLauncher(store, f, [], undefined, undefined, {
@@ -5820,6 +5821,7 @@ test("a Windows or Mac profile of Chromium 155 on Linux gets its font pack throu
       }),
       spawn: (bin, args, env) => {
         envs.push(env);
+        spawned.push(args);
         return f.spawn(bin, args);
       },
     });
@@ -5830,7 +5832,9 @@ test("a Windows or Mac profile of Chromium 155 on Linux gets its font pack throu
       store.close();
     }
     const conf = envs[0]?.FONTCONFIG_FILE;
-    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, env: envs[0] };
+    // The folder that the engine reads the fonts of Windows from itself.
+    const windowsFonts = spawned[0]!.filter((arg) => arg.startsWith("--aliasmode-windows-fonts=")).map((arg) => arg.slice(arg.indexOf("=") + 1));
+    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, windowsFonts, env: envs[0] };
   };
   const linux = await launch("linux", "aliasmode", "windows");
   expect(linux.packs).toEqual(["windows"]);
@@ -5839,12 +5843,18 @@ test("a Windows or Mac profile of Chromium 155 on Linux gets its font pack throu
   expect(linux.content).toContain(`<dir>${linux.fontsDir}</dir>`);
   expect(linux.content).toContain(`<include ignore_missing="yes">${process.env.FONTCONFIG_FILE || "/etc/fonts/fonts.conf"}</include>`);
   expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no" });
-  expect((await launch("linux", "aliasmode", "macos")).packs).toEqual(["macos"]);
-  // The host's own OS, another host, and CloakBrowser get no pack.
-  for (const [host, engine, os] of [["linux", "aliasmode", "linux"], ["win32", "aliasmode", "windows"], ["linux", "cloakbrowser", "windows"]] as const) {
+  expect(linux.windowsFonts).toEqual([linux.fontsDir]);
+  const macPersona = await launch("linux", "aliasmode", "macos");
+  expect([macPersona.packs, macPersona.windowsFonts]).toEqual([["macos"], []]);
+  // A Mac has no fontconfig: only the engine reads the folder there.
+  const onMac = await launch("darwin", "aliasmode", "windows");
+  expect([onMac.packs, onMac.conf, onMac.windowsFonts]).toEqual([["windows"], undefined, [onMac.fontsDir]]);
+  // The host's own OS and CloakBrowser get no pack.
+  for (const [host, engine, os] of [
+    ["linux", "aliasmode", "linux"], ["win32", "aliasmode", "windows"], ["darwin", "aliasmode", "macos"], ["linux", "cloakbrowser", "windows"],
+  ] as const) {
     const other = await launch(host, engine, os);
-    expect(other.packs).toEqual([]);
-    expect(other.conf).toBeUndefined();
+    expect([other.packs, other.conf, other.windowsFonts]).toEqual([[], undefined, []]);
   }
   // Without the fonts the profile does not open with this computer's fonts.
   await expect(launch("linux", "aliasmode", "windows", async () => { throw new Error("offline"); }))

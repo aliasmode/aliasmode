@@ -3,15 +3,14 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51505836040" }
+env: { FIREFOX_VERSION: 159.0.1 }
 jobs:
   look:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, runner: macos-15, build: macos-arm64 }
-          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
+          - { os: linux, runner: ubuntu-latest, build: linux-x86_64, run: "51553731871" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -33,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -e; T=${RUNNER_TEMP//\\//}; V=$FIREFOX_VERSION; B=https://ftp.mozilla.org/pub/firefox/releases/$V
-          gh run download "$FIREFOX_RUN" -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-${{ matrix.build }}" -D "$T/ffb"
+          gh run download "${{ matrix.run }}" -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-${{ matrix.build }}" -D "$T/ffb"
           zip=$(ls "$T"/ffb/*.zip | head -1); mkdir -p "$T/ffx" "$T/stock"
           case "$RUNNER_OS" in
             Windows) 7z x "$zip" "-o$T/ffx" -y | tail -1; ours=$(find "$T/ffx" -name aliasmode.exe | head -1)
@@ -49,10 +48,10 @@ jobs:
       - name: The new Windows font pack
         if: runner.os != 'Windows'
         run: |
-          gh run download 51537443594 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$RUNNER_TEMP/packs"
-          d="$RUNNER_TEMP/fflook-runtimes/firefox-fonts/windows-0339ad17ff05f1a8"; mkdir -p "$d/fonts"
+          gh run download 51553731871 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$RUNNER_TEMP/packs"
+          d="$RUNNER_TEMP/fflook-runtimes/firefox-fonts/windows-c9934421706363ac"; mkdir -p "$d/fonts"
           unzip -q "$RUNNER_TEMP/packs/aliasmode-fonts-windows-3.zip" -d "$d/fonts"
-          printf %s 0339ad17ff05f1a8ac026926714ab9215275af807bbc88ce26bea4f10faaadda > "$d/pack.sha256"; ls "$d/fonts" | wc -l
+          printf %s c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92 > "$d/pack.sha256"; ls "$d/fonts" | wc -l
       - name: Font substitutes of Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -63,11 +62,10 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "maclocal" }
+        env: { PROBES: "look,probe,math,names,fonts,fonts3,fonts4" }
         run: |
-          mkdir -p look; osascript -l JavaScript -e 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSFontManager.sharedFontManager.availableFontFamilies).join("\\n")' > "look/${{ matrix.os }}-families.txt" || true
-          x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
-          for who in stock; do
+          mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
+          for who in stock windows macos; do
             exe=$OURS; [ $who = stock ] && exe=$STOCK
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
             tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
