@@ -210,9 +210,16 @@ export function chromiumGpuCatalogueArgs(profile: Pick<Profile, "chromiumRuntime
   return profile.chromiumRuntime && profile.identity?.gpuCatalogue === 2 ? [`${CHROMIUM_GPU_CATALOGUE_SWITCH}=2`] : [];
 }
 
-/** The system release flag of one AliasMode Chromium launch: only for a profile that stores one. */
-export function chromiumOsReleaseArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
-  return profile.chromiumRuntime && profile.identity?.osRelease ? [`${CHROMIUM_OS_RELEASE_SWITCH}=${profile.identity.osRelease}`] : [];
+/** The Windows release that the app's Windows font pack comes from. */
+export const WINDOWS_FONT_PACK_RELEASE = 11;
+
+/**
+ * The system release flag of one AliasMode Chromium launch: the one that the profile stores, else
+ * `fallback`, else none, and the engine chooses by the seed.
+ */
+export function chromiumOsReleaseArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">, fallback?: number): string[] {
+  const release = profile.identity?.osRelease ?? fallback;
+  return profile.chromiumRuntime && release ? [`${CHROMIUM_OS_RELEASE_SWITCH}=${release}`] : [];
 }
 
 /** The hardware after the user types a processor count, or clears it: CloakBrowser then draws its count from the seed again. */

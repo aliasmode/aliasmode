@@ -177,7 +177,7 @@ test("a Firefox profile with blockMedia blocks images and video autoplay, and ot
   expect(off).not.toHaveProperty("media.autoplay.default");
 });
 
-test("WebGPU shows where stock Firefox 156 has it, with this computer's adapter only for a macOS profile on an Apple Silicon Mac", () => {
+test("WebGPU shows where stock Firefox 156 has it, with an adapter only for a profile of this computer's own system", () => {
   const macos = (config: Record<string, JsonValue> = {}) => ({ ...profile(5, { "navigator.platform": "MacIntel", ...config }), platformOs: "macos" as const });
   const webgpu = (persona: Profile, platform?: NodeJS.Platform, arch?: string) => {
     const prefs = firefoxStartupPrefs(persona, platform, arch);
@@ -197,9 +197,9 @@ test("WebGPU shows where stock Firefox 156 has it, with this computer's adapter 
   // On an Intel Mac a macOS profile shows an Intel or AMD card, and stock Firefox there has no WebGPU.
   expect(webgpu(macos(graphicsIdentity("macos", 1)), "darwin", "x64")).toEqual([false, true]);
   expect(webgpu(macos(intelCard), "darwin", "x64")).toEqual([false, true]);
-  // Windows always has navigator.gpu, and the app does not know the computer's card; Linux has none.
-  for (const [platform, arch] of [["win32", "x64"], ["darwin", "arm64"], [undefined, undefined]] as const) {
-    expect(webgpu(profile(5), platform, arch)).toEqual([true, true]);
+  // Windows always has navigator.gpu, with an adapter on Windows only; Linux has none.
+  for (const [platform, arch] of [["win32", "x64"], ["win32", "arm64"], ["darwin", "arm64"], ["linux", "x64"], [undefined, undefined]] as const) {
+    expect(webgpu(profile(5), platform, arch)).toEqual([true, platform !== "win32"]);
     expect(webgpu(profile(5, { "navigator.platform": "Linux x86_64" }), platform, arch)).toEqual([false, true]);
   }
 });
@@ -250,6 +250,11 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
     "font.name-list.monospace.x-tamil": "Menlo, InaiMathi", "font.name-list.serif.x-geor": "", "font.default.x-devanagari": "serif",
   });
+  // Windows gives letters coloured edges, macOS none; the text of the other profiles is drawn as this computer draws it.
+  const colouredEdges = "gfx.font_rendering.cleartype_params.cleartype_level";
+  expect(macOnWindows).toHaveProperty([colouredEdges], 0);
+  for (const prefs of [onLinux, windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
+    expect(prefs).not.toHaveProperty([colouredEdges]);
   expect(macOnWindows).toMatchObject({
     "ui.highlight": "rgba(103, 176, 255, 0.498)", "ui.highlight.dark": "#3f638b", "ui.accentcolor": "#007aff", "ui.-moz-dialog": "#ececec",
   });
@@ -271,6 +276,7 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
   const windowsOnly = {
     "javascript.options.use_ucrt_math": true, "general.autoScroll": true, "middlemouse.paste": false,
     "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
+    "ui.context_menus.after_mouseup": true,
   };
   const wheel = "mousewheel.system_scroll_override.enabled";
   // What Firefox is built with for one system and a page can see; the computer's own defaults on that system.
@@ -536,7 +542,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG"];
   for (let seed = 1; seed <= 40; seed++) {
     const list = firefoxLaunchConfig(stocked(seed, "Win32")).fonts as string[];
-    expect(new Set(list)).toEqual(new Set([...windowsStock, ...sitka, ...windows11]));
+    expect(new Set(list)).toEqual(new Set([...windowsStock, ...sitka, "Segoe UI Variable Display", "Segoe UI Variable Small", ...windows11]));
     // With the font pack on another OS only Sitka Text of SitkaVF loads.
     expect(firefoxLaunchConfig(stocked(seed, "Win32"), undefined, "/data/runtimes/firefox-fonts/windows-1/fonts").fonts).toEqual([...windowsStock, ...windows11]);
     for (const font of [...core.Win32!, "Gabriola", "Segoe Print", "Microsoft Himalaya", "Mongolian Baiti", "Ebrima", "Segoe UI Historic", "Sylfaen", "SimSun-ExtB", "MingLiU-ExtB"]) {

@@ -13,7 +13,7 @@ const firefoxLaunchConfig = (...args: Parameters<typeof launchConfigFor>) => {
 };
 let HOST: NodeJS.Platform = "win32";
 import { FIREFOX_FONT_PACKS, firefoxFontPackPrefs, type FirefoxFontPack } from "./firefox-fonts.ts";
-import { firefoxTextBucketPrefs, textBucket, textBucketFontconfig } from "./real-variation.ts";
+import { firefoxTextBucketPrefs, personaText, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { Launcher, BrowserLaunchError, decodeMozLz4, type HostProcessSnapshot, type LauncherOptions } from "./launcher.ts";
 import { FirefoxOwnerError } from "./firefox-runtime.ts";
 import { profileGeolocation } from "./geoip.ts";
@@ -139,7 +139,7 @@ test("Firefox launches one saved persona and retains ownership across manager re
   // A Windows persona on a Windows computer sends no voice list: the engine shows the real voices.
   expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "aliasmode:windowBadge": "1", "mediaDevices:enabled": true });
   expect(f.config()).not.toHaveProperty("voices");
-  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile) });
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile, "win32", "x64") });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
   const restarted = new Launcher(f.options);
@@ -903,9 +903,9 @@ test("a Firefox profile of another OS opens with that OS's font pack", async () 
   expect(f.store.getProfile(profile.id)!.firefox!.config).not.toHaveProperty("aliasmode:fontsDir");
 });
 
-test("a Firefox launch has WebGPU where stock Firefox has it, with this computer's adapter only for a macOS profile on an Apple Silicon Mac", async () => {
+test("a Firefox launch has WebGPU where stock Firefox has it, with an adapter only for a profile of this computer's own system", async () => {
   for (const [platform, arch, persona, enabled, blocked] of [
-    ["darwin", "arm64", "macos", true, false], ["win32", "x64", "macos", false, true], ["darwin", "arm64", "windows", true, true],
+    ["darwin", "arm64", "macos", true, false], ["win32", "x64", "macos", false, true], ["darwin", "arm64", "windows", true, true], ["win32", "x64", "windows", true, false],
   ] as const) {
     const f = fixture(platform, arch);
     const profile = persona === "macos" ? macosPersona(f) : f.profile;
@@ -1077,6 +1077,12 @@ test("on Linux and macOS Firefox starts with its profile's zone as TZ, on Window
   }
 });
 
+test("on Linux the text of a Windows or Mac profile is drawn as its system draws it", () => {
+  expect(personaText("windows")?.fontconfig).toEqual({ hintstyle: "hintfull", rgba: "rgb" });
+  expect(personaText("macos")?.fontconfig).toEqual({ hintstyle: "hintnone", rgba: "none" });
+  expect(personaText("linux")).toBeUndefined();
+});
+
 test("a GPU, an unknown answer or another OS's persona keeps the Firefox launch as before", async () => {
   for (const [hostPlatform, os, software] of [["linux", "linux", false], ["linux", "linux", undefined], ["linux", "windows", true]] as const) {
     const f = fixture(hostPlatform);
@@ -1089,6 +1095,7 @@ test("a GPU, an unknown answer or another OS's persona keeps the Firefox launch 
     await launcher.start(profile.id);
     expect(f.config()["webGl:renderer"]).toBe(graphicsIdentity(os, 7)["webGl:renderer"]);
     expect(f.config()["aliasmode:canvasSeed"]).not.toBe(0);
-    expect(f.fontconfigFile()).toBeUndefined();
+    if (os === "linux") expect(f.fontconfigFile()).toBeUndefined();
+    else expect(f.fontconfigFile()).toEndWith("linux-full-rgb.conf");
   }
 });

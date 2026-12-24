@@ -29,8 +29,8 @@ const implOf = (object) => object._connection.toImpl(object);
 const ownPage = (url) => /^(about:(?!blank|srcdoc)|chrome|moz-extension:|https:\/\/duckduckgo\.com\/chrome_newtab)/i.test(url ?? "");
 const webUrl = (url) => /^(https?|file):/i.test(url) && !ownPage(url);
 
-/** Runs in the page's isolated world. */
-function installRecorder(injected) {
+/** Runs in the page's isolated world. `mac`: this computer makes shortcuts with Command. */
+function installRecorder([injected, mac]) {
   const key = "__aliasmodeRecorder";
   if (globalThis[key]) return;
   const state = globalThis[key] = { queue: [], wake: undefined, files: new Map(), nextFile: 1 };
@@ -70,6 +70,9 @@ function installRecorder(injected) {
     return { x: event.clientX - box.left, y: event.clientY - box.top, w: box.width, h: box.height };
   };
   const mods = (event) => (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
+  // A page reads the command key of the system that the profile shows. The other profiles get the key of this computer.
+  const swapped = new KeyboardEvent("keydown", { metaKey: true }).getModifierState("Accel") !== mac;
+  const pressedMods = (event) => swapped && mods(event) & 6 ? mods(event) & 9 | (mac ? 4 : 2) : mods(event);
   const on = (type, listener, options) => window.addEventListener(type, (event) => { if (event.isTrusted) listener(event); }, { capture: true, passive: true, ...options });
 
   let held;
@@ -83,7 +86,7 @@ function installRecorder(injected) {
   on("mousedown", (event) => {
     if (event.button === 2) return;
     held = targetOf(event);
-    push({ k: "down", el: ref(held), at: place(held, event), button: event.button, count: event.detail || 1, mods: mods(event) });
+    push({ k: "down", el: ref(held), at: place(held, event), button: event.button, count: event.detail || 1, mods: pressedMods(event) });
   });
   on("mouseup", (event) => {
     if (event.button === 2) return;
@@ -113,8 +116,8 @@ function installRecorder(injected) {
     if (event.isComposing || event.key === "Process" || event.key === "Dead" || event.key === "Unidentified") return;
     if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|ScrollLock|Fn)$/.test(event.key)) return;
     const single = event.key.length === 1;
-    const typed = single && (event.getModifierState("AltGraph") || (event.ctrlKey && event.altKey));
-    const held = typed ? 0 : mods(event);
+    const typed = single && (event.getModifierState("AltGraph") || (pressedMods(event) & 3) === 3);
+    const held = typed ? 0 : pressedMods(event);
     const el = focusOf(targetOf(event));
     if (held & 6 && single) {
       // The key's letter, also on a keyboard that types Cyrillic.
@@ -123,7 +126,9 @@ function installRecorder(injected) {
       if (letter === "c" || letter === "v") return;
       if (letter === "x") { push({ k: "key", key: "Delete", mods: 0, el }); return; }
     }
-    const pressed = { k: "key", key: event.key, code: event.code, vk: event.keyCode, loc: event.location, mods: held, repeat: event.repeat, el };
+    // On macOS, Shift does not change the letter of a press with Command. Elsewhere it does.
+    const key = swapped && held & 6 && single ? (mac || !event.shiftKey ? event.key.toLowerCase() : event.key.toUpperCase()) : event.key;
+    const pressed = { k: "key", key, code: event.code, vk: event.keyCode, loc: event.location, mods: held, repeat: event.repeat, el };
     // On a Mac, Option types characters, like @ on a German keyboard. Elsewhere Alt and a letter is a shortcut.
     if (held & 1 && !(held & 6) && single) {
       const timer = setTimeout(() => { option = undefined; push(pressed); }, 30);
@@ -300,7 +305,7 @@ export class SyncRecorder {
     while (!this.stopped && !frame.isDetached() && !page.isClosed()) {
       try {
         const world = await impl._utilityContext();
-        await world.evaluate(installRecorder, await world.injectedScript());
+        await world.evaluate(installRecorder, [await world.injectedScript(), process.platform === "darwin"]);
         for (;;) {
           const taken = await world.evaluate(takeRecorded);
           if (this.stopped || !taken) break;

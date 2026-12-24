@@ -184,7 +184,7 @@ test("new AliasMode Chromium profiles store the host GPU; CloakBrowser and hosts
   }
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "amd").identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
-  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "windows" ? "linux" : "windows" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2 });
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "linux" ? "macos" : "linux" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2 });
   expect(buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   expect(buildNewProfile({ engine: "firefox", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   const imported = withDefaultBrowser({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false), engine: undefined, extensions: ["abcdefghijklmnopabcdefghijklmnop"] }, "amd");
@@ -329,11 +329,23 @@ test("a profile of this computer's own system launches with the release it was m
   expect(chromiumOsReleaseArgs({ chromiumRuntime: "aliasmode", identity: { osRelease: 11 } })).toEqual(["--fingerprint-os-release=11"]);
   expect(chromiumOsReleaseArgs({ chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2 } })).toEqual([]);
   expect(chromiumOsReleaseArgs({ identity: { osRelease: 11 } })).toEqual([]);
-  const other = hostPlatformOs() === "windows" ? "macos" : "windows";
+  const other = hostPlatformOs() === "macos" ? "linux" : "macos";
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: other }, () => false, undefined, "").identity?.osRelease).toBeUndefined();
   const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64" });
   const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, ""), identity: { gpuCatalogue: 2, osRelease: 11 } };
   expect(launcher.buildArgs(profile, 9444, "C:\\data\\profile", [])).toContain("--fingerprint-os-release=11");
+});
+
+test("a Windows profile with the font pack has the release of its fonts, unless it stores one", () => {
+  const made = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, "");
+  expect(made.identity?.osRelease).toBe(hostPlatformOs() === "windows" ? hostOsRelease() : 11);
+  const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "linux", hostArch: "x64" });
+  const release = (identity: typeof made.identity, windowsFonts?: string) => launcher
+    .buildArgs({ ...made, identity }, 9444, "/data/profile", [], undefined, false, false, undefined, false, undefined, false, windowsFonts)
+    .filter((arg) => arg.startsWith("--fingerprint-os-release="));
+  expect(release({ mediaCatalogue: 2 }, "/fonts")).toEqual(["--fingerprint-os-release=11"]);
+  expect(release({ osRelease: 10 }, "/fonts")).toEqual(["--fingerprint-os-release=10"]);
+  expect(release({ mediaCatalogue: 2 })).toEqual([]);
 });
 
 test("a GPU catalogue travels in Cloud schema V6, and a profile without it keeps V5", () => {
