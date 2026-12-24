@@ -18,8 +18,6 @@ export type FontPackOs = "windows" | "macos" | "linux";
 export interface FirefoxFontPack {
   os: FontPackOs;
   asset: string;
-  /** The engine release that holds the asset, when it is not FONT_PACK_RELEASE. */
-  release?: string;
   size: number;
   sha256: string;
   /** Font files in the pack, checked after unpacking. */
@@ -28,25 +26,24 @@ export interface FirefoxFontPack {
 
 // The packs are published with the engine release that stopped carrying them. A
 // later engine can keep these pins: a pack changes only when its fonts change.
-// macOS revision 2 adds Apple's Hiragino faces and a cmap that Firefox off macOS reads for Geneva, Apple
-// Symbols, Big Caslon and STHeiti, so every family a macOS profile lists draws on Windows and Linux.
-// Windows revision 3 holds the fonts of Windows 11 25H2 (26200.10251). The earlier one was an older
-// Windows' and had no Cascadia Code, Cascadia Mono, Sans Serif Collection or SimSun-ExtG. The Windows and
-// the Linux pack also hold Firefox's own emoji font, which Firefox for macOS does not come with.
-const FONT_PACK_RELEASE = "aliasmode-runtime-159.0-beta.43-r2";
+// Revision 3 holds the font files of a current Windows 11 (25H2) and macOS 15. The macOS pack also has two
+// tables with what a real Mac answers, which both engines read: the names, styles and fallbacks of its fonts.
+// The Windows and the Linux pack hold Firefox's own emoji font, which Firefox for macOS does not come with.
+// TODO-PIN-160: published with the next engine release; name that release's tag here.
+const FONT_PACK_RELEASE = "aliasmode-runtime-159.0-beta.43-r4";
+const FONT_PACK_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
 
 export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> = {
-  // TODO-PIN-160: windows-3 and linux-3 are published with the next engine release; name that release's tag here.
   windows: {
-    os: "windows", asset: "aliasmode-fonts-windows-3.zip", release: "aliasmode-runtime-159.0-beta.43-r4", size: 202999253, files: 146,
+    os: "windows", asset: "aliasmode-fonts-windows-3.zip", size: 202999253, files: 146,
     sha256: "c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92",
   },
   macos: {
-    os: "macos", asset: "aliasmode-fonts-macos-2.zip", size: 419614561, files: 367,
-    sha256: "fc4de0170568abf66d2a3f31ea42ea35d3ded632775ae15aecc44e3c731aa89f",
+    os: "macos", asset: "aliasmode-fonts-macos-3.zip", size: 422702108, files: 375,
+    sha256: "b46b29e87940d60b9b1edce10579095cb70b28f2e29701e044cc50f2599bed0d",
   },
   linux: {
-    os: "linux", asset: "aliasmode-fonts-linux-3.zip", release: "aliasmode-runtime-159.0-beta.43-r4", size: 29853574, files: 144,
+    os: "linux", asset: "aliasmode-fonts-linux-3.zip", size: 29853574, files: 144,
     sha256: "3e09889741999c753db6307be57f49d12f0fe6fe1fb8a2d0520292d1d3c82ce3",
   },
 };
@@ -56,7 +53,7 @@ const PACKS_DIR = "firefox-fonts";
 const STAMP = "pack.sha256";
 
 export function firefoxFontPackUrl(pack: FirefoxFontPack): string {
-  return `https://github.com/aliasmode/aliasmode-firefox/releases/download/${pack.release ?? FONT_PACK_RELEASE}/${pack.asset}`;
+  return `${FONT_PACK_BASE}/${pack.asset}`;
 }
 
 /** The pack a profile of this OS needs on this computer; none for the computer's own OS. */
