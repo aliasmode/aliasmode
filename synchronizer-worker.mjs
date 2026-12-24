@@ -98,6 +98,7 @@ function installRecorder(injected) {
 
   let lastKey = "";
   let keyTarget;
+  let option;
   const editable = (element) => /^(input|textarea|select)$/.test(element?.localName) || element?.isContentEditable;
   const focusOf = (element) => {
     if (!editable(element) || element === keyTarget) return undefined;
@@ -109,22 +110,27 @@ function installRecorder(injected) {
     lastKey = event.key;
     if (event.isComposing || event.key === "Process" || event.key === "Dead" || event.key === "Unidentified") return;
     if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|ScrollLock|Fn)$/.test(event.key)) return;
-    const typed = event.key.length === 1 && (event.getModifierState("AltGraph") || (event.ctrlKey && event.altKey));
+    const single = event.key.length === 1;
+    const typed = single && (event.getModifierState("AltGraph") || (event.ctrlKey && event.altKey));
     const held = typed ? 0 : mods(event);
     const el = focusOf(targetOf(event));
-    if (held & 6 && event.key.length === 1) {
-      const letter = event.key.toLowerCase();
-      // Copying in every profile would fight over one clipboard. Paste is repeated as its text.
+    if (held & 6 && single) {
+      // The key's letter, also on a keyboard that types Cyrillic.
+      const letter = String.fromCharCode(event.keyCode).toLowerCase();
+      // Copying in every profile would fight over one clipboard. A paste is repeated when it happens.
       if (letter === "c" || letter === "v") return;
       if (letter === "x") { push({ k: "key", key: "Delete", mods: 0, el }); return; }
     }
-    push({ k: "key", key: event.key, mods: held, el });
+    const pressed = { k: "key", key: event.key, code: event.code, vk: event.keyCode, loc: event.location, mods: held, repeat: event.repeat, el };
+    // On a Mac, Option types characters, like @ on a German keyboard. Elsewhere Alt and a letter is a shortcut.
+    if (held & 1 && !(held & 6) && single) {
+      const timer = setTimeout(() => { option = undefined; push(pressed); }, 30);
+      option = () => { clearTimeout(timer); option = undefined; push({ ...pressed, mods: 0 }); };
+    } else push(pressed);
   });
+  on("keypress", () => { option?.(); });
   on("compositionend", (event) => { if (event.data) push({ k: "text", text: event.data, el: focusOf(targetOf(event)) }); });
-  on("paste", (event) => {
-    const text = event.clipboardData?.getData("text/plain");
-    if (text) push({ k: "text", text, el: focusOf(targetOf(event)) });
-  });
+  on("paste", (event) => { push({ k: "paste", text: event.clipboardData?.getData("text/plain") ?? "", el: focusOf(targetOf(event)) }); });
   // Text that no key or paste made: the emoji panel, a spelling correction, a password manager.
   on("input", (event) => {
     const element = targetOf(event);
@@ -147,23 +153,38 @@ function installRecorder(injected) {
   });
 
   // Maps and drawings use the wheel themselves. Everything else shows up as a scroll.
+  let wheelAt = -Infinity;
+  let notch;
   on("wheel", (event) => {
     const element = targetOf(event);
     const at = place(element, event);
-    setTimeout(() => { if (event.defaultPrevented) push({ k: "wheel", el: ref(element), at, dx: event.deltaX, dy: event.deltaY }); });
+    // How far one step of this mouse goes. A touchpad has no steps.
+    const steps = Math.abs(event.wheelDeltaY || event.wheelDeltaX) / 120;
+    notch = steps && Number.isInteger(steps) ? Math.abs(event.deltaY || event.deltaX) / steps : undefined;
+    setTimeout(() => {
+      if (event.defaultPrevented) push({ k: "wheel", el: ref(element), at, dx: event.deltaX, dy: event.deltaY, mods: mods(event) });
+      else wheelAt = performance.now();
+    });
   });
-  const scrolls = new Map();
+  // A wheel is followed while it turns. What keys or the page itself scroll happens in the other
+  // profiles on its own, so there only the end counts.
+  const scrolls = new Set();
   let scrollTimer;
+  let turning = false;
+  const sendScrolls = () => {
+    for (const item of scrolls) push({ k: "scroll", el: item === document.scrollingElement ? { root: true, css: ":root" } : ref(item), x: Math.round(item.scrollLeft), y: Math.round(item.scrollTop), wheel: turning, notch });
+    scrolls.clear();
+    scrollTimer = undefined;
+    turning = false;
+  };
   on("scroll", (event) => {
-    const root = document.scrollingElement;
-    const element = event.target === document ? root : event.target;
+    const element = event.target === document ? document.scrollingElement : event.target;
     if (!element) return;
-    scrolls.set(element, true);
-    scrollTimer ??= setTimeout(() => {
-      scrollTimer = undefined;
-      for (const item of scrolls.keys()) push({ k: "scroll", el: item === root ? { root: true, css: ":root" } : ref(item), x: Math.round(item.scrollLeft), y: Math.round(item.scrollTop) });
-      scrolls.clear();
-    }, 80);
+    scrolls.add(element);
+    if (performance.now() - wheelAt < 500) turning = true;
+    if (turning && scrollTimer) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(sendScrolls, turning ? 80 : 150);
   });
 }
 
@@ -358,6 +379,7 @@ export class SyncPlayer {
     this.missed = 0;
     this.stopped = false;
     this.offs = [];
+    this.firefox = context.browser()?.browserType().name() !== "chromium";
     // Each profile lags by its own small time, so the profiles never act in the same instant.
     this.lag = 60 + Math.random() * 240;
     const onPage = (page) => { this.prepare(page); this.popups.push(page); };
@@ -371,7 +393,7 @@ export class SyncPlayer {
 
   /** A Firefox window behind others sleeps and would act only when it shows again. Older engines do not know this. */
   keepActive(enabled) {
-    if (this.context.browser()?.browserType().name() === "chromium") return;
+    if (!this.firefox) return;
     void implOf(this.context)._browser?.session?.send("Browser.setKeepActive", { enabled })?.catch(() => {});
   }
 
@@ -379,15 +401,35 @@ export class SyncPlayer {
     // With a listener the browser opens no file window of its own in this profile.
     const onChooser = (chooser) => { this.choosers.set(page, chooser); };
     page.on("filechooser", onChooser);
-    this.offs.push(() => page.off("filechooser", onChooser));
+    // The driver knows the US keyboard only. A character goes out with the key it has on the user's.
+    const keyboard = implOf(page).keyboard;
+    keyboard._keyDescriptionForString = (name) => {
+      const key = this.key;
+      if (key?.key !== name) return Object.getPrototypeOf(keyboard)._keyDescriptionForString.call(keyboard, name);
+      // Firefox finds a shortcut by its Latin letter.
+      const letter = this.firefox && key.mods & 6 && key.vk > 64 && key.vk < 91 ? String.fromCharCode(key.vk + (key.mods & 8 ? 0 : 32)) : name;
+      return { key: letter, text: key.mods & 7 ? "" : name, code: key.code, keyCode: key.vk, keyCodeWithoutLocation: key.vk, location: key.loc };
+    };
+    this.offs.push(() => { page.off("filechooser", onChooser); delete keyboard._keyDescriptionForString; });
   }
 
   play(event) {
     if (this.stopped) return;
     const last = this.queue.at(-1);
-    if (last && !last.busy && last.event.k === event.k && (event.k === "move" || (event.k === "scroll" && last.event.el?.css === event.el?.css)) && last.event.page === event.page) this.queue.pop();
+    // Only the newest place counts once this profile falls behind.
+    if (last && !last.busy && last.due < Date.now() && last.event.k === event.k && last.event.page === event.page && (event.k === "move" || last.event.el?.css === event.el?.css)) {
+      if (event.k === "move" || event.k === "scroll") this.queue.pop();
+      else if (event.k === "wheel" && last.event.mods === event.mods) {
+        this.queue.pop();
+        event = { ...event, dx: event.dx + last.event.dx, dy: event.dy + last.event.dy };
+      }
+    }
     this.queue.push({ event, due: Date.now() + this.lag + Math.random() * 60 });
     this.running ??= this.run().finally(() => { this.running = undefined; });
+  }
+
+  late() {
+    return this.queue[1]?.due < Date.now();
   }
 
   async run() {
@@ -505,48 +547,58 @@ export class SyncPlayer {
     switch (event.k) {
       case "move": {
         if (event.drag && !this.down) return;
-        const point = await this.point(page, event, event.drag ? 0 : 300);
-        await mouse.move(point.x, point.y);
+        await this.aim(page, await this.point(page, event, event.drag ? 0 : 300));
         return;
       }
       case "down": {
-        this.down = false;
-        const point = await this.point(page, event, FIND_MS);
-        await mouse.move(point.x, point.y);
+        this.down = undefined;
+        await this.aim(page, await this.point(page, event, FIND_MS));
         await this.modifiers(keyboard, event.mods);
         await mouse.down({ button: ["left", "middle"][event.button] ?? "left", clickCount: event.count });
-        this.down = true;
+        this.down = event.at;
         return;
       }
       case "up": {
         // Without this profile's own press there is nothing to release.
         if (!this.down) return;
-        this.down = false;
-        const point = await this.point(page, event, 0).catch(() => null);
-        if (point) await mouse.move(point.x, point.y);
+        const still = Math.hypot(event.at.x - this.down.x, event.at.y - this.down.y) < 3;
+        const point = still ? null : await this.point(page, event, 0).catch(() => null);
+        if (point) await this.aim(page, point);
+        this.down = undefined;
         await mouse.up({ button: ["left", "middle"][event.button] ?? "left", clickCount: event.count });
         await this.modifiers(keyboard, 0);
         return;
       }
       case "right": {
-        const point = await this.point(page, event, FIND_MS);
-        await mouse.click(point.x, point.y, { button: "right" });
+        await this.aim(page, await this.point(page, event, FIND_MS));
+        await mouse.down({ button: "right" });
+        await sleep(40 + Math.random() * 60);
+        await mouse.up({ button: "right" });
         return;
       }
       case "key": {
         await this.focus(page, event);
         await this.modifiers(keyboard, event.mods);
-        try { await keyboard.press(event.key); }
+        if (event.key.length === 1 && event.vk) this.key = event;
+        try { await keyboard.press(event.key, { delay: event.repeat || this.late() ? 0 : 40 + Math.random() * 50 }); }
         catch (error) {
           if (event.key.length > 2 || event.mods & 6) throw error;
-          await keyboard.insertText(event.key); // A letter that is not on a US keyboard.
-        } finally { await this.modifiers(keyboard, 0); }
+          await keyboard.insertText(event.key);
+        } finally {
+          this.key = undefined;
+          await this.modifiers(keyboard, 0);
+        }
         return;
       }
       case "text":
         await this.focus(page, event);
         await keyboard.insertText(event.text);
         return;
+      case "paste": {
+        await this.focus(page, event);
+        if (!await this.paste(page, event) && event.text) await keyboard.insertText(event.text);
+        return;
+      }
       case "fill": {
         const element = await this.find(page, event, FIND_MS);
         await element.evaluateInUtility(([injected, node]) => { node.focus(); node.select?.(); });
@@ -555,6 +607,7 @@ export class SyncPlayer {
       }
       case "select": {
         const element = await this.find(page, event, FIND_MS);
+        if (await this.choose(page, element, event.index)) return;
         await element.evaluateInUtility(([, node, index]) => {
           [...node.options].forEach((option, at) => { option.selected = index.includes(at); });
           node.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
@@ -574,16 +627,145 @@ export class SyncPlayer {
       }
       case "scroll": {
         const element = await this.find(page, event, 500);
+        if (event.wheel && await this.wheelTo(page, element, event)) return;
         await element.evaluateInUtility(([, node, to]) => { node.scrollTo({ left: to.x, top: to.y, behavior: "instant" }); }, { x: event.x, y: event.y });
         return;
       }
       case "wheel": {
-        const point = await this.point(page, event, 500);
-        await mouse.move(point.x, point.y);
+        await this.aim(page, await this.point(page, event, 500));
+        await this.modifiers(keyboard, event.mods);
         await mouse.wheel(event.dx, event.dy);
+        await this.modifiers(keyboard, 0);
         return;
       }
     }
+  }
+
+  /** Moves the pointer as a hand does: in small steps on whole screen pixels, and never by nothing. */
+  async aim(page, to) {
+    const from = this.pointer?.page === page ? this.pointer : { x: to.x - 1, y: to.y - 1 };
+    const steps = this.late() || this.down ? 1 : Math.min(4, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 12));
+    for (let step = 1; step <= steps; step++) {
+      if (step > 1) await sleep(14);
+      const [x, y] = ["x", "y"].map((axis) => {
+        const off = to.off?.[axis] ?? 0;
+        return Math.round((from[axis] + (to[axis] - from[axis]) * step / steps + off) * to.ratio) / to.ratio - off;
+      });
+      if (x === this.pointer?.x && y === this.pointer?.y && this.pointer.page === page) continue;
+      await page.mouse.move(x, y);
+      this.pointer = { page, x, y };
+    }
+  }
+
+  /** The click opened the list here as well: the keys go to the option and pick it, as a person can. */
+  async choose(page, element, index) {
+    const look = () => element.evaluateInUtility(([, node, index]) => {
+      const options = [...node.options].filter((option) => !option.disabled && !option.parentElement.disabled && getComputedStyle(option).display !== "none");
+      return {
+        same: [...node.options].every((option, at) => option.selected === index.includes(at)),
+        open: CSS.supports("selector(:open)") && node.matches(":open") && !node.multiple,
+        way: options.indexOf(node.options[index[0]]) - options.indexOf(node.options[node.selectedIndex]),
+      };
+    }, index);
+    const { same, open, way } = await look();
+    if (!open || this.firefox) return same;
+    for (let turn = 0; turn < Math.abs(way); turn++) await page.keyboard.press(way > 0 ? "ArrowDown" : "ArrowUp");
+    await page.keyboard.press("Enter");
+    return (await look()).same;
+  }
+
+  /** The user's clipboard is this profile's as well, so the same keys paste the same thing, also a picture. */
+  async paste(page, event) {
+    const frame = this.frame(page, event);
+    if (!frame || (event.text && this.firefox)) return false; // Firefox's own text input is such a paste.
+    const world = await implOf(frame)._utilityContext();
+    await world.evaluate((text) => {
+      const lines = (value) => value.replace(/\r\n?/g, "\n");
+      const state = globalThis.__aliasmodePaste = {};
+      window.addEventListener("paste", (paste) => {
+        state.same = lines(paste.clipboardData?.getData("text/plain") ?? "") === lines(text);
+        if (!state.same) { paste.preventDefault(); paste.stopImmediatePropagation(); }
+      }, { capture: true, once: true });
+    }, event.text);
+    await page.keyboard.press("ControlOrMeta+v", { delay: 40 + Math.random() * 50 });
+    return !!await world.evaluate(() => globalThis.__aliasmodePaste?.same);
+  }
+
+  /** Scrolls with the wheel, as the user did. A wheel turns in steps, so the last part of one is left out. */
+  async wheelTo(page, element, to) {
+    const read = () => element.evaluateInUtility(([, node, to]) => {
+      const sides = [["scrollTop", "scrollHeight", "clientHeight", "overflowY", to.y], ["scrollLeft", "scrollWidth", "clientWidth", "overflowX", to.x]];
+      // The wheel turns the nearest box around the pointer that can still go that way.
+      const turns = (box) => sides.some(([side, all, seen, overflow, goal]) => {
+        const rest = goal > node[side] ? box[all] - box[seen] - box[side] : goal < node[side] ? box[side] : 0;
+        return rest >= 1 && /auto|scroll/.test(getComputedStyle(box)[overflow]);
+      });
+      const under = (scope) => {
+        const box = [...scope.querySelectorAll(":hover")].at(-1);
+        return box?.shadowRoot ? under(box.shadowRoot) ?? box : box;
+      };
+      const root = document.scrollingElement;
+      let box = under(document);
+      while (box && box !== root && !turns(box)) box = box.parentElement ?? box.getRootNode().host;
+      return {
+        x: node.scrollLeft, y: node.scrollTop, endX: node.scrollWidth - node.clientWidth, endY: node.scrollHeight - node.clientHeight,
+        over: (box ?? root) === node,
+        step: /Windows/.test(navigator.userAgent) ? 100 : /Mac/.test(navigator.userAgent) ? 40 : 120,
+      };
+    }, { x: to.x, y: to.y });
+    let at = await read();
+    const box = JSON.stringify([to.page, to.frame, to.el]);
+    const step = this.firefox ? 100 : to.notch ?? at.step;
+    let ways;
+    for (let round = 0; round < 4; round++) {
+      // In Firefox a step is three lines of the box's text: the first one tells how far that is.
+      const goes = !this.firefox ? step : this.lines?.box === box ? this.lines.step : Infinity;
+      const turns = ["x", "y"].map((axis) => {
+        const end = at[axis === "x" ? "endX" : "endY"];
+        const goal = Math.min(end, to[axis]);
+        const left = Math.abs(goal - at[axis]) / goes;
+        return Math.sign(goal - at[axis]) * (goes === Infinity ? 1 : goal <= 0 || goal >= end - 1 ? Math.ceil(left - 0.01) : Math.round(left));
+      });
+      ways ??= turns.map(Math.sign);
+      const [x, y] = turns.map((value, axis) => Math.sign(value) === ways[axis] ? value : 0);
+      const count = Math.max(Math.abs(x), Math.abs(y));
+      if (!count) return true;
+      // Each step goes to the box around the pointer. Firefox stays with the first one for a while.
+      if (count > 40 || (!at.over && !(round && this.firefox))) return false;
+      if (this.firefox && this.pointer && this.box !== box && Date.now() - this.wheeled < 1_500) {
+        await sleep(this.wheeled + 150 - Date.now());
+        await this.aim(page, { x: this.pointer.x + 1, y: this.pointer.y, ratio: 1 });
+        await sleep(150);
+        at = await read();
+        if (!at.over) return false;
+      }
+      this.box = box;
+      const from = at;
+      for (let turn = 0; turn < count; turn++) {
+        if (turn && !this.firefox && !(await read()).over) break;
+        await page.mouse.wheel(...[x, y].map((value) => turn < Math.abs(value) ? Math.sign(value) * step : 0));
+        this.wheeled = Date.now();
+        if (!this.late()) await sleep(12 + Math.random() * 25);
+        // The first step shows whether the wheel reaches this box at all.
+        for (let wait = 0; !round && !turn && at.x === from.x && at.y === from.y; wait++) {
+          if (wait === 8) return false;
+          await sleep(30);
+          at = await read();
+        }
+      }
+      // The page glides to its place, and can take a moment to start.
+      const there = () => goes !== Infinity && [[from.x + x * goes, at.x, at.endX], [from.y + y * goes, at.y, at.endY]]
+        .every(([value, now, end]) => Math.abs(Math.min(end, Math.max(0, value)) - now) < 1);
+      for (let last = at, since = Date.now(); !there() && Date.now() - since < 160;) {
+        await sleep(30);
+        at = await read();
+        if (at.x !== last.x || at.y !== last.y) { last = at; since = Date.now(); }
+      }
+      const gone = Math.max(Math.abs(at.x - from.x), Math.abs(at.y - from.y));
+      if (!gone) return false;
+      if (this.firefox && at.y > 0 && at.y < at.endY - 1) this.lines = { box, step: gone / count };
+    }
+    return true;
   }
 
   async modifiers(keyboard, wanted) {
@@ -628,18 +810,49 @@ export class SyncPlayer {
     }
   }
 
+  /** Where the event happened, in this window: the same place of the same element, on the screen's pixels. */
   async point(page, event, ms) {
     const element = await this.find(page, event, ms);
-    if (event.k !== "move") await element.evaluateInUtility(([, node]) => {
-      const box = node.getBoundingClientRect();
-      if (box.top < 0 || box.left < 0 || box.bottom > innerHeight || box.right > innerWidth) node.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-    });
-    const box = await element.boundingBox();
-    if (!box) throw new Error("the same element is not visible");
-    const { x, y, w, h } = event.at;
-    // Keep the exact distance from the corner while it fits, so sliders and drawings match.
-    const inside = (value, size, from) => event.drag || event.k === "up" || Math.abs(size - from) < 2 ? value : from ? Math.min(size - 1, Math.max(1, value * size / from)) : size / 2;
-    return { x: box.x + inside(x, box.width, w), y: box.y + inside(y, box.height, h) };
+    const exact = event.drag || event.k === "up";
+    const look = async (hidden) => {
+      const spot = await element.evaluateInUtility(([, node, { at, exact, show, hidden }]) => {
+        const inBox = () => {
+          const box = node.getBoundingClientRect();
+          // Keep the exact distance from the corner while it fits, so sliders and drawings match.
+          const inside = (value, size, from) => exact || Math.abs(size - from) < 2 ? value : from ? Math.min(size - 1, Math.max(1, value * size / from)) : size / 2;
+          const x = inside(at.x, box.width, at.w), y = inside(at.y, box.height, at.h);
+          return { x, y, left: box.left + x, top: box.top + y };
+        };
+        const hit = () => {
+          const { left, top } = inBox();
+          const found = document.elementFromPoint(left, top);
+          return !!found && (found.contains(node) || node.contains(found));
+        };
+        if (show && (hidden || !hit())) {
+          node.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          const { top } = inBox();
+          if (top < 0 || top >= innerHeight) window.scrollBy({ top: top - innerHeight / 2, behavior: "instant" });
+        }
+        // Where the page stands on the screen. The first pointer move tells it exactly.
+        const edge = (outerWidth - innerWidth) / 2;
+        const stand = globalThis.__aliasmodeStand ??= { x: screenX + edge, y: screenY + outerHeight - innerHeight - edge };
+        if (!stand.known) {
+          stand.known = true;
+          window.addEventListener("pointermove", (move) => { stand.x = move.screenX - move.clientX; stand.y = move.screenY - move.clientY; }, { capture: true, passive: true });
+        }
+        const { left, top } = node.getBoundingClientRect();
+        return { ...inBox(), ratio: devicePixelRatio, screen: { x: stand.x + left, y: stand.y + top } };
+      }, { at: event.at, exact, show: event.k !== "move", hidden });
+      const box = await element.boundingBox();
+      if (!box) throw new Error("the same element is not visible");
+      return { x: box.x + spot.x, y: box.y + spot.y, ratio: spot.ratio, off: this.firefox ? undefined : { x: spot.screen.x - box.x, y: spot.screen.y - box.y } };
+    };
+    const to = await look(false);
+    if (!event.frame || exact || event.k === "move") return to;
+    // The frame around the element can be out of sight itself.
+    const world = await implOf(page.mainFrame())._utilityContext();
+    const [width, height] = await world.evaluate(() => [innerWidth, innerHeight]);
+    return to.x >= 0 && to.y >= 0 && to.x < width && to.y < height ? to : look(true);
   }
 
   async stop() {
