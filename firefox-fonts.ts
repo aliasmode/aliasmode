@@ -6,7 +6,7 @@
  * passes the folder to the engine in the aliasmode:fontsDir config key. All profiles
  * share one copy. The host's own OS needs no pack: the engine uses the real fonts.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { renameWhenUnlocked } from "./browser-install.ts";
@@ -18,6 +18,8 @@ export type FontPackOs = "windows" | "macos" | "linux";
 export interface FirefoxFontPack {
   os: FontPackOs;
   asset: string;
+  /** The engine release that holds the asset, when it is not FONT_PACK_RELEASE. */
+  release?: string;
   size: number;
   sha256: string;
   /** Font files in the pack, checked after unpacking. */
@@ -26,16 +28,17 @@ export interface FirefoxFontPack {
 
 // The packs are published with the engine release that stopped carrying them. A
 // later engine can keep these pins: a pack changes only when its fonts change.
-// Revision 2 changes the macOS pack only (the Windows and Linux zips are byte-identical): it adds
-// Apple's Hiragino faces and a cmap that Firefox off macOS reads for Geneva, Apple Symbols, Big Caslon
-// and STHeiti, so every family a macOS profile lists draws on Windows and Linux.
+// macOS revision 2 adds Apple's Hiragino faces and a cmap that Firefox off macOS reads for Geneva, Apple
+// Symbols, Big Caslon and STHeiti, so every family a macOS profile lists draws on Windows and Linux.
+// Windows revision 3 holds the fonts of Windows 11 25H2 (26200.10251). The earlier one was an older
+// Windows' and had no Cascadia Code, Cascadia Mono, Sans Serif Collection or SimSun-ExtG.
 const FONT_PACK_RELEASE = "aliasmode-runtime-159.0-beta.43-r2";
-const FONT_PACK_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
 
 export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> = {
   windows: {
-    os: "windows", asset: "aliasmode-fonts-windows-2.zip", size: 189218542, files: 144,
-    sha256: "e5ed1bea592a0bf8e43f4564c83ce418cc823d2f605454b806c1744df8215410",
+    // TODO-PIN-160: published with the next engine release; name that release's tag here.
+    os: "windows", asset: "aliasmode-fonts-windows-3.zip", release: "aliasmode-runtime-159.0-beta.43-r4", size: 202268920, files: 145,
+    sha256: "0339ad17ff05f1a8ac026926714ab9215275af807bbc88ce26bea4f10faaadda",
   },
   macos: {
     os: "macos", asset: "aliasmode-fonts-macos-2.zip", size: 419614561, files: 367,
@@ -52,7 +55,7 @@ const PACKS_DIR = "firefox-fonts";
 const STAMP = "pack.sha256";
 
 export function firefoxFontPackUrl(pack: FirefoxFontPack): string {
-  return `${FONT_PACK_BASE}/${pack.asset}`;
+  return `https://github.com/aliasmode/aliasmode-firefox/releases/download/${pack.release ?? FONT_PACK_RELEASE}/${pack.asset}`;
 }
 
 /** The pack a profile of this OS needs on this computer; none for the computer's own OS. */
@@ -83,7 +86,12 @@ export function firefoxFontPackInstalled(root: string, pack: FirefoxFontPack): b
  * Without them those processes cannot load the fonts the main process lists.
  */
 export function firefoxFontPackPrefs(fontsDir: string, platform: NodeJS.Platform = process.platform): Record<string, string> {
-  if (platform === "darwin") return { "security.sandbox.content.mac.testing_read_path1": fontsDir };
+  if (platform === "darwin") {
+    // macOS checks the path without links: one inside a linked folder (/var is /private/var) gave no font at all.
+    let real = fontsDir;
+    try { real = realpathSync(fontsDir); } catch { /* not installed yet */ }
+    return { "security.sandbox.content.mac.testing_read_path1": real };
+  }
   // Windows: the folder itself (to list it) and, with the trailing separator, its files.
   if (platform === "win32") return { "security.sandbox.content.read_path_whitelist": `${fontsDir},${fontsDir}\\` };
   // Linux: a trailing slash allows the folder's whole tree; without it, only the folder itself.

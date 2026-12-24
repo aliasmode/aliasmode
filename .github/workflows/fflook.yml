@@ -49,11 +49,27 @@ jobs:
               curl -fsSL -o "$T/ff.tar.xz" "$B/linux-x86_64/en-US/firefox-$V.tar.xz"; tar -xJf "$T/ff.tar.xz" -C "$T/stock"; stock=$T/stock/firefox/firefox;;
           esac
           test -f "$ours"; test -f "$stock"; echo "OURS=$ours" >> "$GITHUB_ENV"; echo "STOCK=$stock" >> "$GITHUB_ENV"
+      - name: The new Windows font pack
+        if: runner.os != 'Windows'
+        run: |
+          gh run download 51537443594 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$RUNNER_TEMP/packs"
+          d="$RUNNER_TEMP/fflook-runtimes/firefox-fonts/windows-0339ad17ff05f1a8"; mkdir -p "$d/fonts"
+          unzip -q "$RUNNER_TEMP/packs/aliasmode-fonts-windows-3.zip" -d "$d/fonts"
+          printf %s 0339ad17ff05f1a8ac026926714ab9215275af807bbc88ce26bea4f10faaadda > "$d/pack.sha256"; ls "$d/fonts" | wc -l
+      - name: Font substitutes of Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force look | Out-Null
+          $k = Get-Item "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes"
+          $k.GetValueNames() | ForEach-Object { "$_=$($k.GetValue($_))" } | Out-File -Encoding utf8 "look/${{ matrix.os }}-substitutes.txt"
+          Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
+        env: { PROBES: "look,probe,math,names,fonts,fonts3,fonts4" }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
-          for who in stock windows macos linux; do
+          for who in stock windows macos; do
             exe=$OURS; [ $who = stock ] && exe=$STOCK
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
             tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
