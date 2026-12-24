@@ -65,7 +65,7 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "popup", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
+        env: { PROBES: "emoji", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
         run: |
           mkdir -p look
           look() { bun scripts/fflook/fflook.ts "look/$1.json" "$2" "$3" > "look/$1.log" 2>&1 || echo "$1: $?"; echo "$1 $(cat "look/$1.json" | cut -c1-900)"; }
