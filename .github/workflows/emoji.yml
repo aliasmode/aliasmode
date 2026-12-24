@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/hlsl] } }
 permissions: { contents: read }
 jobs:
   text:
-    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15, windows-latest] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults: { run: { shell: bash } }
@@ -14,7 +14,7 @@ jobs:
       - run: |
           mkdir -p out; sw_vers || true
           if [ "$RUNNER_OS" = Windows ]; then S="/c/Program Files/Google/Chrome/Application/chrome.exe"; else S="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; fi
-          one() { n=$1; shift; PROBE=./emoji3.js node scripts/osp/p.mjs "$@" --use-mock-keychain > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -la out; }
+          one() { n=$1; shift; PROBE=./emoji4.js node scripts/osp/p.mjs "$@" --use-mock-keychain > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -la out; }
           one stock "$S" --force-device-scale-factor=1
       - uses: actions/upload-artifact@v4
         if: always()
