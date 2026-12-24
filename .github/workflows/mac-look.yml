@@ -1,0 +1,20 @@
+name: mac look test
+on: { push: { branches: [tmp/mac-look] } }
+permissions: { contents: read, actions: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - name: Engine
+        run: |
+          a=macos-arm64; [ "$(uname -m)" = x86_64 ] && a=macos-x64; T=$RUNNER_TEMP
+          curl -sSfL -o "$T/c.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-$a.zip"; mkdir -p "$T/cx"; ditto -x -k "$T/c.zip" "$T/cx"
+          echo "CR=$(find "$T/cx" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" >> "$GITHUB_ENV"
+          ls "/Applications/Google Chrome.app/Contents/MacOS/"; "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+      - run: bun scripts/maclook/look.ts "$CR" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
