@@ -591,7 +591,7 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     // A fixed cache size (in KB) instead of one sized from free disk; pages cannot read it.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
-    ...(host && host !== os ? personaOsPrefs(os) : {}),
+    ...(host && host !== os ? personaOsPrefs(os, host) : {}),
     // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
     // geolocation:* position near the exit; one without fails like a computer that cannot locate itself.
     "geo.provider.use_corelocation": false,
@@ -684,49 +684,77 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
 };
 
 /**
- * The system colours stock Firefox 156 on Windows shows pages where Linux and macOS show their own
- * (measured: Highlight, SelectedItem, AccentColor, -moz-Dialog, -moz-DialogText, -moz-MenuHover;
- * pref names from widget/nsXPLookAndFeel.cpp). Stock macOS values are not measured yet, so a macOS
- * profile keeps this computer's.
+ * System colours stock Firefox 159 shows pages where the systems differ, as [light, dark] (read on Windows 11,
+ * macOS 15 and Linux with GTK's default theme; pref names from widget/nsXPLookAndFeel.cpp). Two are Gecko's own
+ * marks: rgba(1, 0, 0, 0) is transparent and rgba(2, 0, 0, 0) is the text's own colour.
  */
-const WINDOWS_COLORS = {
-  "ui.highlight": "#0078d7", "ui.selecteditem": "#0078d7", "ui.accentcolor": "#0060df",
-  "ui.-moz-dialog": "#ffffff", "ui.-moz-dialogtext": "#000000", "ui.-moz_menuhover": "#e0e0e6",
+const PERSONA_COLORS: Record<PersonaOs, Record<string, readonly [string, string]>> = {
+  windows: {
+    "ui.accentcolor": ["#0060df", "#0060df"],
+    "ui.highlight": ["#0078d4", "rgba(0, 221, 255, 0.306)"], "ui.highlighttext": ["#ffffff", "rgba(2, 0, 0, 0)"],
+    "ui.selecteditem": ["#0078d4", "#00ddff"], "ui.selecteditemtext": ["#ffffff", "#2b2a33"],
+    "ui.-moz-cellhighlight": ["#cecece", "#00ddff"], "ui.-moz_cellhighlighttext": ["#000000", "#2b2a33"],
+    "ui.-moz-dialog": ["#ffffff", "#23222b"], "ui.-moz-dialogtext": ["#000000", "#fbfbfe"], "ui.-moz_oddtreerow": ["#ffffff", "#23222b"],
+    "ui.-moz_menuhover": ["rgba(0, 0, 0, 0.118)", "rgba(255, 255, 255, 0.118)"],
+    "ui.-moz_menuhovertext": ["#15141a", "#fbfbfe"], "ui.-moz_menubarhovertext": ["#15141a", "#fbfbfe"],
+  },
+  macos: {
+    "ui.accentcolor": ["#007aff", "#007aff"],
+    "ui.highlight": ["rgba(103, 176, 255, 0.498)", "#3f638b"], "ui.highlighttext": ["rgba(2, 0, 0, 0)", "rgba(2, 0, 0, 0)"],
+    "ui.selecteditem": ["#0064e1", "#0059d1"], "ui.selecteditemtext": ["#ffffff", "#ffffff"],
+    "ui.-moz-cellhighlight": ["#dcdcdc", "#464646"], "ui.-moz_cellhighlighttext": ["rgba(0, 0, 0, 0.847)", "rgba(255, 255, 255, 0.847)"],
+    "ui.-moz-dialog": ["#ececec", "#282828"], "ui.-moz-dialogtext": ["rgba(0, 0, 0, 0.847)", "rgba(255, 255, 255, 0.847)"],
+    "ui.-moz_oddtreerow": ["#f4f5f5", "rgba(255, 255, 255, 0.047)"],
+    "ui.-moz_menuhover": ["#0064e1", "#0059d1"], "ui.-moz_menuhovertext": ["#ffffff", "#ffffff"], "ui.-moz_menubarhovertext": ["#000000", "#000000"],
+  },
+  linux: {
+    "ui.accentcolor": ["#3584e4", "#3584e4"],
+    "ui.highlight": ["#3584e4", "#3584e4"], "ui.highlighttext": ["#ffffff", "#ffffff"],
+    "ui.selecteditem": ["#3584e4", "#15539e"], "ui.selecteditemtext": ["#ffffff", "#ffffff"],
+    "ui.-moz-cellhighlight": ["#e1e1e1", "#0f0f0f"], "ui.-moz_cellhighlighttext": ["#000000", "#ffffff"],
+    "ui.-moz-dialog": ["#fafafb", "#36363a"], "ui.-moz-dialogtext": ["#323237", "#ffffff"], "ui.-moz_oddtreerow": ["rgba(1, 0, 0, 0)", "rgba(1, 0, 0, 0)"],
+    "ui.-moz_menuhover": ["#3584e4", "#15539e"], "ui.-moz_menuhovertext": ["#ffffff", "#ffffff"], "ui.-moz_menubarhovertext": ["#000000", "#000000"],
+  },
 };
 
 /**
  * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
- * cos, tan and pow, double-click and middle-click, the full-screen change, and Windows 11's scrollbars.
+ * cos, tan and pow, double-click and middle-click, and Windows 11's scrollbars.
  */
 const WINDOWS_BEHAVIOR = {
   "javascript.options.use_ucrt_math": true,
-  "layout.word_select.eat_space_to_next_word": true, "general.autoScroll": true,
+  "layout.word_select.eat_space_to_next_word": true,
   "middlemouse.paste": false, "middlemouse.scrollbarPosition": false,
-  "full-screen-api.transition-duration.enter": "200 200", "full-screen-api.transition-duration.leave": "200 200",
   "widget.non-native-theme.scrollbar.style": 5,
   "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
 };
 
 /**
- * The look stock Firefox 156 on Linux (GTK's default Adwaita theme) shows pages where a Linux
- * profile on Windows showed Windows' (measured): system colours and -moz-OddTreeRow's transparent
- * (Gecko's NS_TRANSPARENT). AccentColor follows the theme's accent on Linux; Windows shows Firefox's
- * own unless use-theme-accent is on.
+ * Stock defaults that depend on the system Firefox was built for and that a page can see
+ * (modules/libpref/init): -moz-osx-font-smoothing, Notification.requireInteraction, GPUDevice's
+ * importExternalTexture, the keys of accesskey, whether a click focuses a button, touch events (never
+ * on a Mac), HDR video, automatic scrolling, the full-screen fade and what a double-click selects.
+ * Firefox's controls take the system's accent colour everywhere but on Windows.
  */
-const LINUX_LOOK = {
-  "widget.non-native-theme.use-theme-accent": true,
-  "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.accentcolor": "#3584e4",
-  "ui.-moz-dialog": "#fafafb", "ui.-moz-dialogtext": "#323237", "ui.-moz_menuhover": "#3584e4", "ui.-moz_menuhovertext": "#ffffff",
-  "ui.-moz_menubarhovertext": "#000000", "ui.-moz-cellhighlight": "#e1e1e1", "ui.-moz_oddtreerow": "rgba(1, 0, 0, 0)",
-};
+function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
+  const mac = os === "macos", fade = os === "linux" ? "0 0" : "200 200";
+  return {
+    "layout.css.osx-font-smoothing.enabled": mac, "dom.webnotifications.requireinteraction.enabled": !mac,
+    "dom.webgpu.external-texture.enabled": os !== "linux", "ui.key.contentAccess": mac ? 6 : 5,
+    "accessibility.mouse_focuses_formcontrol": mac ? 2 : 1, ...(mac ? { "dom.w3c_touch_events.enabled": 0 } : { "gfx.color_management.hdr": false }),
+    "general.autoScroll": os !== "linux", "full-screen-api.transition-duration.enter": fade, "full-screen-api.transition-duration.leave": fade,
+    "editor.word_select.delete_space_after_doubleclick_selection": mac, "widget.non-native-theme.use-theme-accent": os !== "windows",
+  };
+}
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
  * generic and emoji fonts, the monospace size and Thai minimum size, overlay scrollbars that take no
- * room in the page, the doubled wheel step (not on macOS), and on Windows and Linux the system colours
- * and Windows' behaviour.
+ * room in the page, the doubled wheel step (not on macOS), the system colours, what Firefox is built
+ * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
+ * come from Firefox's own code (fdlibm), as there.
  */
-function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
+function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValue> {
   const { emoji, groups } = PERSONA_FONTS[os];
   const linux = os === "linux";
   const prefs: Record<string, JsonValue> = { "font.name-list.emoji": emoji, "font.minimum-size.th": linux ? 13 : 10 };
@@ -736,7 +764,11 @@ function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
-  return { ...prefs, ...os === "windows" ? { ...WINDOWS_COLORS, ...WINDOWS_BEHAVIOR } : linux ? LINUX_LOOK : {} };
+  for (const [name, [light, dark]] of Object.entries(PERSONA_COLORS[os])) {
+    prefs[name] = light;
+    prefs[`${name}.dark`] = dark;
+  }
+  return { ...prefs, ...builtForPrefs(os), ...os === "windows" ? WINDOWS_BEHAVIOR : host === "windows" ? { "javascript.options.use_fdlibm_for_sin_cos_tan": true } : {} };
 }
 
 export function firefoxPersonaOs(profile: Profile, config: Record<string, JsonValue> = profile.firefox?.config ?? {}): PersonaOs {

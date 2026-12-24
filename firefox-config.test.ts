@@ -216,20 +216,28 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.fantasy.x-western": "Arial", "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla",
     "font.name-list.sans-serif.zh-CN": "Microsoft YaHei, SimHei, Noto Sans CJK SC, Noto Sans SC",
     "font.size.monospace.x-western": 13, "font.minimum-size.th": 10,
-    "ui.highlight": "#0078d7", "ui.selecteditem": "#0078d7", "ui.accentcolor": "#0060df",
-    "ui.-moz-dialog": "#ffffff", "ui.-moz-dialogtext": "#000000", "ui.-moz_menuhover": "#e0e0e6",
+    // Windows 11's colours, for light pages and for dark ones.
+    "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
+    "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
+    "ui.-moz-dialog": "#ffffff", "ui.-moz-dialog.dark": "#23222b", "ui.-moz-dialogtext": "#000000",
   });
   // Windows has no fantasy default but in x-western, where stock Firefox draws it in Arial.
   expect(crossOs(onLinux).filter((key) => key.startsWith("font.name-list.fantasy."))).toEqual(["font.name-list.fantasy.x-western"]);
-  expect(firefoxStartupPrefs(windows, "darwin", "arm64")).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d7" });
+  expect(firefoxStartupPrefs(windows, "darwin", "arm64")).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4" });
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
   expect(macOnWindows).toMatchObject({
     "font.name-list.serif.x-western": "Times, Times New Roman", "font.name-list.sans-serif.x-western": "Helvetica, Arial",
     "font.name-list.monospace.x-western": "Menlo", "font.name-list.cursive.x-western": "Apple Chancery",
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
   });
-  // Stock macOS colours are not measured yet: a macOS profile keeps the computer's.
-  expect(crossOs(macOnWindows).filter((key) => key.startsWith("ui."))).toEqual(["ui.useOverlayScrollbars"]);
+  expect(macOnWindows).toMatchObject({
+    "ui.highlight": "rgba(103, 176, 255, 0.498)", "ui.highlight.dark": "#3f638b", "ui.accentcolor": "#007aff", "ui.-moz-dialog": "#ececec",
+  });
+  // Every system names the same colours, each for light and dark pages.
+  const colours = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^ui\.(accent|highlight|selecteditem|-moz)/.test(key)).sort();
+  expect(colours(macOnWindows)).toEqual(colours(onLinux));
+  expect(colours(firefoxStartupPrefs(linux, "win32", "x64"))).toEqual(colours(onLinux));
+  expect(colours(onLinux).filter((key) => !key.endsWith(".dark")).map((key) => `${key}.dark`)).toEqual(colours(onLinux).filter((key) => key.endsWith(".dark")));
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }
@@ -245,6 +253,18 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
     "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
   };
   const wheel = "mousewheel.system_scroll_override.enabled";
+  // What Firefox is built with for one system and a page can see; the computer's own defaults on that system.
+  const built = (persona: Profile, platform: NodeJS.Platform) => {
+    const prefs = firefoxStartupPrefs(persona, platform, "x64");
+    return ["layout.css.osx-font-smoothing.enabled", "dom.webnotifications.requireinteraction.enabled", "dom.webgpu.external-texture.enabled",
+      "ui.key.contentAccess", "accessibility.mouse_focuses_formcontrol", "dom.w3c_touch_events.enabled", "full-screen-api.transition-duration.enter",
+      "javascript.options.use_fdlibm_for_sin_cos_tan"].map((key) => prefs[key]);
+  };
+  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined]);
+  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true]);
+  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true]);
+  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined]);
+  expect(built(apple, "darwin")).toEqual(Array(8).fill(undefined));
   expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
   expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
   // Another processor type: 1 Intel, 2 AMD, 3 ARM.
@@ -271,7 +291,7 @@ test("a Linux profile on another computer gets Linux's stock fonts, GTK colours 
     "font.name-list.fantasy.x-western": "Arimo", "font.name-list.emoji": "Noto Color Emoji, Twemoji Mozilla",
     "font.size.monospace.x-western": 12, "font.minimum-size.th": 13,
     "font.name-list.sans-serif.ja": "Noto Sans JP", "font.name-list.serif.zh-CN": "Noto Sans SC", "font.name-list.monospace.zh-HK": "Noto Sans TC",
-    "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.accentcolor": "#3584e4",
+    "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.selecteditem.dark": "#15539e", "ui.accentcolor": "#3584e4",
     "ui.-moz-dialog": "#fafafb", "ui.-moz-dialogtext": "#323237", "ui.-moz_menuhover": "#3584e4", "ui.-moz_menuhovertext": "#ffffff",
     "ui.-moz_menubarhovertext": "#000000", "ui.-moz-cellhighlight": "#e1e1e1", "ui.-moz_oddtreerow": "rgba(1, 0, 0, 0)",
     "ui.useOverlayScrollbars": 1,
@@ -280,7 +300,7 @@ test("a Linux profile on another computer gets Linux's stock fonts, GTK colours 
   const pack = new Set(["Tinos", "Arimo", "Cousine", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Noto Sans TC"]);
   for (const [key, value] of Object.entries(onWindows)) if (/^font\.name-list\.(?!emoji)/.test(key)) expect(pack.has(String(value))).toBe(true);
   // No Windows font or colour is left in place of a Linux one.
-  expect(Object.values(onWindows).some((value) => /Segoe|Times New Roman|Consolas|#0078d7/.test(String(value)))).toBe(false);
+  expect(Object.values(onWindows).some((value) => /Segoe|Times New Roman|Consolas|#0078d4/.test(String(value)))).toBe(false);
   expect(firefoxStartupPrefs(linux, "darwin", "arm64")).toMatchObject({ "font.name-list.emoji": "Noto Color Emoji, Twemoji Mozilla", "ui.useOverlayScrollbars": 1 });
 });
 
