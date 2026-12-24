@@ -1,10 +1,19 @@
 name: mac faces
 on: { push: { branches: [tmp/mac-faces] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 jobs:
   faces:
-    runs-on: macos-15
-    timeout-minutes: 10
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v4
-      - run: sw_vers; swiftc -O scripts/osp/faces.swift -o "$RUNNER_TEMP/faces"; "$RUNNER_TEMP/faces"
+      - run: |
+          gh run download 51553731871 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$RUNNER_TEMP/packs"
+          mkdir -p "$RUNNER_TEMP/win" out; unzip -q "$RUNNER_TEMP/packs/aliasmode-fonts-windows-3.zip" -d "$RUNNER_TEMP/win"; ls "$RUNNER_TEMP/win" | wc -l
+          swiftc -O -o pack scripts/osp/pack.swift 2>&1 | grep -E "error" || true
+          ./pack "$(cd "$RUNNER_TEMP/win" && pwd -P)" > "out/pack-${{ matrix.os }}.txt" 2>&1; wc -l out/*
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "pack-${{ matrix.os }}", path: out }
