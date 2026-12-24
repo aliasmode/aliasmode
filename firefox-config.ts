@@ -462,37 +462,22 @@ const HISTORIC_NOTO = [
 ].map((script) => `Noto Sans ${script}`);
 
 /**
- * Groups of rarely used families a stock install has, each shown by `presence` of profiles. Core
- * families and the families detectors use to tell the OS version (FONT_VERSION_MARKERS) are never
- * in a group. Windows has none: every Windows 10 and 11 has its handwriting, supplemental-script,
- * historic-script and CJK Extension B families, and Pixelscan treats a missing one as a tell. The
- * fonts real Windows computers differ by (Microsoft Office, optional language features) are not in
- * the Windows font pack, so Windows profiles show the same list.
+ * Groups of rarely used families of a Linux computer, each shown by `presence` of profiles. Windows and macOS have
+ * none: every installation has all fonts of its system, and Pixelscan treats a missing one as a tell. The fonts real
+ * Windows computers differ by (Microsoft Office, optional language features) are not in the Windows font pack.
  */
-const OPTIONAL_FONT_GROUPS: Record<PersonaOs, Array<{ id: string; presence: number; fonts: string[] }>> = {
-  windows: [],
-  macos: [
-    { id: "decorative", presence: 0.7, fonts: ["Academy Engraved LET", "Bodoni Ornaments", "Chalkduster", "Herculanum", "Hoefler Text Ornaments", "Party LET", "Phosphate", "Savoye LET", "Trattatello", "Zapfino"] },
-    { id: "pt", presence: 0.7, fonts: ["PT *"] },
-    { id: "stix-legacy", presence: 0.75, fonts: ["STIX*"] },
-    { id: "historic-scripts", presence: 0.7, fonts: HISTORIC_NOTO },
-  ],
-  linux: [
-    { id: "noto-serif", presence: 0.7, fonts: ["Noto Serif *"] },
-    { id: "tifinagh-variants", presence: 0.75, fonts: ["Noto Sans Tifinagh *"] },
-    { id: "historic-scripts", presence: 0.7, fonts: HISTORIC_NOTO },
-    { id: "minority-scripts", presence: 0.75, fonts: [
-      "Adlam", "Bamum", "Bassa Vah", "Batak", "Buginese", "Buhid", "Chakma", "Cham", "Deseret", "Hanifi*", "Hanunoo",
-      "Kayah Li", "Lepcha", "Limbu", "Lisu", "Mandaic", "Medefaidrin", "Meetei Mayek", "Mende Kikakui", "Miao", "Mro",
-      "NKo", "Newa", "Ol Chiki", "Osage", "Osmanya", "Pahawh Hmong", "Pau Cin Hau", "Rejang", "Samaritan", "Saurashtra",
-      "Shavian", "Sora*", "Soyombo", "Sundanese", "Syloti Nagri", "Tagalog", "Tagbanwa", "Tai Le", "Tai Tham", "Tai Viet",
-      "Vai", "Wancho", "Warang Citi", "Yi", "Zanabazar Square",
-    ].map((script) => `Noto Sans ${script}`) },
-  ],
-};
-
-/** Families CreepJS reads the macOS version from; a group pattern never hides them. */
-const FONT_VERSION_MARKERS = new Set(["Noto Sans Canadian Aboriginal", "Noto Sans Gunjala Gondi", "Noto Sans Masaram Gondi", "Noto Serif Yezidi", "STIX Two Math", "STIX Two Text"]);
+const LINUX_FONT_GROUPS: Array<{ id: string; presence: number; fonts: string[] }> = [
+  { id: "noto-serif", presence: 0.7, fonts: ["Noto Serif *"] },
+  { id: "tifinagh-variants", presence: 0.75, fonts: ["Noto Sans Tifinagh *"] },
+  { id: "historic-scripts", presence: 0.7, fonts: HISTORIC_NOTO },
+  { id: "minority-scripts", presence: 0.75, fonts: [
+    "Adlam", "Bamum", "Bassa Vah", "Batak", "Buginese", "Buhid", "Chakma", "Cham", "Deseret", "Hanifi*", "Hanunoo",
+    "Kayah Li", "Lepcha", "Limbu", "Lisu", "Mandaic", "Medefaidrin", "Meetei Mayek", "Mende Kikakui", "Miao", "Mro",
+    "NKo", "Newa", "Ol Chiki", "Osage", "Osmanya", "Pahawh Hmong", "Pau Cin Hau", "Rejang", "Samaritan", "Saurashtra",
+    "Shavian", "Sora*", "Soyombo", "Sundanese", "Syloti Nagri", "Tagalog", "Tagbanwa", "Tai Le", "Tai Tham", "Tai Viet",
+    "Vai", "Wancho", "Warang Citi", "Yi", "Zanabazar Square",
+  ].map((script) => `Noto Sans ${script}`) },
+];
 
 const isStrings = (value: JsonValue | undefined): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
@@ -506,6 +491,24 @@ const WINDOWS_11_FONTS = [
   "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG",
 ];
 
+/** Families of a stock macOS 15 that the engine's stock list lacks (read in stock Firefox on both kinds of Mac); the macOS font pack holds them. */
+const MACOS_15_FONTS = ["Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+
+/**
+ * Families in the font files of macOS that macOS gives to no page, by name or by local() (stock Firefox, macOS 15): the
+ * system font, legacy STIX fonts, some fallback fonts. On another OS the font pack would show them.
+ */
+const MACOS_HIDDEN_FONTS = new Set([
+  "Czcionka systemowa", "Font Sistem", "Font de sistem", "Font di sistema", "Font sustava", "Fonte do Sistema", "Järjestelmäfontti",
+  "Noto Sans CanAborig", "Noto Sans Canadian Aboriginal", "Noto Serif Hmong Nyiakeng", "Phông chữ Hệ thống", "Police système", "Rendszerbetűtípus",
+  "STIXGeneral", "STIXIntegralsD", "STIXIntegralsSm", "STIXIntegralsUp", "STIXIntegralsUpD", "STIXIntegralsUpSm", "STIXNonUnicode",
+  "STIXSizeFiveSym", "STIXSizeFourSym", "STIXSizeOneSym", "STIXSizeThreeSym", "STIXSizeTwoSym", "STIXVariants", "Sistem Fontu", "Systeemlettertype",
+  "System Font", "Systemschrift", "Systemskrift", "Systemtypsnitt", "Systémové písmo", "Tipo de letra del sistema", "Tipo de letra do sistema",
+  "Tipus de lletra del sistema", "Γραμματοσειρά συστήματος", "Системний шрифт", "Системный шрифт", "גופן מערכת", "خط النظام", "आई॰टी॰एफ़॰ देवनागरी",
+  "आई॰टी॰एफ़॰ देवनागरी मराठी", "देवनागरी एम॰टी॰", "देवनागरी संगम एम॰एन॰", "श्री देवनागरी ७१४", "แบบอักษรระบบ", "システムフォント", "ヒラギノ角ゴ 簡体中文",
+  "ヒラギノ角ゴ 簡体中文 W3", "ヒラギノ角ゴ 簡体中文 W6", "系統字體", "系统字体", "시스템 서체",
+]);
+
 /**
  * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, and
  * the styles of Sitka, which Windows 10 names as families of their own. The font pack's Sitka is Windows 11's,
@@ -513,15 +516,16 @@ const WINDOWS_11_FONTS = [
  */
 const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
   windows: ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner", ...WINDOWS_11_FONTS],
+  macos: ["PingFang MO", ...MACOS_15_FONTS],
 };
 
 /**
  * Families that a profile of another OS than this computer's shows beside the stock list. Windows: what the
- * list lacks of the font pack. Linux: fontconfig's standard metric aliases answer Arial, Courier New and Times
+ * list lacks of the font pack, as on macOS. Linux: fontconfig's standard metric aliases answer Arial, Courier New and Times
  * New Roman with Arimo, Cousine and Tinos (measured in stock Firefox on Linux); on another OS they are that
  * computer's own, with the same metrics.
  */
-const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
+const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_15_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
  * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
@@ -542,15 +546,16 @@ const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
 /**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
  * stock families that list lacks (MISSING_STOCK_FONTS on that OS itself, PACK_FONTS on another one),
- * less the optional groups this profile does not draw. A list the user changed is shown as stored.
+ * less the groups a Linux profile does not draw and the fonts macOS keeps to itself. A list the user
+ * changed is shown as stored.
  */
 function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean): string[] {
   const stock = fonts[OS_FONT_KEYS[os]] as string[];
   if (stored.length !== stock.length || !stock.every((font) => stored.includes(font))) return stored;
-  const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
-  const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
-    && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
+  const groups = os === "linux" ? LINUX_FONT_GROUPS.filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts) : [];
+  const hidden = (font: string) => (os === "macos" && !ownOs && MACOS_HIDDEN_FONTS.has(font))
+    || (font !== "Noto Serif Yezidi" && groups.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : PACK_FONTS[os] ?? [])])].filter((font) => !hidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */

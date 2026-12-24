@@ -498,17 +498,25 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   const linuxOwn = ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
     "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"];
-  for (const [platform, kept] of Object.entries(core)) {
-    if (platform === "Win32") continue;
-    const stock = stocked(1, platform).firefox!.config.fonts as string[];
-    const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, platform)).fonts as string[]);
-    expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);
-    expect(lists.some((list) => list.length < stock.length)).toBe(true);
-    for (const list of lists) {
-      for (const font of kept) expect(list).toContain(font);
-      expect(list.every((font) => stock.includes(font) || (platform === "Linux x86_64" && linuxOwn.includes(font)))).toBe(true);
-    }
-    expect(firefoxLaunchConfig(stocked(1, platform)).fonts).toEqual(lists[0]!);
+  const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
+  const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, "Linux x86_64")).fonts as string[]);
+  expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);
+  expect(lists.some((list) => list.length < linuxStock.length)).toBe(true);
+  for (const list of lists) {
+    for (const font of core["Linux x86_64"]!) expect(list).toContain(font);
+    expect(list.every((font) => linuxStock.includes(font) || linuxOwn.includes(font))).toBe(true);
+  }
+  expect(firefoxLaunchConfig(stocked(1, "Linux x86_64")).fonts).toEqual(lists[0]!);
+  // Every macOS profile shows the fonts of a stock macOS 15. With the font pack on another OS the names stay out
+  // that macOS keeps from pages, the system font and legacy STIX fonts among them.
+  const macStock = [...new Set(stocked(1, "MacIntel").firefox!.config.fonts as string[])];
+  const macos15 = ["Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+  for (let seed = 1; seed <= 12; seed++) {
+    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, "PingFang MO", ...macos15]);
+    const other = firefoxLaunchConfig(stocked(seed, "MacIntel"), undefined, "/data/runtimes/firefox-fonts/macos-2/fonts").fonts as string[];
+    for (const font of [...core.MacIntel!, ...macos15, "Zapfino", "PT Sans", "Noto Sans Gothic"]) expect(other).toContain(font);
+    for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal", "PingFang MO"]) expect(other).not.toContain(font);
+    expect(other.length).toBe(macStock.length - 54 + macos15.length);
   }
   // Every Windows profile shows the whole stock list, on Windows with the named styles of Sitka:
   // Pixelscan treats the handwriting, supplemental, historic and CJK Extension B families as core fonts.
@@ -526,7 +534,6 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     }
   }
   // A Linux profile on another computer also shows what fontconfig's metric aliases answer on Linux.
-  const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
   const aliased = ["Arial", "Courier New", "Times New Roman"];
   for (let seed = 1; seed <= 12; seed++) {
     const own = firefoxLaunchConfig(stocked(seed, "Linux x86_64")).fonts as string[];
