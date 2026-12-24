@@ -1,10 +1,12 @@
 // node p.mjs <chrome> [flags...]: values of a page that follow the computer's system
-import { spawn } from "node:child_process"; import { mkdtempSync, readFileSync, existsSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
+import { spawn } from "node:child_process"; import { createServer } from "node:http"; import { mkdtempSync, readFileSync, existsSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 const [exe, ...flags] = process.argv.slice(2);
 const dir = mkdtempSync(join(tmpdir(), "osp-"));
-const p = spawn(exe, ["--no-sandbox", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", ...flags, "about:blank"], { stdio: "ignore", env: process.env });
+const srv = createServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<!doctype html><title>x</title><body></body>"); }).listen(0, "127.0.0.1"); await new Promise(r => srv.on("listening", r)); const url = `http://127.0.0.1:${srv.address().port}/`;
+const p = spawn(exe, ["--no-sandbox", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", ...flags, url], { stdio: "ignore", env: process.env });
 let port; for (let i = 0; i < 100 && !port; i++) { await new Promise(r => setTimeout(r, 200)); const f = join(dir, "DevToolsActivePort"); if (existsSync(f)) port = readFileSync(f, "utf8").split("\n")[0]; }
-const t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(x => x.type === "page");
+let t; for (let i = 0; i < 50 && !t; i++) { t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(x => x.type === "page" && x.url === url && x.title === "x"); if (!t) await new Promise(r => setTimeout(r, 200)); }
+await new Promise(r => setTimeout(r, 800));
 const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r); let id = 0; const w = new Map(); ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) w.get(m.id)(m); };
 const send = (method, params = {}) => new Promise(r => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 const probe = readFileSync(new URL("./probe.js", import.meta.url), "utf8");
