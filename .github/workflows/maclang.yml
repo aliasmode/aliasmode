@@ -1,0 +1,25 @@
+name: fonts of a Mac in other languages
+on: { push: { branches: [tmp/hlsl] } }
+permissions: { contents: read }
+jobs:
+  langs:
+    strategy: { fail-fast: false, matrix: { set: [ "ja:ja-JP:ja_JP", "ko:ko-KR:ko_KR", "zh-Hans:zh-Hans-CN:zh_CN", "zh-Hant:zh-Hant-TW:zh_TW", "zh-HK:zh-Hant-HK:zh_HK", "ur:ur-PK:ur_PK ar:ar-SA:ar_SA", "en:en-US:en_US" ] } }
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          cd "$RUNNER_TEMP"; curl -sSf --retry 4 --retry-all-errors -m 300 -o beta.dmg https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg
+          hdiutil attach -nobrowse -quiet -mountpoint "$RUNNER_TEMP/m" beta.dmg; cp -R "$RUNNER_TEMP/m/Google Chrome Beta.app" "$RUNNER_TEMP/"
+      - run: |
+          B="$RUNNER_TEMP/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"; mkdir -p out
+          export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
+          for s in ${{ matrix.set }}; do IFS=: read -r n l c <<< "$s"
+            defaults write -g AppleLanguages -array "$l"; defaults write -g AppleLocale "$c"; sleep 1; defaults read -g AppleLanguages | tr -d '\n'; echo " $n"
+            PART=u node scripts/osp/fallback.mjs "$B" --use-mock-keychain --force-device-scale-factor=1 > "out/$n.txt" 2> "out/$n.err" & p=$!; for i in $(seq 1000); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; tail -2 "out/$n.err"; pkill -f "Google Chrome Beta" || true; sleep 1
+          done; ls -la out; gzip -9 out/*.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "maclang-${{ strategy.job-index }}", path: out }
