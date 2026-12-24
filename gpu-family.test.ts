@@ -117,9 +117,8 @@ test("a new profile stores its GPU decision: the engine's family where it has on
   expect(newProfileGpuIdentity("windows", "windows", "nvidia")).toEqual({ vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" });
   expect(newProfileGpuIdentity("windows", "windows", "qualcomm")).toEqual({ vendor: "qualcomm", anchor: "windows-d3d11-qualcomm-6388f9914f3f" });
   expect(newProfileGpuIdentity("macos", "macos", "apple", "arm64")).toEqual({ vendor: "apple", anchor: "macos-metal-apple-850a91233555" });
-  expect(newProfileGpuIdentity("linux", "linux", "nvidia")).toEqual({ vendor: "nvidia", anchor: "linux-vulkan-nvidia-adf287b8f0ee" });
-  // No measured family: the engine's host-GPU switch.
-  for (const [os, vendor] of [["windows", "amd"], ["linux", "intel"], ["linux", "amd"], ["macos", "intel"], ["macos", "amd"]]) {
+  // No measured family, or one of another graphics system (NVIDIA on Linux): the engine's host-GPU switch.
+  for (const [os, vendor] of [["windows", "amd"], ["linux", "intel"], ["linux", "amd"], ["linux", "nvidia"], ["macos", "intel"], ["macos", "amd"]]) {
     expect(newProfileGpuIdentity(os!, os!, vendor)).toEqual({ vendor: vendor!, anchor: "host" });
   }
   // Another system, a computer without a known GPU, or a vendor with neither: no decision (the seed draw).
@@ -146,6 +145,8 @@ test("launch flags come only from the stored decision, never from the vendor", (
   const nvidia = { ...aliasmode, identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" } } };
   expect(chromiumGpuArgs(nvidia, {}, "windows")).toEqual(["--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9"]);
   // A stored id is sent as stored, also one this version's table does not list.
+  expect(chromiumGpuArgs({ ...aliasmode, platformOs: "linux", identity: { gpu: { vendor: "nvidia", anchor: "linux-vulkan-nvidia-adf287b8f0ee" } } }, {}, "linux"))
+    .toEqual(["--fingerprint-anchor=linux-vulkan-nvidia-adf287b8f0ee"]);
   expect(chromiumGpuArgs({ ...aliasmode, identity: { gpu: { vendor: "amd", anchor: "windows-d3d11-amd-0123456789ab" } } }, {}, "windows"))
     .toEqual(["--fingerprint-anchor=windows-d3d11-amd-0123456789ab"]);
   // A vendor without a stored anchor gets nothing, whatever the tables hold.
@@ -169,10 +170,13 @@ test("launch flags come only from the stored decision, never from the vendor", (
 test("new AliasMode Chromium profiles store the host GPU; CloakBrowser and hosts without a known GPU store none", () => {
   const host = hostPlatformOs();
   const nvidia = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "nvidia");
-  const nvidiaAnchor = { windows: "windows-d3d11-nvidia-0947761dfbe9", linux: "linux-vulkan-nvidia-adf287b8f0ee" }[host as "windows" | "linux"];
-  if (nvidiaAnchor) {
-    expect(nvidia.identity).toEqual({ gpu: { vendor: "nvidia", anchor: nvidiaAnchor }, mediaCatalogue: 2 });
-    expect(deriveFingerprintFlags(nvidia)).toContain(`--fingerprint-anchor=${nvidiaAnchor}`);
+  const nvidiaGpu = {
+    windows: { anchor: "windows-d3d11-nvidia-0947761dfbe9", flag: "--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9" },
+    linux: { anchor: "host", flag: "--fingerprint-gpu-host" },
+  }[host as "windows" | "linux"];
+  if (nvidiaGpu) {
+    expect(nvidia.identity).toEqual({ gpu: { vendor: "nvidia", anchor: nvidiaGpu.anchor }, mediaCatalogue: 2 });
+    expect(deriveFingerprintFlags(nvidia)).toContain(nvidiaGpu.flag);
   }
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "amd").identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2 });
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2 });

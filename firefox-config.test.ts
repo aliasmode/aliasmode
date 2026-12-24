@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import {
-  completeProfileFingerprint, createFirefoxProfileConfig, firefoxGraphicsRenderer, firefoxLaunchConfig, firefoxStartupPrefs, fitFirefoxWindow, graphicsIdentity,
+  completeProfileFingerprint, createFirefoxProfileConfig, firefoxGraphicsRenderer, firefoxLaunchConfig, firefoxStartupPrefs, graphicsIdentity,
   hostPersonaOs, intelMacGraphicsVendor, setFirefoxScreen,
 } from "./firefox-config.ts";
+import { launchWindow } from "./fingerprint.ts";
 import macVoiceLists from "./firefox-data/mac-voices.json";
 import { encodePortableProfile, decodePortableProfile } from "./portable-profile.ts";
+import { isSoftwareRenderer } from "./software-host.ts";
 import type { FirefoxProfileConfig, JsonValue, Profile } from "./types.ts";
 
 function profile(fingerprintSeed: number, config: Record<string, JsonValue> = {}, runtimeVersion = "156.0.1-beta.36"): Profile {
@@ -227,10 +229,36 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
   });
   // Stock macOS colours are not measured yet: a macOS profile keeps the computer's.
-  expect(crossOs(macOnWindows).some((key) => key.startsWith("ui."))).toBe(false);
+  expect(crossOs(macOnWindows).filter((key) => key.startsWith("ui."))).toEqual(["ui.useOverlayScrollbars"]);
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }
+});
+
+test("a profile of another OS computes and behaves as that OS; one of this computer's OS keeps the computer's own", () => {
+  const windows = profile(5, { "webGl:renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar" });
+  const radeon = profile(5, { "webGl:renderer": "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar" });
+  const apple = profile(5, { "navigator.platform": "MacIntel", "webGl:vendor": "Apple", "webGl:renderer": "Apple M1, or similar" });
+  const linux = profile(5, { "navigator.platform": "Linux x86_64" });
+  const windowsOnly = {
+    "javascript.options.use_ucrt_math": true, "general.autoScroll": true, "middlemouse.paste": false,
+    "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
+  };
+  const wheel = "mousewheel.system_scroll_override.enabled";
+  expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
+  expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
+  // Another processor type: 1 Intel, 2 AMD, 3 ARM.
+  expect(firefoxStartupPrefs(windows, "darwin", "arm64")).toMatchObject({ ...windowsOnly, "general.cpu_identity": 1 });
+  expect(firefoxStartupPrefs(radeon, "darwin", "arm64")["general.cpu_identity"]).toBe(2);
+  expect(firefoxStartupPrefs(linux, "darwin", "arm64")["general.cpu_identity"]).toBe(1);
+  expect(firefoxStartupPrefs(apple, "win32", "x64")).toMatchObject({ "general.cpu_identity": 3, [wheel]: false });
+  for (const [persona, platform, arch] of [[windows, "win32", "x64"], [apple, "darwin", "arm64"], [linux, "linux", "x64"], [apple, "darwin", "x64"]] as const) {
+    const prefs = firefoxStartupPrefs(persona, platform, arch);
+    for (const key of [...Object.keys(windowsOnly), wheel, "general.cpu_identity"]) expect(prefs).not.toHaveProperty([key]);
+  }
+  const keyboard = (persona: Profile, host: "windows" | "macos" | "linux") =>
+    firefoxLaunchConfig(persona, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host)["input:windowsKeyboard"];
+  expect([keyboard(windows, "linux"), keyboard(windows, "windows"), keyboard(linux, "macos"), keyboard(apple, "linux")]).toEqual([true, undefined, undefined, undefined]);
 });
 
 test("a Linux profile on another computer gets Linux's stock fonts, GTK colours and overlay scrollbars", () => {
@@ -326,77 +354,53 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
   expect(completeProfileFingerprint(newer).ua).toBe(ua("152.0"));
 });
 
-test("an existing Firefox window never exceeds its available screen", () => {
-  // Stored before the fix: a full-screen window taller than the taskbar-free area, placed above the screen.
-  const tall = firefoxLaunchConfig(profile(1, {
-    "screen.availLeft": 1920, "window.screenX": 1912, "window.screenY": -46,
-    "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1032,
-    "window.outerWidth": 1920, "window.outerHeight": 1080,
-  }));
-  expect(tall).toMatchObject({
-    "screen.width": 1920, "screen.height": 1080, "screen.availHeight": 1032, "screen.availLeft": 0,
-    "window.outerWidth": 1920, "window.outerHeight": 1032,
+test("each Firefox profile opens in its own window, the same at every start, whatever window it stored", () => {
+  // Older versions stored one size for all profiles, and before that a full-screen window above the screen.
+  const stored = (seed: number) => profile(seed, {
+    "screen.width": 1920, "screen.height": 1080, "screen.availLeft": 1920, "window.screenX": 1912, "window.screenY": -46,
+    "window.outerWidth": 1248, "window.outerHeight": 972, "window.innerWidth": 1232, "window.innerHeight": 866,
   });
-  // The 156 engine shows pages the real window position, so the stored one is not sent.
-  expect(tall).not.toHaveProperty("window.screenX");
-  expect(tall).not.toHaveProperty("window.screenY");
-  // A wide screen keeps its stored size and window.
-  const wide = firefoxLaunchConfig(profile(2, {
-    "window.screenX": 3307, "window.screenY": 180,
-    "screen.width": 5120, "screen.height": 1440, "screen.availWidth": 5120, "screen.availHeight": 1400,
-    "window.outerWidth": 1920, "window.outerHeight": 1080,
-  }));
-  expect(wide).toMatchObject({ "screen.width": 5120, "screen.height": 1440, "window.outerWidth": 1920, "window.outerHeight": 1080 });
-});
-
-test("a Firefox window on a second monitor stays on that monitor's available area", () => {
-  const monitor = {
-    "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1040,
-    "screen.availLeft": 2176, "screen.availTop": 40, "window.outerWidth": 1248, "window.outerHeight": 972,
-  };
-  const at = (screenX: number, screenY: number) => {
-    const config: Record<string, JsonValue> = { ...monitor, "window.screenX": screenX, "window.screenY": screenY };
-    fitFirefoxWindow(config);
-    return [config["window.screenX"], config["window.screenY"]];
-  };
-  expect(at(2297, 60)).toEqual([2297, 60]);
-  expect(at(3000, 200)).toEqual([2848, 108]);
-  expect(at(100, 0)).toEqual([2176, 40]);
-});
-
-test("fitting a Firefox window keeps the browser frame between outer and inner sizes", () => {
-  const config: Record<string, JsonValue> = {
-    "screen.width": 1366, "screen.height": 768, "screen.availWidth": 1400, "screen.availHeight": 728,
-    "window.outerWidth": 1400, "window.outerHeight": 800, "window.innerWidth": 1380, "window.innerHeight": 700,
-  };
-  fitFirefoxWindow(config);
-  expect(config).toMatchObject({
-    "screen.availWidth": 1366, "window.outerWidth": 1366, "window.innerWidth": 1346,
-    "window.outerHeight": 728, "window.innerHeight": 628,
-  });
+  const windows = new Set<string>();
+  for (let seed = 1; seed <= 20; seed++) {
+    const config = firefoxLaunchConfig(stored(seed)) as Record<string, number>;
+    expect(firefoxLaunchConfig(stored(seed))).toEqual(config);
+    const place = launchWindow({ fingerprintSeed: seed, screenWidth: 1920, screenHeight: 1080 }, "windows");
+    expect(config).toMatchObject({
+      "window.outerWidth": place.width, "window.outerHeight": place.height, "window.screenX": place.left, "window.screenY": place.top,
+      // The frame around the page keeps its stored size.
+      "window.innerWidth": place.width - 16, "window.innerHeight": place.height - 106,
+    });
+    expect(config["window.screenX"]! + config["window.outerWidth"]!).toBeLessThanOrEqual(config["screen.availWidth"]!);
+    expect(config["window.screenY"]! + config["window.outerHeight"]!).toBeLessThanOrEqual(config["screen.availHeight"]!);
+    windows.add(`${place.width}x${place.height}`);
+  }
+  expect(windows.size).toBe(20);
 });
 
 test.each([
   // A 1366x768 laptop at 100% with a 40 px taskbar, 1920x1080 at 125% with a 48 px one, and a 1440x900 Mac with its Dock.
-  ["1366x768 at 100%", { width: 1366, height: 728 }, [1366, 728], [1350, 622]],
-  ["1920x1080 at 125%", { width: 1536, height: 816 }, [1536, 816], [1520, 710]],
-  ["a 1440x900 Mac", { width: 1440, height: 801 }, [1440, 801], [1424, 695]],
-] as const)("on %s a Firefox window opens inside the display and the larger screen stays as stored", (_display, hostAvail, outer, inner) => {
+  ["1366x768 at 100%", { width: 1366, height: 728 }],
+  ["1920x1080 at 125%", { width: 1536, height: 816 }],
+  ["a 1440x900 Mac", { width: 1440, height: 801 }],
+] as const)("on %s a Firefox window opens inside the display and the larger screen stays as stored", (_display, hostAvail) => {
   const stored = profile(6, {
     "screen.width": 2560, "screen.height": 1440, "screen.availWidth": 2560, "screen.availHeight": 1392,
     "window.outerWidth": 1664, "window.outerHeight": 1296, "window.innerWidth": 1648, "window.innerHeight": 1190,
   });
   const saved = structuredClone(stored.firefox);
-  const config = firefoxLaunchConfig(stored, undefined, undefined, undefined, undefined, hostAvail);
+  const config = firefoxLaunchConfig(stored, undefined, undefined, undefined, undefined, hostAvail) as Record<string, number>;
   expect(config).toMatchObject({
     "screen.width": 2560, "screen.height": 1440, "screen.availWidth": 2560, "screen.availHeight": 1392,
-    "window.outerWidth": outer[0], "window.outerHeight": outer[1], "window.innerWidth": inner[0], "window.innerHeight": inner[1],
+    "window.outerWidth": hostAvail.width, "window.outerHeight": hostAvail.height,
+    "window.innerWidth": hostAvail.width - 16, "window.innerHeight": hostAvail.height - 106,
+    "window.screenX": 0, "window.screenY": 0,
   });
   expect(stored.firefox).toEqual(saved);
-  // A window that already fits the display keeps its size.
-  const small = profile(7, { "screen.width": 1920, "screen.height": 1080, "window.outerWidth": 1200, "window.outerHeight": 700 });
-  expect(firefoxLaunchConfig(small, undefined, undefined, undefined, undefined, { width: 1366, height: 728 }))
-    .toMatchObject({ "window.outerWidth": 1200, "window.outerHeight": 700 });
+});
+
+const windowKeys = ({ left, top, width, height }: ReturnType<typeof launchWindow>, frameWidth: number, frameHeight: number) => ({
+  "window.outerWidth": width, "window.outerHeight": height, "window.innerWidth": width - frameWidth, "window.innerHeight": height - frameHeight,
+  "window.screenX": left, "window.screenY": top,
 });
 
 test("a Firefox profile's new screen brings its usable area and a window inside it, keeping the browser frame", () => {
@@ -409,8 +413,7 @@ test("a Firefox profile's new screen brings its usable area and a window inside 
   expect([windows.screenWidth, windows.screenHeight]).toEqual([1536, 864]);
   expect(windows.firefox!.config).toMatchObject({
     "screen.width": 1536, "screen.height": 864, "screen.availLeft": 0, "screen.availTop": 0, "screen.availWidth": 1536, "screen.availHeight": 816,
-    "window.outerWidth": 1024, "window.outerHeight": 778, "window.innerWidth": 1008, "window.innerHeight": 672,
-    "window.screenX": 448, "window.screenY": 38, "navigator.hardwareConcurrency": 8,
+    ...windowKeys(launchWindow(windows, "windows"), 16, 106), "navigator.hardwareConcurrency": 8,
   });
   const mac = profile(9, {
     "navigator.platform": "MacIntel", "screen.width": 1920, "screen.height": 1080,
@@ -419,7 +422,7 @@ test("a Firefox profile's new screen brings its usable area and a window inside 
   setFirefoxScreen(mac, 1440, 900);
   expect(mac.firefox!.config).toMatchObject({
     "screen.width": 1440, "screen.height": 900, "screen.availTop": 25, "screen.availWidth": 1440, "screen.availHeight": 824,
-    "window.outerWidth": 1024, "window.outerHeight": 810, "window.innerWidth": 1024, "window.innerHeight": 718,
+    ...windowKeys(launchWindow(mac, "macos"), 0, 92),
   });
 });
 
@@ -461,7 +464,8 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   };
   // Named on a Linux computer, which draws its generic families, emoji and metric aliases in them.
   const linuxOwn = ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
-    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman"];
+    "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"];
   for (const [platform, kept] of Object.entries(core)) {
     if (platform === "Win32") continue;
     const stock = stocked(1, platform).firefox!.config.fonts as string[];
@@ -530,6 +534,90 @@ test("a macOS profile on another computer keeps its Hiragino faces: the font pac
   expect(firefoxLaunchConfig(mac).fonts).toEqual(stockMac);
 });
 
+/** A graphics identity without its extension lists, which a launch brings to the current Firefox. */
+const withoutLists = (keys: Record<string, JsonValue>) =>
+  Object.fromEntries(Object.entries(keys).filter(([key]) => !key.endsWith(":supportedExtensions")));
+
+/** Read from stock Firefox 159.0.1 on GitHub runners: Windows with Direct3D 11, and macOS on Apple silicon. */
+const STOCK_WEBGL_LISTS = {
+  windows: {
+    webGl: [
+      "ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_clip_control", "EXT_color_buffer_half_float", "EXT_depth_clamp", "EXT_float_blend",
+      "EXT_frag_depth", "EXT_polygon_offset_clamp", "EXT_shader_texture_lod", "EXT_sRGB", "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "EXT_texture_mirror_clamp_to_edge", "OES_element_index_uint",
+      "OES_fbo_render_mipmap", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float",
+      "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers",
+      "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+    webGl2: [
+      "EXT_clip_control", "EXT_color_buffer_float", "EXT_depth_clamp", "EXT_float_blend", "EXT_polygon_offset_clamp", "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "EXT_texture_mirror_clamp_to_edge", "EXT_texture_norm16",
+      "OES_draw_buffers_indexed", "OES_texture_float_linear", "OVR_multiview2", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+  },
+  macos: {
+    webGl: [
+      "ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_color_buffer_half_float", "EXT_depth_clamp", "EXT_float_blend", "EXT_frag_depth",
+      "EXT_shader_texture_lod", "EXT_sRGB", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic", "OES_element_index_uint",
+      "OES_fbo_render_mipmap", "OES_standard_derivatives", "OES_texture_float", "OES_texture_float_linear", "OES_texture_half_float",
+      "OES_texture_half_float_linear", "OES_vertex_array_object", "WEBGL_color_buffer_float", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_depth_texture", "WEBGL_draw_buffers",
+      "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+    webGl2: [
+      "EXT_color_buffer_float", "EXT_depth_clamp", "EXT_float_blend", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic",
+      "EXT_texture_norm16", "OES_draw_buffers_indexed", "OES_texture_float_linear", "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_lose_context", "WEBGL_provoking_vertex",
+    ],
+  },
+};
+
+test("a launch shows the WebGL lists and values of stock Firefox 159 for the stored card", () => {
+  const platform = { windows: "Win32", macos: "MacIntel", linux: "Linux x86_64" };
+  for (const os of ["windows", "macos", "linux"] as const) {
+    for (let seed = 1; seed <= 120; seed++) {
+      const card = graphicsIdentity(os, seed);
+      const stored = profile(seed, { "navigator.platform": platform[os], ...card });
+      const saved = structuredClone(stored.firefox);
+      const shown = firefoxLaunchConfig(stored) as Record<string, any>;
+      // Direct3D 11 gives every card of feature level 11 the same lists, and a Mac has one set.
+      if (os === "macos" || (os === "windows" && String(card["webGl:renderer"]).includes("vs_5_0"))) {
+        for (const context of ["webGl", "webGl2"] as const) expect(shown[`${context}:supportedExtensions`]).toEqual(STOCK_WEBGL_LISTS[os][context]);
+      }
+      for (const context of ["webGl", "webGl2"]) {
+        const list = shown[`${context}:supportedExtensions`] as string[];
+        expect(list).toContain("EXT_depth_clamp");
+        expect(list.includes("EXT_texture_norm16")).toBe(context === "webGl2");
+        for (const name of ["EXT_clip_control", "EXT_polygon_offset_clamp", "EXT_texture_mirror_clamp_to_edge"]) {
+          expect(list.includes(name)).toBe(os !== "macos");
+        }
+        expect(new Set(list).size).toBe(list.length);
+      }
+      // One driver value for both contexts: 33901 point sizes, 33902 line widths.
+      for (const name of [3379, 33901, 33902]) expect(shown["webGl:parameters"][name]).toEqual(shown["webGl2:parameters"][name]);
+      expect(shown["webGl2:parameters"][35376]).toBe(65536);
+      expect(stored.firefox).toEqual(saved);
+    }
+  }
+  // Every name ends as in stock Firefox, also one an older version stored.
+  for (const [name, expected] of [
+    ["NVIDIA GeForce GTX 980/PCIe/SSE2", "NVIDIA GeForce GTX 980, or similar"], ["Intel(R) HD Graphics 400", "Intel(R) HD Graphics 400, or similar"],
+    ["Radeon R9 200 Series, or similar", "Radeon R9 200 Series, or similar"],
+  ]) expect(onLinux(profile(1, { "navigator.platform": "Linux x86_64", "webGl:vendor": "x", "webGl:renderer": name! }))["webGl:renderer"]).toBe(expected!);
+});
+
+test("a new profile never gets a software renderer or a name stock Firefox does not show", () => {
+  for (const os of ["windows", "macos", "linux"] as const) {
+    for (let seed = 1; seed <= 500; seed++) {
+      const name = String(graphicsIdentity(os, seed)["webGl:renderer"]);
+      expect(name).toEndWith(", or similar");
+      expect(isSoftwareRenderer(name)).toBe(false);
+    }
+  }
+});
+
 test("a macOS profile shows Apple graphics only, with the texture limits stock Firefox reports on a Mac", () => {
   for (let seed = 1; seed <= 500; seed++) {
     const keys = graphicsIdentity("macos", seed);
@@ -545,13 +633,13 @@ test("a macOS profile shows Apple graphics only, with the texture limits stock F
   for (const card of [graphicsIdentity("windows", 7), intel]) {
     const stored = profile(8, { "navigator.platform": "MacIntel", ...card });
     const saved = structuredClone(stored.firefox);
-    expect(firefoxLaunchConfig(stored)).toMatchObject(apple);
+    expect(firefoxLaunchConfig(stored)).toMatchObject(withoutLists(apple));
     expect(firefoxGraphicsRenderer(stored)).toBe("Apple M1, or similar");
     expect(stored.firefox).toEqual(saved);
   }
   // A Windows profile keeps its card, and a profile without a stored card gets none.
   const windows = profile(8, graphicsIdentity("windows", 7));
-  expect(firefoxLaunchConfig(windows)).toMatchObject(graphicsIdentity("windows", 7));
+  expect(firefoxLaunchConfig(windows)).toMatchObject(withoutLists(graphicsIdentity("windows", 7)));
   expect(firefoxGraphicsRenderer(windows)).toBe(graphicsIdentity("windows", 7)["webGl:renderer"]!);
   expect(firefoxLaunchConfig(profile(8, { "navigator.platform": "MacIntel" }))).not.toHaveProperty("webGl:vendor");
   expect(firefoxGraphicsRenderer(profile(8, { "navigator.platform": "MacIntel" }))).toBeUndefined();
@@ -590,7 +678,7 @@ test("on an Intel Mac a macOS profile shows an Intel or AMD Mac card of that Mac
   const kept = profile(4, { "navigator.platform": "MacIntel", ...Object.fromEntries(Object.entries(radeon).filter(([key]) => /^webGl2?:/.test(key))) });
   expect(firefoxLaunchConfig(kept, undefined, undefined, undefined, { vendor: "amd" })).toMatchObject({ "webGl:renderer": radeon["webGl:renderer"] });
   expect(firefoxGraphicsRenderer(profile(3, { "navigator.platform": "MacIntel", ...apple }), { vendor: "amd" })).toBe(radeon["webGl:renderer"]);
-  expect(firefoxLaunchConfig(profile(8, graphicsIdentity("windows", 7)), undefined, undefined, undefined, {})).toMatchObject(graphicsIdentity("windows", 7));
+  expect(firefoxLaunchConfig(profile(8, graphicsIdentity("windows", 7)), undefined, undefined, undefined, {})).toMatchObject(withoutLists(graphicsIdentity("windows", 7)));
 });
 
 test("the Intel Mac GPU vendor comes from system_profiler, Intel first on a Mac with both", () => {
@@ -602,6 +690,13 @@ test("the Intel Mac GPU vendor comes from system_profiler, Intel first on a Mac 
   ))).toBe("intel");
   expect(intelMacGraphicsVendor(report({ _name: "Display", sppci_model: "VMware SVGA II" }))).toBeUndefined();
   expect(intelMacGraphicsVendor("not json")).toBeUndefined();
+});
+
+test("a macOS profile's window stands higher on another system by the menu bar that the engine adds there", () => {
+  const on = (host: "windows" | "macos" | "linux") => firefoxLaunchConfig(profile(11, { "navigator.platform": "MacIntel", "screen.width": 1920, "screen.height": 1080 }),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host) as Record<string, number>;
+  expect(on("macos")["window.screenY"]).toBeGreaterThanOrEqual(33);
+  for (const host of ["windows", "linux"] as const) expect(on(host)["window.screenY"]).toBe(on("macos")["window.screenY"]! - 25);
 });
 
 /** The usable area stock Firefox 156 reports with its baseline protection (GetSpoofedScreenAvailSize). */
@@ -628,12 +723,10 @@ test("an existing profile opens with stock Firefox's usable area and no touch po
   const windows = profile(3, {
     "screen.width": 1920, "screen.height": 1080, "screen.availWidth": 1920, "screen.availHeight": 1040,
     "screen.availLeft": 1920, "screen.availTop": 40, "navigator.maxTouchPoints": 2,
-    "window.outerWidth": 1248, "window.outerHeight": 1040,
   });
   const saved = structuredClone(windows.firefox);
   expect(firefoxLaunchConfig(windows)).toMatchObject({
     "screen.availLeft": 0, "screen.availTop": 0, "screen.availWidth": 1920, "screen.availHeight": 1032, "navigator.maxTouchPoints": 0,
-    "window.outerHeight": 1032,
   });
   expect(windows.firefox).toEqual(saved);
   // Whatever a macOS profile stored, it opens with the menu bar and dock stock Firefox reports.

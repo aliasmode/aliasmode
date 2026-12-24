@@ -163,6 +163,7 @@ export async function generateReleasedCatalog(tag) {
   mkdirSync(join(tmp, "agent"), { recursive: true });
   try {
     for (const file of TAG_AGENT_FILES) writeFileSync(join(tmp, "agent", file), show(`agent/${file}`));
+    writeFileSync(join(tmp, "playwright-worker.mjs"), show("playwright-worker.mjs"));
     const tools = await listHostTools(join(tmp, "agent", "mcp-host.mjs"), playwrightTools);
     return catalog({
       aliasModeVersion: pkg.version,

@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { connectChromiumForTools } from "../playwright-worker.mjs";
 
 const CAPABILITIES = ["core", "core-tabs", "vision", "pdf", "testing", "tracing"];
 const FILTERED_TOOLS = new Set(["browser_close", "browser_install"]);
@@ -48,7 +49,7 @@ export function nonClosingContext(context) {
 }
 
 export class PlaywrightToolProxy {
-  constructor(version, connectOverCDP = (...args) => chromium.connectOverCDP(...args)) {
+  constructor(version, connectOverCDP = (endpoint, { timeout }) => connectChromiumForTools(chromium, endpoint, timeout)) {
     this.version = version;
     this.connectOverCDP = connectOverCDP;
     this.tools = [];

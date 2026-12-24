@@ -100,10 +100,12 @@ const CHROMIUM_GPU_ANCHORS: Record<string, string> = {
   "windows-nvidia": "windows-d3d11-nvidia-0947761dfbe9",
   "windows-qualcomm": "windows-d3d11-qualcomm-6388f9914f3f",
   "macos-apple": "macos-metal-apple-850a91233555",
-  "linux-nvidia": "linux-vulkan-nvidia-adf287b8f0ee",
 };
-/** Host GPUs with no measured family that the engine shows as they are, on their own system. */
-const CHROMIUM_HOST_GPU_FAMILIES = new Set(["windows-amd", "linux-intel", "linux-amd", "macos-intel", "macos-amd"]);
+/**
+ * Host GPUs that the engine shows as they are, on their own system: those with no measured family, and
+ * NVIDIA on Linux, where the measured family names Vulkan while Chrome draws with OpenGL there.
+ */
+const CHROMIUM_HOST_GPU_FAMILIES = new Set(["windows-amd", "linux-intel", "linux-amd", "linux-nvidia", "macos-intel", "macos-amd"]);
 /** Selects a GPU family by its full id. */
 export const CHROMIUM_ANCHOR_SWITCH = "--fingerprint-anchor";
 /** The stored anchor for the engine's host-GPU switch. */
@@ -192,27 +194,51 @@ export function editedProfileHardware(profile: Profile, cores: number | undefine
   return (profile.engine ?? "chromium") === "chromium" && !profile.chromiumRuntime ? generateProfileHardware(profile.fingerprintSeed) : undefined;
 }
 
-/** Default launch window as fractions of the profile's screen: a tall two-thirds-width window. */
-export const DEFAULT_WINDOW_WIDTH_SCALE = 0.65;
-export const DEFAULT_WINDOW_HEIGHT_SCALE = 0.9;
+/**
+ * The bars a desktop of a system may have at the left and the top of its screen, at most: the Dock and
+ * the menu bar on a Mac, GNOME's dock and top bar on Linux (the engine's own desktops, its
+ * furniture.json). No window manager puts a window on them.
+ */
+const DESKTOP_BARS: Record<string, { left: number; top: number }> = { macos: { left: 79, top: 33 }, linux: { left: 72, top: 32 } };
+
+/** A window's place on its screen and its size, as pages measure them. */
+export interface WindowPlace {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 /**
- * The OS window size for a screen. The floors stop a small screen (e.g. 1024 -> 666px)
- * from opening as an unusable sliver. The width floor is 1024: below about 960 CSS px of page,
- * fingerprint checks such as iphey.com read a Chrome window that narrow as a different
- * Chromium browser (Naver Whale) and report the profile as inconsistent. The window is never larger than the screen, which
- * Chromium 155 refuses; a scaled display can make the screen smaller than the floors.
+ * The window a profile opens with on a screen of this size. People leave their windows in all sizes
+ * and places, so each profile has its own, drawn from its seed and the same at every start: one size
+ * for all profiles would show pages that they come from one program. The width is 58% to 75% of the
+ * screen, so several profiles fit side by side, and at least 1024: below about 960 CSS px of page,
+ * fingerprint checks such as iphey.com read a Chrome window that narrow as a different Chromium
+ * browser (Naver Whale) and report the profile as inconsistent. The window stays above the taskbar
+ * and off the bars at the top and left (DESKTOP_BARS), and is never larger than the screen, which
+ * Chromium 155 refuses; a scaled display can make the screen smaller than the floors. On a smaller
+ * display, `display` (its available area), it is made to fit.
  */
-export function launchWindowSize(
-  screenWidth: number,
-  screenHeight: number,
-  widthScale = DEFAULT_WINDOW_WIDTH_SCALE,
-  heightScale = DEFAULT_WINDOW_HEIGHT_SCALE,
-): [number, number] {
-  return [
-    Math.min(screenWidth, Math.max(1024, Math.round(screenWidth * widthScale))),
-    Math.min(screenHeight, Math.max(480, Math.round(screenHeight * heightScale))),
-  ];
+export function launchWindow(
+  profile: Pick<Profile, "fingerprintSeed" | "screenWidth" | "screenHeight">,
+  os: string,
+  display?: { width: number; height: number } | null,
+): WindowPlace {
+  const { screenWidth, screenHeight } = profile;
+  const draw = (name: string, from: number, to: number) =>
+    Math.round(from + Math.max(0, to - from) * seedFraction(deterministicSeed(`${profile.fingerprintSeed}:window:${name}`)));
+  const bars = DESKTOP_BARS[os] ?? { left: 0, top: 0 };
+  const areaWidth = Math.min(screenWidth, display?.width ?? screenWidth);
+  const areaHeight = Math.min(screenHeight - 48, display?.height ?? screenHeight) - bars.top;
+  const width = Math.min(areaWidth, draw("width", Math.max(1024, screenWidth * 0.58), Math.max(1200, screenWidth * 0.75)));
+  const height = Math.min(areaHeight, draw("height", Math.max(480, screenHeight * 0.82), screenHeight * 0.92));
+  return {
+    left: Math.min(bars.left + draw("left", 0, Math.min(areaWidth - width, screenWidth * 0.12)), areaWidth - width),
+    top: bars.top + draw("top", 0, areaHeight - height),
+    width,
+    height,
+  };
 }
 
 /** Parse AdsPower "1680*1050" (or "1680x1050") → width/height; default 1920x1080. */
@@ -340,7 +366,7 @@ export function convertMobilePersonaToDesktop(profile: Profile): MobilePersonaCo
  * kernel version because its APIs, renderer, codecs and network behavior do
  * not change with that cosmetic flag.
  */
-export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false): string[] {
+export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2"): string[] {
   const flags = [
     `--fingerprint=${profile.fingerprintSeed}`,
     `--fingerprint-screen-width=${profile.screenWidth}`,
@@ -379,8 +405,8 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   }
   // Without this flag every Chromium 155 profile on one computer draws the same canvas
   // and WebGL image, so a site can link them. The noise comes from the profile seed,
-  // so each profile keeps its own image on every launch.
-  if (profile.chromiumRuntime) flags.push("--fingerprint-noise");
+  // so each profile keeps its own image on every launch. `noise` is the build's value (chromiumNoise).
+  if (profile.chromiumRuntime) flags.push(`--fingerprint-noise=${noise}`);
   flags.push(...chromiumGpuArgs(profile));
   return flags;
 }

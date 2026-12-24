@@ -100,6 +100,7 @@ async function readConfig() {
     || !validConfig(input.config)
     || (input.prefs !== undefined && !validConfig(input.prefs))
     || (input.fontconfigFile !== undefined && (typeof input.fontconfigFile !== "string" || !input.fontconfigFile))
+    || (input.timezone !== undefined && (typeof input.timezone !== "string" || !input.timezone))
     || !input.owner || !isLoopbackEndpoint(input.owner.endpoint)
     || typeof input.owner.token !== "string" || !input.owner.token
     || typeof input.owner.generation !== "string" || !input.owner.generation
@@ -320,6 +321,7 @@ async function launchOwner(input) {
   camouEnvironment(input.config, input.prefs);
   // Firefox reads its font settings through fontconfig, from this file in every process.
   if (input.fontconfigFile) process.env.FONTCONFIG_FILE = input.fontconfigFile;
+  if (input.timezone) process.env.TZ = input.timezone;
   process.env.ALIASMODE_FIREFOX_SESSION_GENERATION = input.sessionGeneration ?? input.owner.generation;
   let runtime;
   try { runtime = await import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href); } catch { throw typed("runtime_unavailable"); }

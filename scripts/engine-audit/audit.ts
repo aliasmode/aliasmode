@@ -28,7 +28,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { textBucket, writeTextBucketFontconfig } from "../../real-variation.ts";
-import { softwareRendering } from "../../software-host.ts";
+import { type EngineKind, probeRenderer, softwareRendering } from "../../software-host.ts";
 import { defaultChromiumRuntime, ensureAliasmodeChromium, linuxChromiumSandboxBlocked } from "../../aliasmode-chromium.ts";
 import { AutofillBridge } from "../../autofill-bridge.ts";
 import { sha256File, windowsSystemTool } from "../../browser-install.ts";
@@ -37,7 +37,7 @@ import { completeProfileFingerprint, firefoxLaunchConfig, firefoxStartupPrefs, F
 import { firefoxFontPackFontsDir, firefoxFontPackFor, firefoxFontPackPrefs } from "../../firefox-fonts.ts";
 import { firefoxBuildForHost, firefoxReleaseArchiveUrl } from "../../firefox-install.ts";
 import { firefoxLaunchOptions } from "../../firefox-worker.mjs";
-import { Launcher } from "../../launcher.ts";
+import { ALIASMODE_CHROMIUM_ENV, Launcher } from "../../launcher.ts";
 import { ensureDuckDuckGoDefault } from "../../search-provider.ts";
 import { ProfileStore } from "../../store.ts";
 import type { Profile } from "../../types.ts";
@@ -57,12 +57,19 @@ export interface Spec {
   webRtcIp?: string;
 }
 
+/** As the app asks (cli.ts): without --no-sandbox the read gets no answer on a host that blocks Chrome's sandbox. */
+function drawsInSoftware(spec: Spec, kind: EngineKind, executable: string, os: string): Promise<boolean | undefined> {
+  const args = kind === "chromium" && spec.baseArgs.includes("--no-sandbox") ? ["--no-sandbox"] : [];
+  return softwareRendering(kind, executable, os, (k, e, o) => probeRenderer(k, e, o, args));
+}
+
 function launcher(store: ProfileStore, spec: Spec, dataRoot: string, autofill?: AutofillBridge): Launcher {
   return new Launcher({
     store, ...(autofill ? { autofill } : {}), dataRoot, chromiumRuntimeRoot: spec.runtimes, portRange: PORTS,
     ensureAliasmodeChromium: async () => spec.chromium,
     ...(spec.firefox ? { firefoxBinaryPath: spec.firefox.path, expectedFirefoxBinarySha256: spec.firefox.sha256 } : {}),
     baseArgs: spec.baseArgs, chromiumSandboxBlocked: () => false, ensureSearchProvider: ensureDuckDuckGoDefault,
+    softwareRendering: (kind, executable, os) => drawsInSoftware(spec, kind, executable, os),
     gracefulStopMs: 1000, teardownTimeoutMs: 1500, log: (line: string) => { if (/rejected|fail/i.test(line)) process.stderr.write(`launcher: ${line}\n`); },
   });
 }
@@ -79,11 +86,13 @@ export async function open(specFile: string, dir: string, url: string): Promise<
     // As the app launches it: a persona of this computer's OS on a computer that draws in software shows
     // that renderer and a text bucket, without noise. --switch software-host=off tests a claimed GPU there.
     const software = HOST_OS !== "macos" && spec.profile.platformOs === HOST_OS
-      && await softwareRendering("chromium", spec.chromium, HOST_OS) === true;
+      && await drawsInSoftware(spec, "chromium", spec.chromium, HOST_OS) === true;
     const args = l.buildArgs(spec.profile, PORTS.end, l.userDataDir(id), [], undefined, false, false, spec.webRtcIp, false, undefined, software);
-    const env = software && HOST_OS === "linux"
-      ? { ...process.env, FONTCONFIG_FILE: writeTextBucketFontconfig(join(dir, "text-buckets"), textBucket(spec.profile.fingerprintSeed, "linux"), process.env.FONTCONFIG_FILE || undefined) }
-      : process.env;
+    const env = {
+      ...process.env, ...ALIASMODE_CHROMIUM_ENV,
+      ...(software && HOST_OS === "linux"
+        ? { FONTCONFIG_FILE: writeTextBucketFontconfig(join(dir, "text-buckets"), textBucket(spec.profile.fingerprintSeed, "linux"), process.env.FONTCONFIG_FILE || undefined) } : {}),
+    };
     process.stderr.write(`plain: software host ${software}\n`);
     const child = spawn(spec.chromium, [...args, url], { stdio: "ignore", detached: !WIN, env });
     writeFileSync(spec.pidFile, JSON.stringify([child.pid]));
@@ -222,12 +231,15 @@ async function main(): Promise<void> {
   const only = arg("only")?.split(",");
   for (const sub of ["check", "lab", "targets"]) mkdirSync(join(out, sub), { recursive: true });
 
-  // Empty when the app gives this host no AliasMode Chromium (Intel Macs before 159): Firefox only.
-  const chromium = arg("chromium-build") ? resolve(arg("chromium-build")!) : defaultChromiumRuntime() === "aliasmode" ? await ensureAliasmodeChromium(runtimes) : "";
+  // Empty when the app gives this host no AliasMode Chromium (Intel Macs before 159) or --only names none: Firefox only.
+  const wanted = !only || only.some((label) => label.includes("chromium"));
+  const chromium = arg("chromium-build") ? resolve(arg("chromium-build")!) : wanted && defaultChromiumRuntime() === "aliasmode" ? await ensureAliasmodeChromium(runtimes) : "";
   const firefoxTag = arg("firefox-build") ? "local" : arg("firefox-release") ?? PINNED_FIREFOX_RELEASE;
   const firefox = arg("firefox-build")
     ? { path: resolve(arg("firefox-build")!), sha256: await sha256File(resolve(arg("firefox-build")!)) }
-    : await installFirefoxRelease(runtimes, firefoxTag);
+    // Not for a run without a Firefox target: the pinned release may not be published yet.
+    : !only || only.some((label) => label.startsWith("aliasmode-firefox")) ? await installFirefoxRelease(runtimes, firefoxTag) : undefined;
+  const engines = [...(chromium ? ["chromium"] as const : []), ...(firefox ? ["firefox"] as const : [])];
   const noSandbox = process.platform === "linux" && linuxChromiumSandboxBlocked();
   const baseArgs = [`--aliasmode-launcher-pid=${process.pid}`, ...(noSandbox ? ["--no-sandbox"] : [])];
   const stockChrome = process.env.CHROME_BIN ?? (WIN ? "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" : "google-chrome");
@@ -243,7 +255,7 @@ async function main(): Promise<void> {
   targets.push({ ...targets[0]!, label: "stock-chrome-2" }, { ...targets[1]!, label: "stock-firefox-2" });
   const chromiumVersion = basename(dirname(chromium));
   for (const os of [...new Set(["windows", HOST_OS])]) {
-    for (const engine of chromium ? ["chromium", "firefox"] as const : ["firefox"] as const) {
+    for (const engine of engines) {
       const profile = buildProfile(engine, os, `engaudit-${engine}-${os}`);
       for (const mode of engine === "chromium" ? ["app", "plain", "attached"] as const : ["app"] as const) {
         const label = `aliasmode-${engine}-${os}${mode === "app" ? "" : `-${mode}`}`;
@@ -256,7 +268,7 @@ async function main(): Promise<void> {
         const l = launcher(store, spec, "PROFILES", mode === "plain" ? undefined : new AutofillBridge(store));
         if (engine === "chromium") {
           writeFileSync(join(dir, "argv.json"), JSON.stringify([chromium, ...l.buildArgs(profile, 0, "USER_DATA_DIR", [], undefined, false)], null, 1));
-        } else {
+        } else if (firefox) {
           const pack = firefoxFontPackFor(os as "windows" | "macos" | "linux");
           const fontsDir = pack ? firefoxFontPackFontsDir(runtimes, pack) : undefined;
           writeFileSync(join(dir, "firefox-launch.json"), JSON.stringify({
@@ -324,7 +336,7 @@ async function main(): Promise<void> {
   const summary = [
     `# Engine audit ${new Date().toISOString()}`, "",
     `Host: ${process.platform} ${process.arch}, ${availableParallelism()} threads. Profiles: seed ${SEED}, ${TIMEZONE}, ${LOCALE}, 1920x1080, no proxy.`,
-    `Engines: Chromium ${chromium}; Firefox ${firefoxTag} ${firefox.path}.${noSandbox ? " Chromium runs with --no-sandbox (this host blocks its sandbox)." : ""}`, "",
+    `Engines: Chromium ${chromium}; Firefox ${firefox ? `${firefoxTag} ${firefox.path}` : "not in this run"}.${noSandbox ? " Chromium runs with --no-sandbox (this host blocks its sandbox)." : ""}`, "",
     "| Run | Engine | Check: headline, fail, warn, info | Lab (diff vs stock), UA |", "|---|---|---|---|", ...rows, "",
   ].join("\n");
   writeFileSync(join(out, "summary.md"), summary);

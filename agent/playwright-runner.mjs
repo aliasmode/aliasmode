@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { chromium, firefox } from "playwright-core";
+import { connectChromiumForTools } from "../playwright-worker.mjs";
 
 process.stdin.resume();
 process.stdin.once("end", () => process.exit(1));
@@ -20,7 +21,7 @@ let browser;
 try {
   browser = playwrightEndpoint
     ? await firefox.connect(endpoint, { timeout: 30_000 })
-    : await chromium.connectOverCDP(endpoint, { timeout: 30_000 });
+    : await connectChromiumForTools(chromium, endpoint, 30_000);
   const context = browser.contexts()[0];
   if (!context) throw new Error("AliasMode browser context is unavailable");
   const pages = context.pages();

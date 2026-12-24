@@ -74,6 +74,16 @@ export function chromiumTextBucketArgs(bucket: TextBucket | undefined): string[]
   return bucket?.clearType ? [`--text-gamma=${bucket.clearType.gamma}`, `--text-contrast=${bucket.clearType.contrast}`] : [];
 }
 
+/**
+ * On a Windows computer with a graphics card: a text gamma and contrast of the profile's own, around
+ * Chrome's 1.8 and 0.5. Text is drawn a little lighter or darker and is as wide as in stock Chrome.
+ * The Linux engine does the same by itself.
+ */
+export function chromiumTextCurveArgs(fingerprintSeed: number): string[] {
+  const draw = (name: string) => 2 * seedFraction(deterministicSeed(`${fingerprintSeed}:${name}`)) - 1;
+  return [`--text-gamma=${(1.8 + 0.3 * draw("textGamma")).toFixed(3)}`, `--text-contrast=${(0.5 + 0.3 * draw("textContrast")).toFixed(3)}`];
+}
+
 /** AliasMode Firefox's preferences for a Windows bucket, in Firefox's thousandths and percent. */
 export function firefoxTextBucketPrefs(bucket: TextBucket | undefined): Record<string, JsonValue> {
   if (!bucket?.clearType) return {};

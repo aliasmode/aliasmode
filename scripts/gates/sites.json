@@ -151,6 +151,25 @@
       "switch_hint": "gpu-family"
     },
     {
+      "id": "aliasmode-check",
+      "vendor": "AliasMode checker",
+      "url": "https://aliasmode.com/check/",
+      "pace_s": 5,
+      "wait": 20,
+      "max_wait": 90,
+      "ready": "^Score [0-9]+ of 100",
+      "metrics": {
+        "score": "^Score ([0-9]+) of 100",
+        "verdict": "^Score [0-9]+ of 100\\. *(.+)$"
+      },
+      "rule": {
+        "score": {
+          "min": 5
+        }
+      },
+      "switch_hint": "gpu-family"
+    },
+    {
       "id": "iphey",
       "vendor": "iphey",
       "url": "https://iphey.com/",
