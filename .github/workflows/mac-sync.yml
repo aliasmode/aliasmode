@@ -3,9 +3,10 @@ on: { push: { branches: [tmp/mac-sync] } }
 permissions: { contents: read, actions: read }
 jobs:
   sync:
-    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel, macos-14, macos-26] } }
+    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel, windows-latest] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -16,11 +17,19 @@ jobs:
       - name: Firefox under test
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          a=arm64; [ "$(uname -m)" = x86_64 ] && a=x86_64
-          gh run download 51467585674 -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-macos-$a" -D "$RUNNER_TEMP/ffb"
-          mkdir -p "$RUNNER_TEMP/ffx"; ditto -x -k "$(ls "$RUNNER_TEMP"/ffb/*.zip | head -1)" "$RUNNER_TEMP/ffx"
-          echo "FF=$(find "$RUNNER_TEMP/ffx" -path '*Contents/MacOS/aliasmode' | head -1)" >> "$GITHUB_ENV"
-      - run: bun scripts/macsync/macsync.ts "$FF" out 2>&1 | tee out.txt; mkdir -p out; mv out.txt out/
+          if [ "$RUNNER_OS" = Windows ]; then a=windows-x86_64; T=$(cygpath -m "$RUNNER_TEMP"); else a=macos-arm64; [ "$(uname -m)" = x86_64 ] && a=macos-x86_64; T=$RUNNER_TEMP; fi
+          gh run download 51467585674 -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-$a" -D "$T/ffb"; mkdir -p "$T/ffx"; z=$(ls "$T"/ffb/*.zip | head -1)
+          if [ "$RUNNER_OS" = Windows ]; then 7z x "$z" "-o$T/ffx" -y | tail -1; echo "FF=$(find "$T/ffx" -name aliasmode.exe | head -1)" >> "$GITHUB_ENV"
+          else ditto -x -k "$z" "$T/ffx"; echo "FF=$(find "$T/ffx" -path '*Contents/MacOS/aliasmode' | head -1)" >> "$GITHUB_ENV"; fi
+      - name: Screen
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Real input
+        if: runner.os == 'macOS'
+        run: mkdir -p out/real; bun scripts/macsync/macsync.ts "$FF" out/real 2>&1 | tee out/real.txt
+      - name: Covered windows
+        run: mkdir -p out/cover; MODE=cover bun scripts/macsync/macsync.ts "$FF" out/cover 2>&1 | tee out/cover.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "sync-${{ matrix.runner }}", path: out, if-no-files-found: warn }

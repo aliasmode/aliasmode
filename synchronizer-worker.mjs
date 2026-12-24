@@ -15,6 +15,8 @@ const STEP_MS = 15_000;
 /** A page change this soon after a click or key comes from it: the other profiles get there on their own. */
 const CAUSED_MS = 4_000;
 const FILE_CHUNK = 4 * 1024 * 1024;
+/** On a Mac a list opens as a system menu, and a menu that opens in one program closes the one in another. */
+const SYSTEM_MENUS = process.platform === "darwin";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const within = (promise, ms) => {
@@ -203,6 +205,13 @@ async function readRecordedFile({ id, index, from, to }) {
   let text = "";
   for (let offset = 0; offset < bytes.length; offset += 0x8000) text += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   return btoa(text);
+}
+
+/** Runs in the page's isolated world: the next press gives a list the focus and does not open it. The choice comes later. */
+function keepListClosed([, node]) {
+  const list = node.closest("select");
+  if (!list || list.multiple || list.size > 1 || getComputedStyle(list).appearance === "base-select") return;
+  window.addEventListener("mousedown", (press) => { press.preventDefault(); setTimeout(() => list.focus()); }, { capture: true, once: true });
 }
 
 /** Runs in the page's isolated world of a repeating profile. */
@@ -542,8 +551,19 @@ export class SyncPlayer {
     return next;
   }
 
+  /** A window behind others draws nothing, and its page takes a mouse move only with the next frame. The page in use counts as seen. */
+  async wake(page) {
+    if (this.firefox || this.awake?.page === page) return;
+    const before = this.awake?.session;
+    const session = await this.context.newCDPSession(page);
+    this.awake = { page, session };
+    await session.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    await before?.detach().catch(() => {});
+  }
+
   async input(page, event) {
     const { mouse, keyboard } = page;
+    await this.wake(page);
     switch (event.k) {
       case "move": {
         if (event.drag && !this.down) return;
@@ -554,6 +574,7 @@ export class SyncPlayer {
         this.down = undefined;
         await this.aim(page, await this.point(page, event, FIND_MS));
         await this.modifiers(keyboard, event.mods);
+        if (SYSTEM_MENUS) await (await this.find(page, event, FIND_MS)).evaluateInUtility(keepListClosed);
         await mouse.down({ button: ["left", "middle"][event.button] ?? "left", clickCount: event.count });
         this.down = event.at;
         return;
@@ -578,6 +599,7 @@ export class SyncPlayer {
       }
       case "key": {
         await this.focus(page, event);
+        if (SYSTEM_MENUS && /^(ArrowUp|ArrowDown| )$/.test(event.key) && await this.onList(page, event)) return;
         await this.modifiers(keyboard, event.mods);
         if (event.key.length === 1 && event.vk) this.key = event;
         try { await keyboard.press(event.key, { delay: event.repeat || this.late() ? 0 : 40 + Math.random() * 50 }); }
@@ -655,6 +677,17 @@ export class SyncPlayer {
       await page.mouse.move(x, y);
       this.pointer = { page, x, y };
     }
+  }
+
+  /** These keys would open the list that has the focus. */
+  async onList(page, event) {
+    const frame = this.frame(page, event);
+    if (!frame) return false;
+    return await (await implOf(frame)._utilityContext()).evaluate(() => {
+      let active = document.activeElement;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      return active?.localName === "select" && !active.multiple && active.size < 2;
+    });
   }
 
   /** The click opened the list here as well: the keys go to the option and pick it, as a person can. */
@@ -859,6 +892,7 @@ export class SyncPlayer {
     this.stopped = true;
     this.queue.length = 0;
     this.keepActive(false);
+    await this.awake?.session.detach().catch(() => {});
     for (const off of this.offs.splice(0)) off();
   }
 }

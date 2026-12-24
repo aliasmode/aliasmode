@@ -2,7 +2,7 @@
 <input id=name placeholder=Name> <button id=b>Send</button> <select id=s><option>one<option>two<option disabled>off<option>three<option>four</select> <div id=ed contenteditable style="border:1px solid;min-height:30px;width:400px"></div>
 <div id=list><p>1<p>2<p>3<p>4<p>5<p>6<p>7<p>8<p>9<p>10<p>11<p>12<p>13<p>14<p>15<p>16<p>17<p>18<p>19<p>20</div><div id=map>map</div><div id=tall></div>
 <script>
-const log=[],who=()=>/Firefox/.test(navigator.userAgent)?"G":screenX<200?"L":"F",t0=performance.now();const put=(o)=>log.push({t:Math.round(performance.now()-t0),...o});
+const log=[],who=()=>/Firefox/.test(navigator.userAgent)?"G":screenX<200?"L":"F",t0=performance.now();const put=(o)=>log.push({t:Date.now()%1000000,...o});
 const on=(t,f)=>addEventListener(t,(e)=>put({k:t,T:e.isTrusted?1:0,...f(e)}),{capture:true,passive:true});
 on("mousemove",e=>({x:e.clientX,y:e.clientY,mx:e.movementX,my:e.movementY,b:e.buttons}));on("pointermove",e=>({x:e.clientX,y:e.clientY,sx:e.screenX,sy:e.screenY}));
 for(const t of["mousedown","mouseup","click","dblclick","contextmenu"])on(t,e=>({x:e.clientX,y:e.clientY,b:e.button,d:e.detail,id:e.target.id}));
@@ -14,6 +14,6 @@ on("paste",e=>({text:e.clipboardData.getData("text/plain"),files:e.clipboardData
 map.addEventListener("wheel",e=>e.preventDefault(),{passive:false});
 b.oncontextmenu=e=>{e.preventDefault()};
 setInterval(()=>{if(log.length)fetch("/log?who="+who(),{method:"POST",body:JSON.stringify(log.splice(0))})},150);
-setInterval(()=>fetch("/state?who="+who(),{method:"POST",body:JSON.stringify({name:name_().value,ed:ed.innerText.trim(),s:s.value,y:scrollY,list:list.scrollTop,ratio:devicePixelRatio,w:innerWidth,h:innerHeight,ox:screenX,oy:screenY,oh:outerHeight,ow:outerWidth,focus:document.hasFocus(),open:CSS.supports("selector(:open)")&&document.getElementById("s").matches(":open"),r:Object.fromEntries(["name","b","s","ed","list","map"].map(i=>{const q=document.getElementById(i).getBoundingClientRect();return[i,[q.x,q.y,q.width,q.height].map(Math.round)]}))})}),250);
+setInterval(()=>fetch("/state?who="+who(),{method:"POST",body:JSON.stringify({name:name_().value,ed:ed.innerText.trim(),s:s.value,y:scrollY,list:list.scrollTop,ratio:devicePixelRatio,w:innerWidth,h:innerHeight,ox:screenX,oy:screenY,oh:outerHeight,ow:outerWidth,focus:document.hasFocus(),seen:document.visibilityState,open:CSS.supports("selector(:open)")&&document.getElementById("s").matches(":open"),r:Object.fromEntries(["name","b","s","ed","list","map"].map(i=>{const q=document.getElementById(i).getBoundingClientRect();return[i,[q.x,q.y,q.width,q.height].map(Math.round)]}))})}),250);
 function name_(){return document.getElementById("name")}
 </script>
