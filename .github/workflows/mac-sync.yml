@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/mac-sync] } }
 permissions: { contents: read, actions: read }
 jobs:
   sync:
-    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel] } }
+    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel, windows-latest] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     defaults: { run: { shell: bash } }
@@ -25,12 +25,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Lists, only Firefox behind
+      - name: Real input
         if: runner.os == 'macOS'
-        run: mkdir -p out/list; MODE=list bun scripts/macsync/macsync.ts "$FF" out/list 2>&1 | tee out/real.txt
+        run: mkdir -p out/real; bun scripts/macsync/macsync.ts "$FF" out/real 2>&1 | tee out/real.txt
+      - name: Covered windows
+        run: mkdir -p out/cover; MODE=cover bun scripts/macsync/macsync.ts "$FF" out/cover 2>&1 | tee out/cover.txt
       - name: Lists, both behind
         if: runner.os == 'macOS'
-        run: rm -f /tmp/msync-play.log; MODE=list WITHF=1 bun scripts/macsync/macsync.ts "$FF" out/list 2>&1 | tee out/cover.txt
+        run: rm -f /tmp/msync-play.log; mkdir -p out/list; MODE=list WITHF=1 bun scripts/macsync/macsync.ts "$FF" out/list 2>&1 | tee out/list.txt
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "sync-${{ matrix.runner }}", path: out, if-no-files-found: warn }

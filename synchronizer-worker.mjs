@@ -633,8 +633,12 @@ export class SyncPlayer {
         if (await this.choose(page, element, event.index)) return;
         await element.evaluateInUtility(([, node, index]) => {
           [...node.options].forEach((option, at) => { option.selected = index.includes(at); });
+          // Our Firefox adds the mouse events of a choice, and that press must not open the list.
+          const keepClosed = (press) => press.preventDefault();
+          window.addEventListener("mousedown", keepClosed, true);
           node.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
           node.dispatchEvent(new Event("change", { bubbles: true }));
+          window.removeEventListener("mousedown", keepClosed, true);
         }, event.index);
         return;
       }
