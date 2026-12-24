@@ -4,7 +4,7 @@ const [exe, ...flags] = process.argv.slice(2), here = dirname(fileURLToPath(impo
 const page = `<!doctype html><title>mouse</title><style>body{margin:0;height:9000px;width:4000px}</style><script>
 const Q=[],send=o=>Q.push(o),flush=()=>{if(Q.length)navigator.sendBeacon("/e",JSON.stringify(Q.splice(0)))};setInterval(flush,60);addEventListener("pagehide",flush);
 const P=e=>[e.clientX,e.clientY,e.screenX,e.screenY,e.movementX,e.movementY];
-for(const n of ["pointermove","mousemove","pointerrawupdate","pointerdown","mousedown","click"])addEventListener(n,e=>send([n,...P(e),...(e.getCoalescedEvents?[e.getCoalescedEvents().length]:[])]),true);
+const T0=()=>performance.now();let t0=0;for(const n of ["pointermove","mousemove","pointerrawupdate","pointerdown","mousedown","pointerup","mouseup","click","dblclick","auxclick","contextmenu","pointerover","mouseover","pointerout","mouseout","mouseleave","pointerleave","pointerenter","mouseenter"])addEventListener(n,e=>{send([n,...P(e),"b"+e.button+"/"+e.buttons,Math.round((e.timeStamp-t0)*10)/10,...(e.getCoalescedEvents?[e.getCoalescedEvents().length]:[])]);t0=e.timeStamp;if(n=="contextmenu")e.preventDefault()},true);
 addEventListener("wheel",e=>send(["wheel",{mode:e.deltaMode,dx:e.deltaX,dy:e.deltaY,wx:e.wheelDeltaX,wy:e.wheelDeltaY,w:e.wheelDelta,at:[e.clientX,e.clientY,e.screenX,e.screenY],mod:["ctrlKey","metaKey","shiftKey","altKey"].filter(k=>e[k]).join()}]),{capture:true,passive:true});
 let last=0;addEventListener("scrollend",()=>send(["scrolled",scrollX,scrollY]));
 send(["frame",outerWidth-innerWidth,outerHeight-innerHeight,screenX,screenY,devicePixelRatio,self.mozInnerScreenX===undefined?null:[mozInnerScreenX,mozInnerScreenY],navigator.userAgent]);
@@ -19,7 +19,7 @@ for (let i = 0; i < 100 && !frame; i++) await sleep(200);
 await sleep(1500); log.push(["window", tool("activate")]); await sleep(700);
 if (!frame) { console.log("no page"); p.kill(); process.exit(1); }
 const at = (x, y) => ff ? [frame[6][0] + x, frame[6][1] + y] : [frame[3] + (os === "win32" ? 8 : 0) + x, frame[4] + frame[2] - (os === "win32" ? 8 : 0) + y];
-const steps = [["moves", "moves", ...at(200, 200), ...at(210.25, 205.5), ...at(220.6, 211.1), ...at(300.37, 240.9)], ["click", "click", ...at(301.3, 241.7)],
+const steps = process.env.STEPS === "clicks" ? [["move", "moves", ...at(200, 200), ...at(301, 241)], ["press", "button", "leftdown"], ["release", "button", "leftup"], ["right press", "button", "rightdown"], ["right release", "button", "rightup"], ["quick click", "button", "leftdown", "leftup"], ["drag", "button", "leftdown"], ["drag moves", "moves", ...at(310, 250), ...at(320, 260)], ["drag end", "button", "leftup"], ["middle", "button", "middledown", "middleup"]] : [["moves", "moves", ...at(200, 200), ...at(210.25, 205.5), ...at(220.6, 211.1), ...at(300.37, 240.9)], ["click", "click", ...at(301.3, 241.7)],
   ["wheel down", "wheel", "line", -1], ["wheel down 3", "wheel", "line", -3], ["wheel up", "wheel", "line", 1],
   ...(os === "darwin" ? [["wheel down, shift", "wheel", "line", -1, "shift"], ["wheel down, control", "wheel", "line", -1, "control"], ["wheel down, cmd", "wheel", "line", -1, "cmd"], ["pixels down", "wheel", "px", -7], ["pixels up", "wheel", "px", 30]] : [])];
 for (const [name, ...a] of steps) { log.push(["--", name]); const r = tool(...a); if (r) log.push(["tool", r]); await sleep(700); }

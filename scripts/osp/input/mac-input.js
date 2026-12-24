@@ -54,6 +54,8 @@ function run(argv) {
     case "key": rest.forEach(press); return "";
     case "click": clickAt(Number(rest[0]), Number(rest[1])); return "";
     case "moves": for (let i = 0; i < rest.length; i += 2) { mouse($.kCGEventMouseMoved, Number(rest[i]), Number(rest[i + 1])); pause(0.1); } return "";
+    case "button": for (const b of rest) { const p = $.CGEventGetLocation($.CGEventCreate(null)), t = { leftdown: 1, leftup: 2, rightdown: 3, rightup: 4, middledown: 25, middleup: 26 }[b];
+      const e = $.CGEventCreateMouseEvent(null, t, p, b.startsWith("left") ? 0 : b.startsWith("right") ? 1 : 2); $.CGEventPost($.kCGHIDEventTap, e); pause(0.03); } pause(0.3); return "";
     case "wheel": { const [unit, n, combo = ""] = rest; const FL = { cmd: 1 << 20, shift: 1 << 17, alt: 1 << 19, control: 1 << 18 };
       const e = $.CGEventCreateScrollWheelEvent2(null, unit === "px" ? 0 : 1, 1, Number(n), 0, 0); let f = 0; for (const m of combo.split("+")) f |= FL[m] || 0; if (f) $.CGEventSetFlags(e, f); $.CGEventPost($.kCGHIDEventTap, e); pause(0.3); return ""; }
     case "seq": { const M = { cmd: [55, 1 << 20], rcmd: [54, 1 << 20], shift: [56, 1 << 17], alt: [58, 1 << 19], control: [59, 1 << 18], caps: [0, 1 << 16] };
