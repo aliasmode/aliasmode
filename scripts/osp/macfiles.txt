@@ -1,0 +1,59 @@
+Apple Chancery.ttf
+Apple Symbols.ttf
+AppleSDGothicNeo.ttc
+Bangla MN.ttc
+Bangla Sangam MN.ttc
+BigCaslon.ttf
+Corsiva.ttc
+Damascus.ttc
+Devanagari Sangam MN.ttc
+DevanagariMT.ttc
+EuphemiaCAS.ttc
+GeezaPro.ttc
+Geneva.ttf
+Gujarati Sangam MN.ttc
+GujaratiMT.ttc
+Gurmukhi MN.ttc
+Gurmukhi Sangam MN.ttc
+Gurmukhi.ttf
+HelveticaNeue.ttc
+Hiragino Sans GB.ttc
+ITFDevanagari.ttc
+InaiMathi-MN.ttc
+Kannada MN.ttc
+Kannada Sangam MN.ttc
+Kohinoor.ttc
+KohinoorBangla.ttc
+KohinoorGujarati.ttc
+KohinoorTelugu.ttc
+LastResort.otf
+Malayalam MN.ttc
+Malayalam Sangam MN.ttc
+MuktaMahee.ttc
+NewYork.ttf
+NotoNastaliq.ttc
+NotoSansBatak-Regular.ttf
+NotoSansKannada.ttc
+NotoSansMongolian-Regular.ttf
+NotoSansNKo-Regular.ttf
+NotoSansOriya.ttc
+NotoSansTagalog-Regular.ttf
+Oriya MN.ttc
+Oriya Sangam MN.ttc
+SFArabic.ttf
+SFArabicRounded.ttf
+SFCompact.ttf
+SFCompactItalic.ttf
+SFCompactRounded.ttf
+SFNS.ttf
+SFNSItalic.ttf
+SFNSRounded.ttf
+STHeiti Light.ttc
+STHeiti Medium.ttc
+Shree714.ttc
+Tamil MN.ttc
+Tamil Sangam MN.ttc
+Telugu MN.ttc
+Telugu Sangam MN.ttc
+NotoSansSiddham-Regular.otf
+NotoSansTifinagh-Regular.otf
