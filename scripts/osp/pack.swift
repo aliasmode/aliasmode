@@ -14,7 +14,8 @@ func file(_ f: CTFont) -> URL? { CTFontCopyAttribute(f, kCTFontURLAttribute) as?
 func table(_ f: CTFont, _ t: Int) -> Data? { CTFontCopyTable(f, CTFontTableTag(t), []) as Data? }
 let system = Dictionary(grouping: faces, by: { attribute($0.1, kCTFontNameAttribute) as? String ?? "" })
 var before: [String: String] = [:]
-for name in system.keys { if let f = CGFont(name as CFString) { before[name] = file(CTFontCreateWithGraphicsFont(f, 0, nil, nil))?.path ?? "no file" } }
+var keep: [Any] = []  // the system's fonts stay in use
+for name in system.keys { if let f = CGFont(name as CFString) { let c = CTFontCreateWithGraphicsFont(f, 12, nil, nil); before[name] = file(c)?.path ?? "no file"; if CommandLine.arguments.count > 2 { keep.append(f); keep.append(c); keep.append(CTFontCreateWithName(name as CFString, 12, nil)) } } }
 CTFontManagerRegisterFontURLs(files as CFArray, .process, false) { errors, done in
   for e in (errors as? [NSError]) ?? [] { print("REGISTER", e.code, e.localizedDescription) }
   return true
