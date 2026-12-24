@@ -261,6 +261,7 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
   const windowsOnly = {
     "javascript.options.use_ucrt_math": true, "general.autoScroll": true, "middlemouse.paste": false,
     "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
+    "ui.context_menus.after_mouseup": true,
   };
   const wheel = "mousewheel.system_scroll_override.enabled";
   // What Firefox is built with for one system and a page can see; the computer's own defaults on that system.

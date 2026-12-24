@@ -766,12 +766,13 @@ const PERSONA_COLORS: Record<PersonaOs, Record<string, readonly [string, string]
 
 /**
  * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
- * cos, tan and pow, double-click and middle-click, and Windows 11's scrollbars.
+ * cos, tan and pow, double-click and middle-click, the context menu when the right button goes up,
+ * and Windows 11's scrollbars.
  */
 const WINDOWS_BEHAVIOR = {
   "javascript.options.use_ucrt_math": true,
   "layout.word_select.eat_space_to_next_word": true,
-  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false,
+  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false, "ui.context_menus.after_mouseup": true,
   "widget.non-native-theme.scrollbar.style": 5,
   "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
 };
