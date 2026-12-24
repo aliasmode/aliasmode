@@ -423,6 +423,12 @@ export function firefoxLaunchConfig(
   // A page of a macOS persona on another system reads every position lower by the menu bar, which the
   // engine adds (its zz-window-menu-bar.patch), so the real window stands that much higher.
   if (os === "macos" && hostOs !== "macos") config["window.screenY"] = Number(config["window.screenY"]) - BASELINE_AVAIL.macos.top;
+  // A window of Windows has an invisible border of 8 px at the left, the right and the bottom, and pages count it.
+  // The engine adds it to what a page of a Windows persona reads on another system, and hides it from another
+  // persona's page on Windows (its zzz-identity-window-frame.patch), so the real window is smaller or larger by it.
+  const border = os === hostOs ? 0 : os === "windows" ? 8 : hostOs === "windows" ? -8 : 0;
+  const frame = { "window.outerWidth": -2 * border, "window.outerHeight": -border, "window.screenX": border };
+  for (const [key, change] of Object.entries(frame)) if (change && typeof config[key] === "number") config[key] += change;
   if (softwareHost) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     config["aliasmode:canvasSeed"] = 0;
@@ -491,20 +497,31 @@ const FONT_VERSION_MARKERS = new Set(["Noto Sans Canadian Aboriginal", "Noto San
 const isStrings = (value: JsonValue | undefined): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /**
- * Families of a stock install that the engine's stock list lacks: Windows 10 and 11 name the styles
- * of Sitka as families of their own. On another OS only Sitka Text of the font pack's SitkaVF loads
- * (Linux names a variable font by its default style), and a listed font that never loads is a tell.
+ * Families of a stock Windows 11 25H2 that the engine's stock list lacks (read in stock Firefox there). The
+ * Windows font pack holds them. A family that a Windows computer does not have stays absent there. local()
+ * needs the family of the face in the list too: "Franklin Gothic Medium" is a face of "Franklin Gothic".
+ */
+const WINDOWS_11_FONTS = [
+  "Cascadia Code", "Cascadia Mono", "Franklin Gothic", "MingLiU_MSCS-ExtB", "細明體_MSCS-ExtB", "Nirmala Text", "Nirmala Text Semilight",
+  "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG",
+];
+
+/**
+ * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, and
+ * the styles of Sitka, which Windows 10 names as families of their own. The font pack's Sitka is Windows 11's,
+ * one variable font with the family Sitka Text, and a listed font that never loads is a tell.
  */
 const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
-  windows: ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner"],
+  windows: ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner", ...WINDOWS_11_FONTS],
 };
 
 /**
- * Families a Linux computer with the Linux font pack's fonts shows that the pack lacks: fontconfig's
- * standard metric aliases answer Arial, Courier New and Times New Roman with Arimo, Cousine and Tinos
- * (measured in stock Firefox on Linux). On another OS they are that computer's own, with the same metrics.
+ * Families that a profile of another OS than this computer's shows beside the stock list. Windows: what the
+ * list lacks of the font pack. Linux: fontconfig's standard metric aliases answer Arial, Courier New and Times
+ * New Roman with Arimo, Cousine and Tinos (measured in stock Firefox on Linux); on another OS they are that
+ * computer's own, with the same metrics.
  */
-const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Arial", "Courier New", "Times New Roman"] };
+const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
  * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
@@ -524,7 +541,7 @@ const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
 
 /**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
- * stock families that list lacks on that OS itself (on another OS, the font pack's aliased families),
+ * stock families that list lacks (MISSING_STOCK_FONTS on that OS itself, PACK_FONTS on another one),
  * less the optional groups this profile does not draw. A list the user changed is shown as stored.
  */
 function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean): string[] {
@@ -533,7 +550,7 @@ function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: 
   const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
   const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
     && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
@@ -605,6 +622,12 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
 
 const GENERIC_FAMILIES = ["serif", "sans-serif", "monospace", "cursive", "fantasy"] as const;
 
+/** Firefox's language groups: each has a list of its own for every generic family (gfxFontPrefLangList.h). */
+const LANGUAGE_GROUPS = [
+  "x-western", "x-unicode", "x-cyrillic", "el", "ar", "he", "th", "ja", "ko", "zh-CN", "zh-TW", "zh-HK", "x-math", "x-armn", "x-beng",
+  "x-cans", "x-devanagari", "x-ethi", "x-geor", "x-gujr", "x-guru", "x-khmr", "x-knda", "x-mlym", "x-orya", "x-sinh", "x-tamil", "x-telu", "x-tibt",
+];
+
 /**
  * Linux's generic families in the Linux font pack. Stock Firefox on Linux names fontconfig's serif,
  * sans-serif, monospace and cursive, which no other OS resolves: a Linux profile on Windows drew all
@@ -614,18 +637,22 @@ const GENERIC_FAMILIES = ["serif", "sans-serif", "monospace", "cursive", "fantas
  */
 const LINUX_LATIN = ["Tinos", "Arimo", "Cousine", "Arimo", "Arimo"];
 
+/** The lists of a script on macOS: every monospace one starts with Menlo. */
+const macScript = (serif: string, sans = serif) => [serif, sans, `Menlo, ${sans}`];
+
 /**
- * The fonts stock Firefox 156 names for the generic families (in GENERIC_FAMILIES order) of each
+ * The fonts stock Firefox 159 names for the generic families (in GENERIC_FAMILIES order) of each
  * language group, and for emoji, on Windows and macOS (font.name-list.* in modules/libpref/init/
- * all.js of FIREFOX_156_0_RELEASE; font.name.* are empty). Windows sets no fantasy family, and
- * stock Firefox there draws it in Arial (measured). Linux: its stock emoji list, LINUX_LATIN, and
+ * all.js of FIREFOX_159_0_RELEASE; font.name.* are empty). A group or a family that is missing here
+ * has no font on a stock computer: Firefox draws it in the default font of the OS (Arial, Helvetica;
+ * measured), and so does the engine. Linux: its stock emoji list, LINUX_LATIN for every group, and
  * for Chinese, Japanese and Korean the pack's Noto Sans face of the language, as fontconfig picks.
  */
 const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, string[]> }> = {
   linux: {
     emoji: "Noto Color Emoji, Twemoji Mozilla",
     groups: {
-      "x-western": LINUX_LATIN, "x-unicode": LINUX_LATIN, "x-cyrillic": LINUX_LATIN, el: LINUX_LATIN, ar: LINUX_LATIN, he: LINUX_LATIN, th: LINUX_LATIN,
+      ...Object.fromEntries(LANGUAGE_GROUPS.map((group) => [group, LINUX_LATIN])),
       ja: Array(4).fill("Noto Sans JP"), ko: Array(4).fill("Noto Sans KR"), "zh-CN": Array(4).fill("Noto Sans SC"),
       "zh-TW": Array(4).fill("Noto Sans TC"), "zh-HK": Array(4).fill("Noto Sans TC"),
     },
@@ -633,7 +660,7 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
   windows: {
     emoji: "Segoe UI Emoji, Twemoji Mozilla",
     groups: {
-      "x-western": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS", "Arial"],
+      "x-western": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
       "x-unicode": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
       "x-cyrillic": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
       el: ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
@@ -659,6 +686,9 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
         "Arial, MingLiU_HKSCS, Ming(for ISO10646), MingLiU, MingLiU_HKSCS-ExtB, Microsoft JhengHei, Noto Sans CJK HK, Noto Sans HK",
         "MingLiU_HKSCS, Ming(for ISO10646), MingLiU, MingLiU_HKSCS-ExtB, Microsoft JhengHei", "DFKai-SB",
       ],
+      "x-math": ["Cambria Math, Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
+      "x-armn": ["Sylfaen"], "x-geor": ["Sylfaen"], "x-beng": ["", "Nirmala Text"], "x-devanagari": ["", "Nirmala UI", "Nirmala UI"],
+      "x-tibt": ["Microsoft Himalaya", "Microsoft Himalaya", "Microsoft Himalaya"],
     },
   },
   macos: {
@@ -679,6 +709,14 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
       "zh-CN": ["Times New Roman, Songti SC, STSong, Heiti SC", "Arial, PingFang SC, STHeiti, Heiti SC", "Menlo, PingFang SC, STHeiti, Heiti SC", "Kaiti SC"],
       "zh-TW": ["Times New Roman, Songti TC, LiSong Pro, Heiti TC", "Arial, PingFang TC, Heiti TC, LiHei Pro", "Menlo, PingFang TC, Heiti TC, LiHei Pro", "Kaiti TC"],
       "zh-HK": ["Times New Roman, Songti TC, LiSong Pro, Heiti TC", "Arial, PingFang TC, Heiti TC, LiHei Pro", "Menlo, PingFang TC, Heiti TC, LiHei Pro", "Kaiti TC"],
+      "x-math": ["STIX Two Math, STIXGeneral, Symbol, Times", "Helvetica", "Menlo", "Apple Chancery", "Papyrus"],
+      "x-armn": macScript("Noto Sans Armenian"), "x-beng": macScript("Bangla MN", "Bangla Sangam MN"), "x-cans": macScript("Euphemia UCAS"),
+      "x-devanagari": macScript("ITF Devanagari, Devanagari MT", "Kohinoor Devanagari, Devanagari Sangam MN, Devanagari MT"),
+      "x-ethi": macScript("Kefa"), "x-geor": ["", "", "Menlo"], "x-gujr": macScript("Gujarati MT", "Gujarati Sangam MN, Gujarati MT"),
+      "x-guru": macScript("Gurmukhi MT"), "x-khmr": macScript("Khmer MN", "Khmer Sangam MN"), "x-knda": macScript("Kannada MN", "Kannada Sangam MN"),
+      "x-mlym": macScript("Malayalam MN", "Malayalam Sangam MN"), "x-orya": macScript("Oriya MN", "Oriya Sangam MN"),
+      "x-sinh": macScript("Sinhala MN", "Sinhala Sangam MN"), "x-tamil": macScript("InaiMathi"), "x-telu": macScript("Telugu MN", "Telugu Sangam MN"),
+      "x-tibt": macScript("Kailasa"),
     },
   },
 };
@@ -749,7 +787,7 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
- * generic and emoji fonts, the monospace size and Thai minimum size, overlay scrollbars that take no
+ * generic and emoji fonts, the tabs in the title bar, the monospace size and Thai minimum size, overlay scrollbars that take no
  * room in the page, the doubled wheel step (not on macOS), the system colours, what Firefox is built
  * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
  * come from Firefox's own code (fdlibm), as there.
@@ -757,10 +795,19 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
 function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValue> {
   const { emoji, groups } = PERSONA_FONTS[os];
   const linux = os === "linux";
-  const prefs: Record<string, JsonValue> = { "font.name-list.emoji": emoji, "font.minimum-size.th": linux ? 13 : 10 };
-  for (const [group, families] of Object.entries(groups)) {
-    families.forEach((family, index) => { prefs[`font.name-list.${GENERIC_FAMILIES[index]}.${group}`] = family; });
+  const prefs: Record<string, JsonValue> = {
+    "font.name-list.emoji": emoji, "font.minimum-size.th": linux ? 13 : 10, "font.default.x-devanagari": os === "windows" ? "sans-serif" : "serif",
+    // Every name of the font pack is there from the first page on. Read in parts, some came late or went away again on a slow Mac.
+    "gfx.font_loader.delay": 0,
+  };
+  for (const group of LANGUAGE_GROUPS) {
+    // An empty list is a missing one: this computer's own names none of the profile's fonts.
+    GENERIC_FAMILIES.forEach((generic, index) => { prefs[`font.name-list.${generic}.${group}`] = groups[group]?.[index] ?? ""; });
   }
+  // Core Text calls Impact a bold font and macOS does not make it bolder; Windows does.
+  if (os === "windows" && host === "macos") prefs["font.weight-override.Impact"] = 400;
+  // Windows and macOS have the tabs in the title bar; a Linux desktop can put a title bar of its own above them.
+  if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
