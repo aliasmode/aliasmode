@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/hlsl] } }
 permissions: { contents: read }
 jobs:
   text:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-2022, macos-15-intel] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
@@ -14,9 +14,8 @@ jobs:
       - run: |
           mkdir -p out
           if [ "$RUNNER_OS" = Windows ]; then S="/c/Program Files/Google/Chrome/Application/chrome.exe"; else S="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; fi
-          one() { n=$1; shift; PROBE=./txt.js node scripts/osp/p.mjs "$@" --use-mock-keychain > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -l "out/$n.json"; head -c 300 "out/$n.err"; }
+          one() { n=$1; shift; PROBE=./ink.js node scripts/osp/p.mjs "$@" --use-mock-keychain > "out/$n.json" 2> "out/$n.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$n no answer"; ls -l "out/$n.json"; head -c 300 "out/$n.err"; }
           one stock "$S"
-          one stock-1.5 "$S" --force-device-scale-factor=1.5
           [ "$RUNNER_OS" != Windows ] || powershell -Command "Get-ItemProperty 'HKCU:\Software\Microsoft\Avalon.Graphics\*' -ErrorAction SilentlyContinue | Out-String; Get-ItemProperty 'HKCU:\Control Panel\Desktop' | Select-Object FontSmoothing*,ClearType* | Out-String"
       - uses: actions/upload-artifact@v4
         if: always()
