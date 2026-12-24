@@ -137,6 +137,17 @@ export async function connectChromium(chromium, endpoint, timeout) {
   return chromium.connectOverCDP(endpoint, { timeout: timeout - first });
 }
 
+/**
+ * For scripts and MCP tools: a tab they open comes to the front, as in Playwright. A tab in the background draws
+ * no frames, so a click there never ends. The app's own helpers use connectChromium and leave the user's tab alone.
+ */
+export async function connectChromiumForTools(chromium, endpoint, timeout) {
+  const browser = await connectChromium(chromium, endpoint, timeout);
+  const own = browser._connection?.toImpl?.(browser);
+  if (own) own.opensPagesInFront = true;
+  return browser;
+}
+
 async function withBrowser(chromium, endpoint, timeout, operation, run) {
   const deadline = Date.now() + timeout;
   const sessionOperation = operation === "session-restore" || operation === "session-capture";

@@ -157,13 +157,14 @@
       "pace_s": 5,
       "wait": 20,
       "max_wait": 90,
-      "ready": "^Websites see: *\\S+",
+      "ready": "^Score [0-9]+ of 100",
       "metrics": {
-        "name": "^Websites see: *(.+?)\\. "
+        "score": "^Score ([0-9]+) of 100",
+        "verdict": "^Score [0-9]+ of 100\\. *(.+)$"
       },
       "rule": {
-        "name": {
-          "same": true
+        "score": {
+          "min": 5
         }
       },
       "switch_hint": "gpu-family"

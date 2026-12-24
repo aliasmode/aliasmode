@@ -2222,12 +2222,13 @@ test("buildArgs keeps Chromium 155 Google logins off the TPM binding and merges 
   const features = (args: string[]) => args.filter((arg) => arg.startsWith("--disable-features="));
 
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", [])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials"]);
+    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend"]);
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", ["--disable-features=BackForwardCache"])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,BackForwardCache"]);
+    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,BackForwardCache"]);
   expect(features(launcher.buildArgs(cloak, 9333, "/data", []))).toEqual([]);
   // Chrome itself refuses a certificate that is in no public log.
-  const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling";
+  const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
+    + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none";
   expect(launcher.buildArgs(chromium155, 9333, "/data", [])).toContain(logged);
   expect(launcher.buildArgs(cloak, 9333, "/data", [])).not.toContain(logged);
   store.close();
@@ -4993,8 +4994,17 @@ test("a window fits a display smaller than the profile's screen, in the pixels o
   const place = (screenWidth: number, screenHeight: number, os: string, display?: { width: number; height: number }) =>
     launchWindow({ fingerprintSeed: 7, screenWidth, screenHeight }, os, display);
   expect(place(2560, 1440, "windows", { width: 1366, height: 728 })).toEqual({ left: 0, top: 0, width: 1366, height: 728 });
-  // On a Mac it stays below the menu bar and above the Dock.
-  expect(place(2560, 1440, "macos", { width: 1440, height: 801 })).toEqual({ left: 0, top: 25, width: 1440, height: 801 });
+  // On a Mac it stays below the menu bar and above the Dock, on Linux below GNOME's top bar.
+  expect(place(2560, 1440, "macos", { width: 1440, height: 801 })).toEqual({ left: 0, top: 33, width: 1440, height: 768 });
+  expect(place(2560, 1440, "linux", { width: 1366, height: 736 })).toEqual({ left: 0, top: 32, width: 1366, height: 704 });
+  // And off a dock on the left, where the display has the room.
+  for (const [os, left, top] of [["macos", 79, 33], ["linux", 72, 32]] as const) for (let seed = 1; seed <= 200; seed++) {
+    const window = launchWindow({ fingerprintSeed: seed, screenWidth: 1920, screenHeight: 1080 }, os);
+    expect(window.left).toBeGreaterThanOrEqual(left);
+    expect(window.top).toBeGreaterThanOrEqual(top);
+    expect(window.left + window.width).toBeLessThanOrEqual(1920);
+    expect(window.top + window.height).toBeLessThanOrEqual(1032);
+  }
   // A display that holds the screen changes nothing.
   expect(place(1920, 1080, "windows", { width: 2560, height: 1392 })).toEqual(place(1920, 1080, "windows"));
   // A small screen keeps a page wide enough for a desktop site, and a screen smaller than that is filled.
@@ -5700,7 +5710,7 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
     .toEqual([{ left: 0, top: 0, width: 1536, height: 816 }]);
   // The window never exceeds a screen that the scale made smaller than the window floors.
   expect((await launch("win32", "aliasmode", "1366x768", 1.75)).args).toEqual([
-    "--window-size=781,391", "--fingerprint-screen-width=781", "--fingerprint-screen-height=439", "--force-device-scale-factor=1.75",
+    size(781, 439), "--fingerprint-screen-width=781", "--fingerprint-screen-height=439", "--force-device-scale-factor=1.75",
   ]);
   // The Mac build and CloakBrowser keep the stored screen and no forced scale.
   expect((await launch("darwin", "aliasmode", "1920x1080", 1.25)).args).toEqual([
@@ -6428,7 +6438,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(linux.args).toContain("--fingerprint-gpu-host");
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-anchor"))).toBe(false);
-  expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
+  expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
   const bucket = textBucket(linux.seed, "linux")!;
   expect(linux.env?.FONTCONFIG_FILE).toEndWith(`${bucket.id}.conf`);
   expect(readFileSync(linux.env!.FONTCONFIG_FILE!, "utf8")).toBe(textBucketFontconfig(bucket, process.env.FONTCONFIG_FILE || undefined));
@@ -6437,7 +6447,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(windows.args).toContain("--fingerprint-gpu-host");
   // As stock Chrome there: WebGL on the Basic Render Driver, with Chrome's blocklist for the rest.
   for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).not.toContain(arg);
-  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,AllowSwiftShaderFallback");
+  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
   expect(windows.args.filter((arg) => arg.startsWith("--text-"))).toEqual(chromiumTextBucketArgs(textBucket(windows.seed, "windows")));
   expect(windows.env?.FONTCONFIG_FILE).toBeUndefined();
 
@@ -6447,7 +6457,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     expect(other.args).toContain("--fingerprint-noise=2,fonts=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
-    expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials");
+    expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend");
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
