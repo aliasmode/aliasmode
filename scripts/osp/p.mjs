@@ -9,6 +9,6 @@ let t; for (let i = 0; i < 50 && !t; i++) { t = (await (await fetch(`http://127.
 await new Promise(r => setTimeout(r, 800));
 const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r); let id = 0; const w = new Map(); ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) w.get(m.id)(m); };
 const send = (method, params = {}) => new Promise(r => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-const probe = readFileSync(new URL("./probe.js", import.meta.url), "utf8");
+const probe = readFileSync(new URL(process.env.PROBE || "./probe.js", import.meta.url), "utf8");
 const run = async scheme => { await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }); const r = await send("Runtime.evaluate", { expression: probe, awaitPromise: true, returnByValue: true, userGesture: true }); return r.result.exceptionDetails ? { error: r.result.exceptionDetails.exception?.description } : r.result.result.value; };
 console.log(JSON.stringify({ light: await run("light"), dark: await run("dark") }, null, 1)); p.kill("SIGKILL"); process.exit(0);

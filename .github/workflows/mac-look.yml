@@ -11,21 +11,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Engine
-        run: |
-          T=$RUNNER_TEMP; T=${T//\\//}; R=https://github.com/aliasmode/aliasmode-chromium/releases/download
-          case "$(uname -s)" in
-            Darwin) a=macos-arm64; [ "$(uname -m)" = x86_64 ] && a=macos-x64
-              curl -sSfL -o "$T/c.zip" "$R/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-$a.zip"; mkdir -p "$T/cx"; ditto -x -k "$T/c.zip" "$T/cx"
-              echo "CR=$(find "$T/cx" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" >> "$GITHUB_ENV"; echo "ST=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV";;
-            Linux) f=$(gh release view gates-candidate-chromium-159-4 -R aliasmode/aliasmode-chromium --json assets --jq '.assets[].name' | grep linux); gh release download gates-candidate-chromium-159-4 -R aliasmode/aliasmode-chromium -p "$f" -D "$T"; mkdir -p "$T/cx"; tar --zstd -xf "$T/$f" -C "$T/cx"
-              echo "CR=$(find "$T/cx" -type f -name chrome | head -1)" >> "$GITHUB_ENV"; echo "ST=$(command -v google-chrome)" >> "$GITHUB_ENV"; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true;;
-            *) f=$(gh release view gates-candidate-chromium-159-4 -R aliasmode/aliasmode-chromium --json assets --jq '.assets[].name' | grep win); gh release download gates-candidate-chromium-159-4 -R aliasmode/aliasmode-chromium -p "$f" -D "$T"; mkdir -p "$T/cx"; 7z x "$T/$f" "-o$T/cx" -y > /dev/null
-              echo "CR=$(find "$T/cx" -name chrome.exe | head -1)" >> "$GITHUB_ENV"; echo "ST=C:/Program Files/Google/Chrome/Application/chrome.exe" >> "$GITHUB_ENV";;
-          esac
-        env: { GH_TOKEN: "${{ github.token }}" }
       - run: |
-          if [ "$RUNNER_OS" = Linux ]; then Xvfb :99 -screen 0 1920x1080x24 & export DISPLAY=:99; sleep 2; fi
-          one() { node scripts/osp/p.mjs "${@:2}" > "$RUNNER_TEMP/o.json" 2> "$RUNNER_TEMP/e.txt" || tail -c 400 "$RUNNER_TEMP/e.txt"; node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log("OSP "+JSON.stringify({who:process.argv[2],...d}))' "$RUNNER_TEMP/o.json" "$1" || true; }
-          one "$RUNNER_OS-$RUNNER_ARCH stock" "$ST"
-          for os in windows macos linux; do one "$RUNNER_OS-$RUNNER_ARCH ours-$os" "$CR" --fingerprint=7919 --fingerprint-platform=$os --disable-features=OverlayScrollbar --use-mock-keychain; done
+          if [ "$RUNNER_OS" = Linux ]; then Xvfb :99 -screen 0 1920x1080x24 & export DISPLAY=:99; sleep 2; ST=$(command -v google-chrome); fi
+          [ "$RUNNER_OS" = macOS ] && ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          [ "$RUNNER_OS" = Windows ] && ST="C:/Program Files/Google/Chrome/Application/chrome.exe"
+          PROBE=./math.js node scripts/osp/p.mjs "$ST" > "$RUNNER_TEMP/o.json"
+          node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log("OSP "+JSON.stringify({who:process.argv[2],...d.light}))' "$RUNNER_TEMP/o.json" "$RUNNER_OS-$RUNNER_ARCH stock"
