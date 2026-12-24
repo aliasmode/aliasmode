@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test, expect, setSystemTime } from "bun:test";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
@@ -3384,12 +3384,37 @@ test("a browser the user closes during its open ends that open", async () => {
   const starting = launcher.start("k1d0cd11", ["https://example.com/"]);
   starting.catch(() => {});
   await loading;
-  const launch = store.getLaunch("k1d0cd11")!;
-  store.recordLaunch({ ...launch, startedAt: launch.startedAt - 10_000 });
-  f.crash(launch.debugPort);
+  f.crash(store.getLaunch("k1d0cd11")!.debugPort);
+  // A process list can be older than a new browser, so the first seconds prove nothing.
   await launcher.reconcileOrphans();
+  expect(store.getLaunch("k1d0cd11")).not.toBeNull();
+  setSystemTime(Date.now() + 10_000);
+  try { await launcher.reconcileOrphans(); } finally { setSystemTime(); }
   await expect(starting).rejects.toBeInstanceOf(LaunchCancelled);
   expect(store.getLaunch("k1d0cd11")).toBeNull();
+  store.close();
+});
+
+test("the clean-up of a browser closed by hand does not cancel the open that follows it", async () => {
+  const store = seeded();
+  makeDirect(store);
+  const f = fleet();
+  const args: string[][] = [];
+  let cleanUp: Promise<{ cleared: number }> | undefined;
+  let probes = 0;
+  const launcher = newLauncher(store, f, args, [], undefined, {
+    // The clean-up finishes while the new open still looks at the old launch.
+    fetch: async (url) => { if (cleanUp && ++probes === 1) await cleanUp; return f.fetchFn(url); },
+  });
+  await launcher.start("k1d0cd11");
+  const first = store.getLaunch("k1d0cd11")!;
+  store.recordLaunch({ ...first, startedAt: first.startedAt - 60_000 });
+  f.crash(first.debugPort);
+  cleanUp = launcher.reconcileOrphans();
+  const again = await launcher.start("k1d0cd11");
+  expect(await cleanUp).toEqual({ cleared: 1 });
+  expect(args).toHaveLength(2);
+  expect(store.getLaunch("k1d0cd11")!.ws).toBe(again.ws);
   store.close();
 });
 

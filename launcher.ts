@@ -324,6 +324,7 @@ export class LaunchCancelled extends Error {
 
 /** Lets a close end an open in progress instead of waiting for it. */
 export class OpenCancel {
+  readonly startedAt = Date.now();
   cancelledAt = 0;
   private reject!: (error: LaunchCancelled) => void;
   private readonly signal = new Promise<never>((_, reject) => { this.reject = reject; });
@@ -2118,7 +2119,7 @@ export class Launcher {
             );
           }
           this.log(`profile ${profileId} CDP port is occupied but no owned browser process matches; launching fresh`);
-          if (!this.forgetLaunch(profileId, existing)) {
+          if (!this.forgetLaunch(profileId, existing) && this.store.getLaunch(profileId)) {
             throw this.rememberFailedStartGeneration(
               new LaunchRefusal("browser_unresponsive", `profile ${profileId} launch changed while stale ownership was being cleared; retry`),
               existing,
@@ -2232,7 +2233,7 @@ export class Launcher {
           );
         }
         this.log(`profile ${profileId} has no owned browser process; launching fresh`);
-        if (!this.forgetLaunch(profileId, existing)) {
+        if (!this.forgetLaunch(profileId, existing) && this.store.getLaunch(profileId)) {
           throw this.rememberFailedStartGeneration(
             new LaunchRefusal("browser_unresponsive", `profile ${profileId} launch changed while stale ownership was being cleared; retry`),
             existing,
@@ -4282,6 +4283,21 @@ export class Launcher {
     return { certified, stopped };
   }
 
+  /** The start still at work on this launch. An older launch of the profile belongs to no start. */
+  private startOf(launch: LaunchInfo): OpenCancel | undefined {
+    const start = this.startCancels.get(launch.profileId);
+    return start && launch.startedAt >= start.startedAt ? start : undefined;
+  }
+
+  /**
+   * True while a start waits for its browser. A process list read before the spawn cannot show that
+   * browser, and a forgotten launch closes the proxy relay the browser is about to use.
+   */
+  private comingUp(launch: LaunchInfo): boolean {
+    return !!this.startOf(launch)
+      && ((launch.engine === "firefox" && !launch.pid) || Date.now() - launch.startedAt <= 5_000);
+  }
+
   private async inspectForReconcile(
     launch: LaunchInfo,
     trackedProc: SpawnedProcess | undefined,
@@ -4911,6 +4927,7 @@ export class Launcher {
       }
       return "alive";
     }
+    if (this.comingUp(launch)) return "alive";
     if (!await this.confirmPersistedLaunchStopped(profileId, current)) {
       this.liveReserved.add(launch.debugPort);
       return "alive";
@@ -4988,15 +5005,16 @@ export class Launcher {
         }
         continue;
       }
+      if (this.comingUp(launch)) continue;
       if (!await this.confirmPersistedLaunchStopped(launch.profileId, currentLaunch)) {
         this.liveReserved.add(launch.debugPort);
         this.log(`reconcileOrphans retained ${launch.profileId}: exact Linux tree disappearance was not proven`);
         continue;
       }
+      const start = this.startOf(launch);
       if (this.forgetLaunch(launch.profileId, currentLaunch)) {
-        // The user closed the browser before its start finished: end that start too. A process list
-        // read just before the spawn cannot show the browser yet, so a new launch is left alone.
-        if (Date.now() - launch.startedAt > 5_000) this.cancelStart(launch.profileId);
+        // The user closed the browser before its start finished: end that start too.
+        start?.cancel();
         cleared++;
         await this.cacheClears.get(launch.profileId);
       }
