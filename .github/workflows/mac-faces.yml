@@ -1,0 +1,10 @@
+name: mac faces
+on: { push: { branches: [tmp/mac-faces] } }
+permissions: { contents: read }
+jobs:
+  faces:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; swiftc -O scripts/osp/faces.swift -o "$RUNNER_TEMP/faces"; "$RUNNER_TEMP/faces"
