@@ -14,7 +14,7 @@ await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); const url = `h
 const root = realpathSync(process.env.RUNNER_TEMP ?? tmpdir()), dir = mkdtempSync(join(root, "fflook-")), pidFile = join(dir, "pids.json"), stock = who === "stock";
 let child;
 if (stock) {
-  writeFileSync(join(dir, "user.js"), ['"browser.shell.checkDefaultBrowser", false', '"browser.aboutwelcome.enabled", false', '"datareporting.policy.dataSubmissionEnabled", false', '"termsofuse.bypassNotification", true', '"browser.preonboarding.enabled", false', '"trailhead.firstrun.didSeeAboutWelcome", true', '"browser.startup.homepage_override.mstone", "ignore"', '"app.update.enabled", false'].map((x) => `user_pref(${x});`).join("\n"));
+  writeFileSync(join(dir, "user.js"), ['"browser.shell.checkDefaultBrowser", false', '"browser.aboutwelcome.enabled", false', '"datareporting.policy.dataSubmissionEnabled", false', '"termsofuse.bypassNotification", true', '"browser.preonboarding.enabled", false', '"trailhead.firstrun.didSeeAboutWelcome", true', '"browser.startup.homepage_override.mstone", "ignore"', '"app.update.enabled", false', '"dom.disable_open_during_load", false'].map((x) => `user_pref(${x});`).join("\n"));
   child = spawn(exe, ["-profile", dir, "-no-remote", url], { stdio: "ignore", env: process.env });
   // A Mac runner leaves a new window in the background, where the focus ring and a chosen option have other colours.
   if (process.platform === "darwin") for (const at of [900, 2500]) setTimeout(() => { spawn("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${child!.pid}) to true`], { stdio: "inherit" }); }, at);
