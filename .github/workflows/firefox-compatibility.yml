@@ -167,6 +167,12 @@ jobs:
           }
           "ALIASMODE_FIREFOX_BINARY_PATH=$($executables[0].FullName)" | Add-Content $env:GITHUB_ENV
           "ALIASMODE_FIREFOX_BINARY_SHA256=$((Get-FileHash -LiteralPath $executables[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())" | Add-Content $env:GITHUB_ENV
+      - name: Serve the archive under test to the source setup
+        shell: pwsh
+        run: |
+          Start-Process -FilePath python -ArgumentList "-m","http.server","8099","--bind","127.0.0.1","--directory","artifacts/firefox" -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          curl.exe -sfI http://127.0.0.1:8099/aliasmode-159.0-beta.43-win.x86_64.zip
       - name: Prove source setup supplies Cloud browser runtimes
         id: source-setup
         shell: pwsh
@@ -354,6 +360,11 @@ jobs:
           [[ "$version" =~ 159\.0 ]]
           printf 'Firefox native binary: %s\n' "$binary_info"
           printf 'Firefox version: %s\n' "$version"
+      - name: Serve the archive under test to the source setup
+        shell: bash
+        run: |
+          nohup python3 -m http.server 8099 --bind 127.0.0.1 --directory artifacts/firefox > "$RUNNER_TEMP/serve.log" 2>&1 &
+          sleep 3; curl -sfI "http://127.0.0.1:8099/${{ matrix.archive }}"
       - name: Prove source setup supplies Cloud browser runtimes
         shell: bash
         run: |

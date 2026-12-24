@@ -53,7 +53,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${release}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${pin.version === "159.0.8154.113" ? "gates-candidate-chromium-159-4" : `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }

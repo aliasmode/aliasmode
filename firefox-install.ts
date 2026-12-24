@@ -14,7 +14,8 @@ export interface FirefoxRuntimeBuild {
 
 export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
 const FIREFOX_RUNTIME_RELEASE = `aliasmode-runtime-${FIREFOX_RUNTIME_VERSION}-r3`;
-const FIREFOX_RELEASE_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FIREFOX_RUNTIME_RELEASE}`;
+const FIREFOX_RELEASE_BASE = "http://127.0.0.1:8099"; // Test branch: the run's own archive, before its release exists.
+void FIREFOX_RUNTIME_RELEASE;
 
 export const FIREFOX_RUNTIME_BUILDS: readonly FirefoxRuntimeBuild[] = [
   {
