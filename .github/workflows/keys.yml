@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/keys] } }
 permissions: { contents: read }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { runner: [macos-15-intel, windows-latest] } }
+    strategy: { fail-fast: false, matrix: { runner: [macos-15-intel] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     defaults: { run: { shell: bash } }
