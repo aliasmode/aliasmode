@@ -10,8 +10,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: |
           sw_vers; mkdir -p out
-          while IFS= read -r n; do find /System/Library/Fonts -type f -name "$n" -exec cp {} out/ \;; done < scripts/osp/macfiles.txt
-          ls out | wc -l; wc -l < scripts/osp/macfiles.txt; du -sh out
+          swiftc -O -o "$RUNNER_TEMP/macfiles2" scripts/osp/macfiles2.swift && "$RUNNER_TEMP/macfiles2" scripts/osp/macps.txt out/where.json out
+          for n in SFCamera.ttf SFArmenianRounded.ttf SFGeorgianRounded.ttf SFHebrewRounded.ttf ADTNumeric.ttc; do cp "/System/Library/Fonts/$n" out/; done
+          du -sh out; ls out | wc -l
       - run: bun scripts/gates/lab.mjs seal out macfiles.enc
         env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
       - uses: actions/upload-artifact@v4
