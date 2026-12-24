@@ -16,6 +16,11 @@ let system = Dictionary(grouping: faces, by: { attribute($0.1, kCTFontNameAttrib
 var before: [String: String] = [:]
 var keep: [Any] = []  // the system's fonts stay in use
 for name in system.keys { if let f = CGFont(name as CFString) { let c = CTFontCreateWithGraphicsFont(f, 12, nil, nil); before[name] = file(c)?.path ?? "no file"; if CommandLine.arguments.count > 2 { keep.append(f); keep.append(c); keep.append(CTFontCreateWithName(name as CFString, 12, nil)) } } }
+if CommandLine.arguments.last == "supplemental" {  // as Firefox does at start
+  let apple = try! FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "/System/Library/Fonts/Supplemental"), includingPropertiesForKeys: nil)
+  CTFontManagerRegisterFontURLs(apple as CFArray, .process, false) { _, _ in true }
+  Thread.sleep(forTimeInterval: 1)
+}
 CTFontManagerRegisterFontURLs(files as CFArray, .process, false) { errors, done in
   for e in (errors as? [NSError]) ?? [] { print("REGISTER", e.code, e.localizedDescription) }
   return true

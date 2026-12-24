@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/mac-faces] } }
 permissions: { contents: read, actions: read }
 jobs:
   faces:
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15, macos-15-intel, macos-26] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -13,7 +13,8 @@ jobs:
           gh run download 51553731871 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$RUNNER_TEMP/packs"
           mkdir -p "$RUNNER_TEMP/win" out; unzip -q "$RUNNER_TEMP/packs/aliasmode-fonts-windows-3.zip" -d "$RUNNER_TEMP/win"; ls "$RUNNER_TEMP/win" | wc -l
           swiftc -O -o pack scripts/osp/pack.swift 2>&1 | grep -E "error" || true
-          ./pack "$(cd "$RUNNER_TEMP/win" && pwd -P)" > "out/pack-${{ matrix.os }}.txt" 2>&1; ./pack "$(cd "$RUNNER_TEMP/win" && pwd -P)" keep > "out/keep-${{ matrix.os }}.txt" 2>&1; wc -l out/*
+          ./pack "$(cd "$RUNNER_TEMP/win" && pwd -P)" > "out/pack-${{ matrix.os }}.txt" 2>&1; ./pack "$(cd "$RUNNER_TEMP/win" && pwd -P)" keep > "out/keep-${{ matrix.os }}.txt" 2>&1; ./pack "$(cd "$RUNNER_TEMP/win" && pwd -P)" supplemental > "out/supp-${{ matrix.os }}.txt" 2>&1; wc -l out/*
+          for f in out/*; do echo "$f: by name another file $(grep "^FACE" $f | awk -F'|' '$12!="own"' | wc -l), by descriptor $(grep "^FACE" $f | awk -F'|' '$11!="own"' | wc -l)"; done
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "pack-${{ matrix.os }}", path: out }
