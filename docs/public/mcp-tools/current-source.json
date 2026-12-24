@@ -907,7 +907,7 @@
     },
     {
       "name": "browser_evaluate",
-      "description": "Evaluate JavaScript expression on page or element",
+      "description": "Evaluate JavaScript expression on page or element. The page cannot see it run. Variables of the page's own scripts need mw: in front of the function (Chromium profiles)",
       "annotations": {
         "title": "Evaluate JavaScript",
         "readOnlyHint": false,
