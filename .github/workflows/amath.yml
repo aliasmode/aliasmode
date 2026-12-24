@@ -1,0 +1,21 @@
+name: amath
+on:
+  push:
+    branches: [tmp/apple-math]
+permissions: {}
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          sw_vers; uname -m
+          F=""; [ "$(uname -m)" = x86_64 ] && F="-mfma"
+          for f in sin cos tan pow amath; do clang -O2 $F -ffp-contract=off -fno-builtin -Wno-everything -c $f.c; done
+          clang -o amath amath.o sin.o cos.o tan.o pow.o && ./amath
