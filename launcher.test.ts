@@ -5783,7 +5783,7 @@ test("a Cloud launch of Chromium 155 keeps the browser after its last window; ot
   }
 });
 
-test("a Windows profile of Chromium 155 on Linux gets the Windows font pack through fontconfig; others keep the system fonts", async () => {
+test("a Windows or Mac profile of Chromium 155 on Linux gets its font pack through fontconfig; others keep the system fonts", async () => {
   const launch = async (
     hostPlatform: NodeJS.Platform,
     engine: "aliasmode" | "cloakbrowser",
@@ -5832,6 +5832,7 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
   expect(linux.content).toContain(`<dir>${linux.fontsDir}</dir>`);
   expect(linux.content).toContain(`<include ignore_missing="yes">${process.env.FONTCONFIG_FILE || "/etc/fonts/fonts.conf"}</include>`);
   expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no" });
+  expect((await launch("linux", "aliasmode", "macos")).packs).toEqual(["macos"]);
   // The host's own OS, another host, and CloakBrowser get no pack.
   for (const [host, engine, os] of [["linux", "aliasmode", "linux"], ["win32", "aliasmode", "windows"], ["linux", "cloakbrowser", "windows"]] as const) {
     const other = await launch(host, engine, os);

@@ -1170,7 +1170,7 @@ export class Launcher {
 
   /**
    * The font pack this profile needs on this computer, if any. AliasMode Chromium on Linux reads
-   * fonts through fontconfig, so a Windows profile there gets the Windows pack Firefox uses.
+   * fonts through fontconfig, so a Windows or Mac profile there gets the pack Firefox uses.
    */
   private fontPack(profile: Profile): FirefoxFontPack | undefined {
     if (profile.engine === "firefox") {
@@ -1178,7 +1178,7 @@ export class Launcher {
     }
     const persona = profile.platformOs || platformFromUA(profile.ua);
     return this.hostPlatform === "linux" && supportsChromium155Host(this.hostPlatform, this.hostArch) && profile.chromiumRuntime
-      && persona === "windows" ? FIREFOX_FONT_PACKS.windows : undefined;
+      && (persona === "windows" || persona === "macos") ? FIREFOX_FONT_PACKS[persona] : undefined;
   }
 
   /**
