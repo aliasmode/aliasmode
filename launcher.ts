@@ -68,7 +68,7 @@ import {
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
 import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
-import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, textBucket, writeTextBucketFontconfig } from "./real-variation.ts";
+import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, personaText, textBucket, writeTextBucketFontconfig, type TextBucket } from "./real-variation.ts";
 import type { EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
@@ -1194,10 +1194,10 @@ export class Launcher {
     return await this.softwareRenderingFn(kind, executable, hostOs) === true;
   }
 
-  /** The FONTCONFIG_FILE of a Linux profile's text bucket on a computer that draws in software. */
-  private textBucketFontconfig(profile: Profile): string | undefined {
-    return writeTextBucketFontconfig(join(this.chromiumRuntimeRoot, "text-buckets"), textBucket(profile.fingerprintSeed, "linux"),
-      process.env.FONTCONFIG_FILE || undefined);
+  /** The FONTCONFIG_FILE with these text settings, on Linux. */
+  private textFontconfig(settings: TextBucket | undefined): string | undefined {
+    if (this.hostPlatform !== "linux") return undefined;
+    return writeTextBucketFontconfig(join(this.chromiumRuntimeRoot, "text-buckets"), settings, process.env.FONTCONFIG_FILE || undefined);
   }
 
   /** Install the profile's font pack, waiting for the download when no prefetch did it. */
@@ -2313,7 +2313,7 @@ export class Launcher {
     }
     const launchBinaryPath = verifiedBinary.path;
     const softwareHost = await this.softwareHost(profile, "chromium", launchBinaryPath);
-    if (softwareHost && this.hostPlatform === "linux") fontconfigFile = this.textBucketFontconfig(profile);
+    if (softwareHost && this.hostPlatform === "linux") fontconfigFile = this.textFontconfig(textBucket(profile.fingerprintSeed, "linux"));
 
     const userDataDir = this.userDataDir(profileId);
     const existingUserDataDir = existsSync(userDataDir);
@@ -2909,8 +2909,8 @@ export class Launcher {
         userDataDir, proxy, headless,
         config: firefoxLaunchConfig(profile, windowLabel, fontsDir, webRtcIp, intelMac, hostAvail, undefined, this.exitGeolocation(profile, exit),
           this.closedLoopbackPorts(launch.relayPort), hostPersonaOs(this.hostPlatform), softwareHost),
-        // On a computer that draws in software, the profile's text bucket (real-variation.ts).
-        ...(softwareHost && this.hostPlatform === "linux" ? { fontconfigFile: this.textBucketFontconfig(profile) } : {}),
+        // On a computer that draws in software, the profile's text bucket; else text as its system draws it (real-variation.ts).
+        fontconfigFile: this.textFontconfig(softwareHost ? textBucket(profile.fingerprintSeed, "linux") : personaText(firefoxPersonaOs(profile))),
         timezone: browserTimezone(profile.timezone, this.hostPlatform),
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
