@@ -215,27 +215,27 @@ test("Linux x64 installs AliasMode's own 159 build from its zstd tar archive", a
   expect(readdirSync(root)).toEqual(["chromium-159.0.8154.113-aliasmode.1"]);
 });
 
-test("Windows and Linux pin AliasMode's own 159.0.8154.113 build, and both Macs 159.0.8154.34", () => {
+test("every system pins AliasMode's own 159.0.8154.113 build", () => {
   expect(aliasmodeChromiumExecutable("/runtimes", "win32")).toBe(join("/runtimes", "chromium-159.0.8154.113-aliasmode.1", "chrome.exe"));
   expect(aliasmodeChromiumExecutable("/runtimes", "darwin"))
-    .toBe(join("/runtimes", "chromium-159.0.8154.34-aliasmode.1", "Chromium.app/Contents/MacOS/Chromium"));
+    .toBe(join("/runtimes", "chromium-159.0.8154.113-aliasmode.1", "Chromium.app/Contents/MacOS/Chromium"));
   expect(aliasmodeChromiumExecutable("/runtimes", "linux")).toBe(join("/runtimes", "chromium-159.0.8154.113-aliasmode.1", "chrome"));
   const mac = aliasmodeChromiumArchive("darwin", "arm64");
   expect(mac.url)
-    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-arm64.zip");
+    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.113-aliasmode.1/aliasmode-chromium-159.0.8154.113-macos-arm64.zip");
   expect([mac.archiveSha256, mac.executableSha256]).toEqual([
-    "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
-    "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
+    "a0b38bb0a74a10067f70931539f04a1b0840e0acf57a31bd5fe0082e066912c1",
+    "8d0bea5cd89e3dee1400eba5138c57b4b93a3772ffa66a8e31d9f02eb608a098",
   ]);
   expect(supportsChromium155Host("darwin", "arm64")).toBe(true);
   // Intel Macs get their own build, in the same folder name.
   expect(supportsChromium155Host("darwin", "x64")).toBe(true);
   expect(aliasmodeChromiumExecutable("/runtimes", "darwin", "x64")).toBe(aliasmodeChromiumExecutable("/runtimes", "darwin", "arm64"));
   expect(aliasmodeChromiumArchive("darwin", "x64").url)
-    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-x64.zip");
+    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.113-aliasmode.1/aliasmode-chromium-159.0.8154.113-macos-x64.zip");
   expect([aliasmodeChromiumArchive("darwin", "x64").archiveSha256, aliasmodeChromiumArchive("darwin", "x64").executableSha256]).toEqual([
-    "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
-    "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
+    "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
   ]);
 });
 

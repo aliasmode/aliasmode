@@ -5500,7 +5500,7 @@ test("Chromium 155 keeps WebGL without a graphics card, sharp pages on scaled Wi
   expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--force-device-scale-factor=1");
   // Each Chromium 155 profile draws its own canvas image. CloakBrowser varies it by itself.
   // Text keeps its stock widths where the engine takes an amount per surface; the Mac build does not.
-  const noise = { win32: "2,fonts=0", darwin: "2", linux: "2,fonts=0" };
+  const noise = { win32: "2,fonts=0", darwin: "2,fonts=0,emoji=0", linux: "2,fonts=0" };
   for (const host of ["win32", "darwin", "linux"] as const) {
     const args = await launchArgs(host, "aliasmode");
     expect(args).toContain(`--fingerprint-noise=${noise[host]}`);

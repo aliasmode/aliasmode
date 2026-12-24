@@ -28,16 +28,16 @@ const PINS = {
     executableSha256: "14403bc9b5cec3b53c6465f2ba12518bcc4cb2041570b7f3952a96999f96f721",
   },
   macosArm64: {
-    version: "159.0.8154.34",
-    archiveSha256: "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
-    size: 167691557,
-    executableSha256: "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
+    version: "159.0.8154.113",
+    archiveSha256: "a0b38bb0a74a10067f70931539f04a1b0840e0acf57a31bd5fe0082e066912c1",
+    size: 166649801,
+    executableSha256: "8d0bea5cd89e3dee1400eba5138c57b4b93a3772ffa66a8e31d9f02eb608a098",
   },
   macosX64: {
-    version: "159.0.8154.34",
-    archiveSha256: "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
-    size: 177481569,
-    executableSha256: "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
+    version: "159.0.8154.113",
+    archiveSha256: "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+    size: 123456,
+    executableSha256: "5dde896887f6754c9b15bfe3a441ae4806df2fde94001311e08bf110622e0bbe",
   },
   linux: {
     version: "159.0.8154.113",
@@ -82,8 +82,9 @@ const MACOS_BUILD = {
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
-  // This build has no amount per surface and would take any other value as version 1.
-  noise: "2",
+  // As on the other systems, text keeps its stock widths. Emoji keep their stock drawing too: a stock Mac
+  // draws them from pictures, the same on every Mac, so a change would show.
+  noise: "2,fonts=0,emoji=0",
 };
 const MACOS_X64_BUILD = {
   ...MACOS_BUILD,
@@ -108,7 +109,7 @@ export function chromiumNoise(platform: NodeJS.Platform): string {
   return chromiumBuild(platform, "").noise;
 }
 const BUILD = chromiumBuild(process.platform, process.arch);
-/** This system's pinned AliasMode Chromium version, e.g. "159.0.8154.34". CI reads it. */
+/** This system's pinned AliasMode Chromium version, e.g. "159.0.8154.113". CI reads it. */
 export const ALIASMODE_CHROMIUM_VERSION = BUILD.version;
 /** The folder under the runtimes root that holds this system's pinned build. CI reads it. */
 export const ALIASMODE_CHROMIUM_RUNTIME_DIR = BUILD.dir;
