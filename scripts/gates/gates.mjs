@@ -344,7 +344,7 @@ const at = (value, path) => path.split(".").reduce((v, k) => v?.[k], value);
 async function gateA(E) {
   const site = opts.site && resolve(opts.site);
   if (!site || !existsSync(join(site, "tests", "detection-lab", "run.mjs"))) return { status: "skipped", reason: "--site must name an aliasmode-site checkout (tests/detection-lab)" };
-  const persona = HOST_OS;
+  const persona = process.env.GATES_PERSONA || HOST_OS;
   const labels = [...(E.chromium ? [`aliasmode-chromium-${persona}`, `aliasmode-chromium-${persona}-plain`] : []), ...(E.firefox ? [`aliasmode-firefox-${persona}`] : [])];
   const dir = join(OUT, "A");
   const args = [AUDIT, "--site", site, "--out", dir, "--runtimes", RUNTIMES, "--only", labels.join(",") || "none",

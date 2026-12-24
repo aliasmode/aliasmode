@@ -189,6 +189,7 @@ jobs:
         timeout-minutes: 130
         # GATES_ names only: the lab's run.mjs reads ONLY as its probe filter.
         env:
+          GATES_PERSONA: windows
           GATES_ENGINE_BUILD: ${{ needs.spec.outputs.engine_build }}
           GATES_ONLY: ${{ needs.spec.outputs.only }}
           GATES_SWITCHES: ${{ needs.spec.outputs.switches }}
