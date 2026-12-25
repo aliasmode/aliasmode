@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeF
 import { buildProfile } from "../engine-audit/audit.ts"; import { sha256File } from "../../browser-install.ts";
 const [out, exe, name] = process.argv.slice(2) as [string, string, string], [who, twin = ""] = name.split(":") as [string, string?], names = (process.env.PROBES || "look,probe,math,fonts,fonts3,fonts4").split(",");
 const results: Record<string, unknown> = { who }; let done = () => {}; const finished = new Promise<void>((r) => { done = r; });
-const page = `<!doctype html><title>x</title><body></body><script>addEventListener("load", async () => { if (${!!process.env.WAITPLUGINS} && !location.search) { await fetch("/plugins"); location.href = "/?2"; return; } await new Promise((r) => setTimeout(r, 1500));
+const page = `<!doctype html><title>x</title><body></body><script>addEventListener("load", async () => { if (${!!process.env.WAITPLUGINS} && !location.search) { await fetch("/plugins"); location.href = "/?2"; return; } await new Promise((r) => setTimeout(r, ${Number(process.env.START || 1500)}));
   for (const n of ${JSON.stringify(names)}) { let r; try { const s = await (await fetch("/p/" + n)).text(); document.body.innerHTML = ""; r = await (0, eval)(s); } catch (e) { r = { error: String(e), stack: String(e.stack) }; } await fetch("/r/" + n, { method: "POST", body: JSON.stringify(r) }); }
   await fetch("/done", { method: "POST" }); });</script>`;
 const server = createServer((q, s) => { let body = ""; q.setEncoding("utf8"); q.on("data", (c) => { body += c; }); q.on("end", () => { const [, a, b] = q.url!.split("/");

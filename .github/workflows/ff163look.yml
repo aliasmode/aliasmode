@@ -1,7 +1,7 @@
 name: ff163look
 on:
   push:
-    branches: [tmp/ff163-look-linux]
+    branches: [tmp/ff163-look-mac]
 permissions: { contents: read, actions: read }
 env: { FIREFOX_VERSION: 163.0b7, FIREFOX_RUN: "51844095743" }
 jobs:
@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, runner: ubuntu-latest, build: linux-x86_64 }
+          - { os: macos, runner: macos-15, build: macos-arm64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -52,14 +52,13 @@ jobs:
           done; rm -rf "$T/packs"
       - name: Look
         shell: bash
-        env: { PROBES: "glfull,look,probe,math,fonts,fonts3,fonts4,styles,names,caps,caps2,voices,popup,txt,ink,nan2,relaxed,aud,audguard,boldtwice,icestat", LATE: "400000" }
         run: |
-          mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
-          for who in stock windows macos linux; do
-            exe=$OURS; [ $who = stock ] && exe=$STOCK; [ $who = linux ] && [ "$RUNNER_OS" != Linux ] && continue
-            "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
-            tail -c 300 "look/${{ matrix.os }}-$who.log" | cut -c1-200
-          done
+          mkdir -p look
+          for start in 300 15000; do for who in stock macos; do
+            exe=$OURS; [ $who = stock ] && exe=$STOCK
+            START=$start PROBES=styles LATE=200000 bun scripts/fflook/fflook.ts "look/$who-$start.json" "$exe" $who > "look/$who-$start.log" 2>&1 || echo "$who: $?"
+            tail -c 200 "look/$who-$start.log"
+          done; done
         timeout-minutes: 45
       - if: always()
         shell: bash
