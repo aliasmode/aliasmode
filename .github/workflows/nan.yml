@@ -17,9 +17,9 @@ jobs:
       - shell: bash
         run: |
           set +e; T=$(cygpath -m "$RUNNER_TEMP"); O=$T/out; mkdir "$O" "$T/b" "$T/s"
-          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip & gh release download gates-candidate-chromium-160-29 -R aliasmode/aliasmode-chromium -p '*windows*.zip' -D "$T/b" & pip install -q playwright pytest 2>&1 | tail -1 & git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" & wait
+          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip & gh release download gates-candidate-chromium-160-30 -R aliasmode/aliasmode-chromium -p '*windows*.zip' -D "$T/b" & pip install -q playwright pytest 2>&1 | tail -1 & git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" & wait
           (cd "$T/s"; 7z x -y "$T/cft.zip" > /dev/null); (cd "$T/b"; 7z x -y *.zip > /dev/null); export STOCK=$(find "$T/s" -name chrome.exe | head -1); X=$(find "$T/b" -name chrome.exe | head -1); icacls "$(cygpath -w "$T/s")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
-          git -C "$T/cr" checkout -q 1ea0b56e483582f2a55909bf0f8b052396ab5b39; export CR=$T/cr
+          git -C "$T/cr" checkout -q ffe465f0e96d412fd2a7c4bc163a19fd43779f1a; export CR=$T/cr
           bun scripts/osp/bgraw.mjs "$STOCK" > "$O/raw-stock.txt" 2>&1; for s in windows macos linux; do bun scripts/osp/bgraw.mjs "$X" --fingerprint=42 --fingerprint-platform=$s --window-size=900,600 --window-position=40,40 --force-device-scale-factor=1 > "$O/raw-$s.txt" 2>&1; done; HEADED=1 python scripts/osp/pipw.py "$X" windows,macos,linux > "$O/pip.txt" 2>&1; wc -l "$O"/*.txt
           true
       - shell: bash
