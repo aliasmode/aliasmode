@@ -54,15 +54,32 @@ export interface NewProfileInput {
   notes?: string;
 }
 
-// Realistic desktop resolutions, so each created profile gets a varied screen.
-const SCREENS: Array<[number, number]> = [
-  [1920, 1080],
-  [1536, 864],
-  [1366, 768],
-  [1440, 900],
-  [1600, 900],
-  [2560, 1440],
-];
+type Size = { width: number; height: number };
+
+/**
+ * The displays of real computers by system and display scale, in their own pixels, with their share in
+ * percent (public browser data of December 2026). The screens of MacBooks are left out: a page can tell
+ * that the profile's chip was not sold in that MacBook, but every Mac works with an external display.
+ */
+const DISPLAYS: Record<"windows" | "macos" | "linux", Record<number, Array<[width: number, height: number, share: number]>>> = {
+  windows: {
+    1: [[1920, 1080, 27.2], [1366, 768, 8.8], [2560, 1440, 4.2], [1600, 900, 1.4], [1920, 1200, 1], [3440, 1440, 1], [2560, 1080, 0.5], [1440, 900, 0.5]],
+    1.25: [[1920, 1080, 20.8], [1920, 1200, 3.2], [2560, 1440, 0.9], [3440, 1440, 0.2]],
+    1.5: [[1920, 1080, 9.8], [1920, 1200, 2.8], [2560, 1600, 1.8], [3840, 2160, 1.3], [2560, 1440, 0.3]],
+    1.75: [[3840, 2160, 0.2], [2560, 1600, 0.1], [2880, 1800, 0.1]],
+    2: [[2880, 1800, 1.2], [2560, 1600, 0.3], [2880, 1920, 0.3], [3840, 2160, 0.2]],
+    2.5: [[3840, 2160, 0.3], [3840, 2400, 0.2]],
+  },
+  macos: {
+    1: [[1920, 1080, 7.5], [3440, 1440, 3.1], [2560, 1440, 2.7]],
+    2: [[3840, 2160, 3.2], [5120, 2880, 3]],
+  },
+  linux: {
+    1: [[1920, 1080, 28.6], [1366, 768, 3], [1920, 1200, 2.7], [2560, 1440, 1.8], [1600, 900, 1.7], [3840, 2160, 0.9], [3440, 1440, 0.8]],
+    1.25: [[1920, 1080, 1.1], [1920, 1200, 0.5], [2560, 1600, 0.5]],
+    2: [[2560, 1600, 0.8], [3840, 2160, 0.3]],
+  },
+};
 
 function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -88,13 +105,21 @@ export function hostScreenFloor(
 }
 
 /**
- * A random realistic resolution not smaller than `floor`, or `floor` itself when none is.
- * On a smaller screen a maximized window would have to shrink to fit it.
+ * A screen for a new profile: a display that people of its system use at this computer's display scale,
+ * not smaller than `floor` (this computer's display), or `floor` itself when none is as large. On a
+ * smaller screen a maximized window would have to shrink to fit it. A more usual display comes more
+ * often, by the square root of its share, so the profiles of one computer still differ.
+ * `inPixels`: the profile stores the display's own pixels; otherwise what a page measures.
  */
-export function defaultScreen(floor: { width: number; height: number } | null, random = Math.random): { width: number; height: number } {
-  const fits = SCREENS.filter(([width, height]) => !floor || (width >= floor.width && height >= floor.height));
+export function defaultScreen(os: string, floor: Size | null, scale = 1, inPixels = true, random = Math.random): Size {
+  const byScale = DISPLAYS[os as keyof typeof DISPLAYS] ?? DISPLAYS.windows;
+  const nearest = Object.keys(byScale).map(Number).reduce((best, it) => Math.abs(it - scale) < Math.abs(best - scale) ? it : best);
+  const fits = byScale[nearest]!
+    .map(([width, height, share]) => ({ width: inPixels ? width : Math.round(width / nearest), height: inPixels ? height : Math.round(height / nearest), weight: Math.sqrt(share) }))
+    .filter(({ width, height }) => !floor || (width >= floor.width && height >= floor.height));
   if (!fits.length) return floor!;
-  const [width, height] = fits[Math.floor(random() * fits.length)]!;
+  let left = random() * fits.reduce((sum, { weight }) => sum + weight, 0);
+  const { width, height } = fits.find(({ weight }) => (left -= weight) < 0) ?? fits[0]!;
   return { width, height };
 }
 
@@ -149,8 +174,10 @@ export function buildNewProfile(
   const screen = (input.screen || "").trim();
   // A real Firefox reports the display it runs on, and its window then fits that display.
   const display = hostScreenFloor(engine, chromiumRuntime);
-  const selected = screen ? parseStrictResolution(screen) : engine === "firefox" && display ? display : defaultScreen(display);
   const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
+  const scale = hostDisplayScale();
+  const selected = screen ? parseStrictResolution(screen) : engine === "firefox" && display ? display
+    : defaultScreen(platformOs, display, scale, engine === "chromium" && chromiumDeviceScale(process.platform, chromiumRuntime, scale) === scale);
   const firefox = engine === "firefox"
     ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor)
     : undefined;

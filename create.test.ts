@@ -140,12 +140,22 @@ test("a new profile's screen is never smaller than this computer's display", () 
   expect(hostScreenFloor("firefox", undefined, env, "win32")).toEqual({ width: 1536, height: 864 });
   expect(hostScreenFloor("firefox", undefined, {}, "win32")).toBeNull();
 
-  expect([0, 0.99].map((r) => defaultScreen({ width: 1920, height: 1080 }, () => r)))
-    .toEqual([{ width: 1920, height: 1080 }, { width: 2560, height: 1440 }]);
-  // No listed resolution is as large as a 4K display at 100%, so the display itself is the screen.
-  expect(defaultScreen({ width: 3840, height: 2160 })).toEqual({ width: 3840, height: 2160 });
-  // Without a known display any listed resolution can be picked.
-  expect(defaultScreen(null, () => 0.5)).toEqual({ width: 1440, height: 900 });
+  const draws = (...args: [string, { width: number; height: number } | null, number?, boolean?]) => {
+    const [os, floor, scale = 1, inPixels = true] = args;
+    return new Set(Array.from({ length: 200 }, (_, i) => Object.values(defaultScreen(os, floor, scale, inPixels, () => i / 200)).join("x")));
+  };
+  const fullHd = { width: 1920, height: 1080 };
+  expect(defaultScreen("windows", fullHd, 1, true, () => 0)).toEqual(fullHd);
+  expect(draws("windows", fullHd)).toEqual(new Set(["1920x1080", "2560x1440", "1920x1200", "3440x1440", "2560x1080"]));
+  // Windows Chromium stores the display's own pixels, so at 125% a page sees 1536x864, 1536x960, ...
+  expect(draws("windows", fullHd, 1.25)).toEqual(new Set(["1920x1080", "1920x1200", "2560x1440", "3440x1440"]));
+  // Everywhere else a profile stores what a page measures: a 4K or 5K display on a Mac.
+  expect(draws("macos", { width: 1512, height: 982 }, 2, false)).toEqual(new Set(["1920x1080", "2560x1440"]));
+  expect(draws("linux", { width: 2560, height: 1440 })).toEqual(new Set(["2560x1440", "3840x2160", "3440x1440"]));
+  // No listed display is as large as an 8K one, so this display itself is the screen.
+  expect(defaultScreen("windows", { width: 7680, height: 4320 })).toEqual({ width: 7680, height: 4320 });
+  // Without a known display any display of the system can be picked.
+  expect(draws("macos", null)).toEqual(new Set(["1920x1080", "3440x1440", "2560x1440"]));
 
   const saved = { screen: process.env.ALIASMODE_HOST_SCREEN, scale: process.env.ALIASMODE_HOST_SCALE };
   Object.assign(process.env, env);
@@ -178,11 +188,10 @@ test("a new Firefox profile's screen is this computer's display as Firefox pages
       // An explicit screen is kept.
       expect(buildNewProfile({ engine: "firefox", screen: "2560x1440" }, () => false).screenWidth).toBe(2560);
     }
-    // Without a known display a listed resolution is picked.
+    // Without a known display one of the listed displays is picked.
     delete process.env.ALIASMODE_HOST_SCREEN;
-    const unknown = buildNewProfile({ engine: "firefox" }, () => false);
-    expect([[1920, 1080], [1536, 864], [1366, 768], [1440, 900], [1600, 900], [2560, 1440]])
-      .toContainEqual([unknown.screenWidth, unknown.screenHeight]);
+    const unknown = buildNewProfile({ engine: "firefox", platformOs: "macos" }, () => false);
+    expect([[1920, 1080], [2560, 1440]]).toContainEqual([unknown.screenWidth, unknown.screenHeight]);
   } finally {
     for (const [key, value] of [["ALIASMODE_HOST_SCREEN", saved.screen], ["ALIASMODE_HOST_SCALE", saved.scale]] as const) {
       if (value === undefined) delete process.env[key];
