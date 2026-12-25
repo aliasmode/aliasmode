@@ -5611,6 +5611,15 @@ export function parseDarwinFirefoxPsSnapshot(
 }
 
 async function readDarwinFirefoxProcessSnapshot(): Promise<HostProcessSnapshot | null> {
+  // A process that ends between the list and the kernel query makes one scan incomplete; the next scan is without it.
+  for (let attempt = 0; ; attempt++) {
+    const snapshot = await scanDarwinFirefoxProcesses();
+    if (!snapshot?.incomplete || attempt === 4) return snapshot;
+    await Bun.sleep(50);
+  }
+}
+
+async function scanDarwinFirefoxProcesses(): Promise<HostProcessSnapshot | null> {
   try {
     const child = Bun.spawn(["ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "args="], { stdout: "pipe", stderr: "ignore" });
     const result = await readSnapshotChildBounded(
