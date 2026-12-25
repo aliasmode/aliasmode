@@ -62,8 +62,8 @@ import { callFirefoxOwner, closeFirefoxOwner, firefoxEndpoint, FirefoxOwnerError
 import { matchFirefoxProcesses } from "./firefox-lifecycle.ts";
 import { isDeepStrictEqual } from "node:util";
 import {
-  completeProfileFingerprint, FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, hostPersonaOs, firefoxStartupPrefs, intelMacGraphicsVendor,
-  type MacGraphicsVendor, syncFirefoxTimezone, SITE_CACHE_CAP_BYTES,
+  completeProfileFingerprint, FIREFOX_RUNTIME_VERSION, firefoxLaunchConfig, firefoxPersonaOs, hostPersonaOs, firefoxStartupPrefs,
+  syncFirefoxTimezone, SITE_CACHE_CAP_BYTES,
 } from "./firefox-config.ts";
 import {
   chromiumFontconfigFile, ensureFirefoxFontPack, firefoxFontPackFor, firefoxFontPackPrefs, pruneFirefoxFontPacks,
@@ -228,15 +228,6 @@ function supportsFirefoxHost(platform: NodeJS.Platform, arch: string): boolean {
   return (platform === "darwin" && (arch === "arm64" || arch === "x64"))
     || (platform === "linux" && arch === "x64")
     || (platform === "win32" && arch === "x64");
-}
-
-async function readMacGraphicsVendor(): Promise<MacGraphicsVendor | undefined> {
-  try {
-    const child = Bun.spawn(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"], { stdout: "pipe", stderr: "ignore", timeout: 15_000 });
-    return intelMacGraphicsVendor(await new Response(child.stdout).text());
-  } catch {
-    return undefined;
-  }
 }
 
 function firefoxHelperBinaryPaths(binaryPath: string): string[] {
@@ -583,8 +574,6 @@ export interface LauncherOptions {
   chromiumSandboxBlocked?: () => boolean;
   /** Whether the engine draws in software on this computer (software-host.ts softwareRendering). Unknown by default. */
   softwareRendering?: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
-  /** The GPU vendor of this Intel Mac. Read once from system_profiler by default. */
-  macGraphicsVendor?: () => Promise<MacGraphicsVendor | undefined>;
   /** Installs a Firefox font pack under the runtimes root. Returns the folder of its fonts. */
   ensureFirefoxFontPack?: (root: string, pack: FirefoxFontPack) => Promise<string>;
   /** Injectable owner transport for deterministic Firefox lifecycle tests. */
@@ -981,7 +970,6 @@ export class Launcher {
   private runtimesPruned = false;
   private chromiumSandboxBlockedFn: () => boolean;
   private softwareRenderingFn: (kind: EngineKind, executable: string, hostOs: string) => Promise<boolean | undefined>;
-  private macGraphicsVendorFn: () => Promise<MacGraphicsVendor | undefined>;
   private ensureFirefoxFontPackFn: (root: string, pack: FirefoxFontPack) => Promise<string>;
   /** Packs whose background download failed in this run; a launch still retries them. */
   private fontPackPrefetchFailed = new Set<string>();
@@ -1109,8 +1097,6 @@ export class Launcher {
       ?? ((root) => ensureCloakBrowser(root, this.hostPlatform, this.hostArch));
     this.chromiumSandboxBlockedFn = opts.chromiumSandboxBlocked ?? (() => false);
     this.softwareRenderingFn = opts.softwareRendering ?? (async () => undefined);
-    let macGraphicsVendor: Promise<MacGraphicsVendor | undefined> | undefined;
-    this.macGraphicsVendorFn = opts.macGraphicsVendor ?? (() => macGraphicsVendor ??= readMacGraphicsVendor());
     this.ensureFirefoxFontPackFn = opts.ensureFirefoxFontPack ?? ((root, pack) => ensureFirefoxFontPack(root, pack));
     this.headless = opts.headless ?? false;
     this.portRange = opts.portRange ?? { start: 9333, end: 9999 };
@@ -2940,10 +2926,7 @@ export class Launcher {
     // here would answer the pages that write it: the site would see them, and the write would fail.
     if (!nativeSessionLoaded) rmSync(join(userDataDir, "serviceworker.txt"), { force: true });
     this.syncFirefoxAddons(profile, userDataDir);
-    // A macOS profile on an Intel Mac shows a card of that Mac's GPU vendor (firefoxLaunchConfig).
-    const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64" && firefoxPersonaOs(profile) === "macos"
-      ? { vendor: await this.macGraphicsVendorFn() }
-      : undefined;
+    const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64";
     // Firefox draws at the display's scale. No Mac has 125% or 150%, so a macOS profile on Windows gets 1 or 2.
     const macRatio = this.hostPlatform === "win32" && firefoxPersonaOs(profile) === "macos"
       ? pixelRatioOf("macos", this.hostScale, this.hostLines)
