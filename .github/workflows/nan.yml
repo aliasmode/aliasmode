@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/nan] } }
 permissions: { contents: read }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { os: [ macos-15, macos-26 ] } }
+    strategy: { fail-fast: false, matrix: { os: [ windows-latest ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
@@ -15,11 +15,12 @@ jobs:
         with: { node-version: 22 }
       - shell: bash
         run: |
-          set +e; T=$RUNNER_TEMP; O=$T/out; mkdir "$O" "$T/b"; export ONCE=1
-          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; ditto -x -k "$T/cft.zip" "$T/b"
-          ST=$(find "$T/b" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1); "$ST" --version; sw_vers | tail -2
-          one() { n=$1; shift; node scripts/osp/p.mjs "$ST" --use-mock-keychain --ignore-gpu-blocklist "$@" > "$O/$n.json" 2> "$O/$n.err" & p=$!; for i in $(seq 150); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n.json"; tail -c 200 "$O/$n.err"; }
-          PROBE=./hlsl.js one hlsl; PROBE=./shtest.js one shtest; PROBE=./hlsl.js one hlsl2
+          set +e; T=$(cygpath -m "$RUNNER_TEMP"); O=$T/out; mkdir "$O" "$T/b" "$T/s"; export ONCE=1
+          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip & gh release download gates-candidate-chromium-160-22 -R aliasmode/aliasmode-chromium -p '*.zip' -D "$T/b" & wait
+          (cd "$T/s"; 7z x -y "$T/cft.zip" > /dev/null); (cd "$T/b"; 7z x -y *.zip > /dev/null); ST=$(find "$T/s" -name chrome.exe | head -1); X=$(find "$T/b" -name chrome.exe | head -1); ls "$ST" "$X"
+          AI="--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none --disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend"
+          one() { n=$1; e=$2; q=$3; shift 3; PROBE=./$q.js node scripts/osp/p.mjs "$e" --use-mock-keychain --ignore-gpu-blocklist "$@" > "$O/$n-$q.json" 2> "$O/$n-$q.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n-$q.json"; taskkill //F //IM chrome.exe > /dev/null 2>&1; }
+          for q in caps caps2 relaxed nan2 hlsl; do one stock "$ST" $q; for s in windows macos linux; do one $s "$X" $q --fingerprint=4242 --fingerprint-platform=$s $AI; done; one host "$X" $q --fingerprint=4242 --fingerprint-platform=windows --fingerprint-gpu-host $AI; done
           bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/nan.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "nan-${{ matrix.os }}", path: "${{ runner.temp }}/nan.enc" }
