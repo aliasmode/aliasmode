@@ -1,39 +1,18 @@
 name: system values test
 on: { push: { branches: [tmp/os-values] } }
-permissions: { contents: read, actions: read }
+permissions: { contents: read }
 jobs:
-  look:
-    runs-on: macos-15
-    timeout-minutes: 30
-    defaults: { run: { shell: bash } }
+  snapshot:
+    strategy: { fail-fast: false, matrix: { include: [ { runner: macos-15, arch: arm64, file: arm64 } ] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env: { TAG: gates-candidate-chromium-160-mac-1 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - name: Snapshot
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - shell: bash
         run: |
-          T=$RUNNER_TEMP; R=https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-159-mac-2
-          curl -sSfL -o "$T/b.zip" "$R/aliasmode-chromium-159.0.8154.113-macos-arm64-raw.zip" & curl -sSfL -o "$T/tool.zip" "$R/snapshot-tool-macos-arm64.zip" & wait
-          mkdir "$T/b" "$T/tool"; ditto -x -k "$T/b.zip" "$T/b"; ditto -x -k "$T/tool.zip" "$T/tool"
-          cd "$T/tool"; xattr -cr .; chmod +x v8_context_snapshot_generator; codesign -dv v8_context_snapshot_generator 2>&1 | head -5 || true
-          time ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=v8_context_snapshot.arm64.bin; ls -la; shasum -a 256 *.bin
-          ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=second.bin; cmp second.bin v8_context_snapshot.arm64.bin && echo "same bytes twice"
-          e=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1); echo "E_b=$e" >> "$GITHUB_ENV"
-          r=$(find "$T/b" -path '*Versions/*/Resources' -type d | grep -v Helpers | head -1); ls -la "$r"/*.bin; cp v8_context_snapshot.arm64.bin "$r/"; ls -la "$r"/*.bin
-          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version; sw_vers
-          ls -la "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/"*/Resources/*.bin
+          set -e; cd "$RUNNER_TEMP"; curl -sSfL --retry 4 -o tool.zip "https://github.com/aliasmode/aliasmode-chromium/releases/download/$TAG/snapshot-tool-macos-${{ matrix.arch }}.zip"
+          mkdir tool; ditto -x -k tool.zip tool; cd tool; xattr -cr .; chmod +x v8_context_snapshot_generator
+          n=v8_context_snapshot.${{ matrix.file }}.bin; ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=$n
+          ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=second.bin; cmp second.bin $n && echo "same bytes twice"; ls -l; shasum -a 256 $n
       - uses: actions/upload-artifact@v4
-        with: { name: snapshot-arm64, path: "${{ runner.temp }}/tool/v8_context_snapshot.arm64.bin" }
-      - run: |
-          ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          one() { s=$(date +%s); PROBE=./first.js node scripts/osp/p.mjs "${@:2}" --use-mock-keychain > "$RUNNER_TEMP/o-$1.json" 2> "$RUNNER_TEMP/e-$1.txt" & p=$!; for i in $(seq 90); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null && echo "$1 no answer"; echo "$1 took $(( $(date +%s) - s )) s"; tail -c 400 "$RUNNER_TEMP/e-$1.txt"
-            node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1]));const s=JSON.stringify({who:process.argv[2],...d.light});for(let i=0;i<s.length;i+=30000)console.log("OSP "+JSON.stringify({w:process.argv[2],i:i/30000,p:s.slice(i,i+30000)}))' "$RUNNER_TEMP/o-$1.json" "$1" || true; }
-          export SHOWLOG=1
-          one new "$E_b" --enable-logging=stderr --fingerprint=7919 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0
-          tail -c 3000 "$RUNNER_TEMP/e-new.txt" | cut -c1-300
-          one stock "$ST"
-          one plain "$E_b"
-          one new2 "$E_b" --fingerprint=7919 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0
-          one stock2 "$ST"
-          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+        with: { name: "snapshot-${{ matrix.arch }}", path: "${{ runner.temp }}/tool/v8_context_snapshot.${{ matrix.file }}.bin" }
