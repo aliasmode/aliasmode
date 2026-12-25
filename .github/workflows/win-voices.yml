@@ -3,9 +3,18 @@ on: { push: { branches: [tmp/win-voices] } }
 permissions: { contents: read }
 jobs:
   voices:
-    strategy: { fail-fast: false, matrix: { os: [ windows-2025, windows-11-arm ] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    name: voices (${{ matrix.n }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: a, langs: "ru-RU,sv-SE,nb-NO,fi-FI,hu-HU,ro-RO,sk-SK,hr-HR,sl-SI" }
+          - { n: b, langs: "vi-VN,th-TH,hi-IN,ta-IN,id-ID,ms-MY,zh-HK,fr-CA,fr-CH" }
+          - { n: c, langs: "en-GB,en-IE,en-IN,es-ES,es-MX,fr-FR,he-IL,it-IT,ja-JP" }
+          - { n: d, langs: "ko-KR,nl-BE,nl-NL,pl-PL,pt-BR,pt-PT,tr-TR,zh-CN,zh-TW" }
+          - { n: e, langs: "defaults" }
+    runs-on: windows-11-arm
+    timeout-minutes: 100
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
     steps:
       - uses: actions/checkout@v4
@@ -18,8 +27,11 @@ jobs:
           New-Item -ItemType Directory "$env:RUNNER_TEMP\out" | Out-Null; $env:GOOGLE_API_KEY = 'no'
           $c = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $c) { choco install googlechrome -y --ignore-checksums --no-progress | Select-Object -Last 2; $c = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" }
-          "$c $((Get-Item $c).VersionInfo.ProductVersion)"; ./scripts/osp/voices.ps1 "$env:RUNNER_TEMP\out" $c
-      - shell: bash
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\ff.exe" "https://archive.mozilla.org/pub/firefox/releases/159.0.1/win64/en-US/Firefox%20Setup%20159.0.1.exe"; 7z x "$env:RUNNER_TEMP\ff.exe" "-o$env:RUNNER_TEMP\stock" -y | Select-Object -Last 1; Remove-Item "$env:RUNNER_TEMP\stock\core\updater.exe"
+          ./scripts/osp/voices3.ps1 "$env:RUNNER_TEMP\out" $c "$env:RUNNER_TEMP\stock\core\firefox.exe" "${{ matrix.langs }}" *>&1 | Tee-Object "$env:RUNNER_TEMP\out\log.txt"
+      - if: always()
+        shell: bash
         run: bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/wv.enc"
-      - uses: actions/upload-artifact@v4
-        with: { name: "winvoices-${{ matrix.os }}", path: "${{ runner.temp }}/wv.enc" }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "winvoices-${{ matrix.n }}", path: "${{ runner.temp }}/wv.enc" }
