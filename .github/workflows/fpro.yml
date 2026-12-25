@@ -15,7 +15,7 @@ jobs:
           set -e; T=$(cygpath -m "$RUNNER_TEMP"); mkdir -p "$T/e" "$T/c" "$T/out"
           curl -sSfL --retry 4 -o "$T/e.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/$TAG/aliasmode-chromium-160.0.8195.83-windows-x64.zip" &
           curl -sSfL --retry 4 -o "$T/c.exe" https://dl.google.com/release2/chrome/adw332sppdjebm6drwvm3klcy6uq_160.0.8195.19/160.0.8195.19_chrome_installer_uncompressed.exe & wait
-          7z x -y "-o$T/e" "$T/e.zip" | tail -1; 7z x -y "-o$T/c1" "$T/c.exe" | tail -1; 7z x -y "-o$T/c" "$(ls "$T"/c1/*.7z | head -1)" | tail -1
+          7z x -y "-o$T/e" "$T/e.zip" | tail -1; 7z x -y "-o$T/c1" "$T/c.exe" | tail -1; a=$(find "$T/c1" -maxdepth 1 -name "*.7z" | head -1); if [ -n "$a" ]; then 7z x -y "-o$T/c" "$a" | tail -1; else mv "$T/c1/Chrome-bin" "$T/c/"; fi
           echo "E=$(find "$T/e" -name chrome.exe | head -1)" >> "$GITHUB_ENV"; echo "ST=$T/c/Chrome-bin/chrome.exe" >> "$GITHUB_ENV"; echo "O=$T/out" >> "$GITHUB_ENV"; ls "$T/c/Chrome-bin"
           icacls "$(cygpath -w "$T/c")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1; icacls "$(cygpath -w "$T/e")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
       - shell: bash
