@@ -4,7 +4,7 @@ permissions: { contents: read }
 jobs:
   kit:
     runs-on: windows-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
     steps:
       - uses: actions/checkout@v4
@@ -14,15 +14,26 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force C:\gputest\dl,C:\gputest\out | Out-Null
           bun scripts/gates/lab.mjs unpack C:/gputest/labtmp | Select-Object -Last 1; tar.exe -C C:\gputest\labtmp -czf C:\gputest\dl\site4.tgz .
-          Copy-Item kit\*.ps1 C:\gputest\; Copy-Item kit\probes4.tgz C:\gputest\dl\
+          Copy-Item kit\*.ps1 C:\gputest\; Copy-Item kit\look C:\gputest\look -Recurse; Copy-Item kit\probes4.tgz C:\gputest\dl\
       - shell: powershell
         run: $t=Get-Date; & C:\gputest\setup4.ps1 | Select-Object -Last 14; "setup $([int]((Get-Date)-$t).TotalSeconds) s"
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 2
+      - shell: powershell
+        run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 checkers | Select-Object -Last 70; "checkers $([int]((Get-Date)-$t).TotalSeconds) s"; exit 0
       - shell: powershell
         run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 probes | Select-Object -Last 14; "probes $([int]((Get-Date)-$t).TotalSeconds) s"
       - shell: powershell
         run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 gates | Select-Object -Last 14; "gates $([int]((Get-Date)-$t).TotalSeconds) s"; exit 0
       - shell: powershell
         run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 tests | Select-Object -Last 40; "tests $([int]((Get-Date)-$t).TotalSeconds) s"; exit 0
+      - shell: powershell
+        run: |
+          . C:\gputest\vars4.ps1; $env:GOOGLE_API_KEY='no'; $env:GOOGLE_DEFAULT_CLIENT_ID='no'; $env:GOOGLE_DEFAULT_CLIENT_SECRET='no'; $env:WAIT='25000'
+          $e=(Get-ChildItem "C:\gputest\e160-$N" -Recurse -Filter chrome.exe)[0].FullName; $s='C:\gputest\c160\Chrome-bin\chrome.exe'
+          "stock files: " + ((Get-ChildItem C:\gputest\c160\Chrome-bin -Directory | Select-Object -First 1 | Get-ChildItem | % Name) -join ' ')
+          "our files: " + ((Get-ChildItem (Split-Path $e) | % Name) -join ' ')
+          "stock"; node kit/mei.mjs $s 2>&1; "ours"; node kit/mei.mjs $e --fingerprint=42 --fingerprint-platform=windows 2>&1; exit 0
       - if: always()
         shell: bash
         run: bun scripts/gates/lab.mjs seal C:/gputest/out "$RUNNER_TEMP/kit.enc" | tail -1

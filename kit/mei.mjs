@@ -1,0 +1,13 @@
+// node mei.mjs <chrome> [flags...]: does a page of a well-known site start sound without a click in a new profile, and does the browser hyphenate?
+import { spawn } from "node:child_process"; import { mkdtempSync, existsSync, readFileSync, rmSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os"; import { spawnSync } from "node:child_process";
+const [exe, ...flags] = process.argv.slice(2); const dir = mkdtempSync(join(tmpdir(), "mei-")); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const p = spawn(exe, [`--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--remote-debugging-port=0", "--window-size=1200,800", ...flags, "about:blank"], { stdio: "ignore", detached: true });
+let port; for (let i = 0; i < 100 && !port; i++) { await sleep(100); const f = join(dir, "DevToolsActivePort"); if (existsSync(f)) port = readFileSync(f, "utf8").split("\n")[0]; }
+let t; for (let i = 0; i < 50 && !t; i++) { t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === "page"); if (!t) await sleep(100); }
+const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r)); let id = 0; const w = new Map();
+const body = Buffer.from(`<!doctype html><title>x</title><body><p id=h lang=en style="width:60px;hyphens:auto;font:16px Arial;margin:0">incomprehensibilities internationalization</p><script>let c=new AudioContext(); r=[c.state]; setTimeout(()=>r.push(c.state),600)</script>`).toString("base64");
+const send = (method, params = {}) => new Promise((r) => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) w.get(m.id)?.(m); else if (m.method === "Fetch.requestPaused") send("Fetch.fulfillRequest", { requestId: m.params.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "text/html" }], body }); };
+await sleep(+(process.env.WAIT || 0)); await send("Page.enable"); await send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+for (const u of ["https://www.youtube.com/", "https://www.netflix.com/", "https://www.twitch.tv/", "https://example.com/"]) { await send("Page.navigate", { url: u }); await sleep(1100); const r = await send("Runtime.evaluate", { expression: "JSON.stringify([r, document.getElementById('h').offsetHeight])", returnByValue: true }); console.log(u, r.result?.result?.value); }
+if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(p.pid)]); else process.kill(-p.pid, "SIGKILL"); await sleep(300); process.exit(0);

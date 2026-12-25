@@ -1,4 +1,4 @@
-# run4.ps1 [probes|gates|tests|all]: Chromium 160 against stock 160 on the signed-in desktop of the GPU machine
+# run4.ps1 [checkers|probes|gates|tests|all]: Chromium 160 against stock 160 on the signed-in desktop of the GPU machine
 param($what='all')
 . C:\gputest\vars4.ps1
 $r='C:\gputest'; $ErrorActionPreference='Continue'; $ProgressPreference='SilentlyContinue'
@@ -8,6 +8,11 @@ $app=(Get-ChildItem "$r\app160-$N" -Directory)[0].FullName; $repo=(Get-ChildItem
 $eng=(Get-ChildItem "$r\e160-$N" -Recurse -Filter chrome.exe)[0].DirectoryName; $cft=(Get-ChildItem "$r\cft160" -Recurse -Filter chrome.exe)[0].FullName
 $env:CHROME_BIN="$r\c160\Chrome-bin\chrome.exe"; $env:PATH="$node;$(Split-Path $bun);$env:PATH"
 $ai=@('--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none','--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend')
+if($what -in 'checkers','all'){                       # alone on the desktop: it uses the keyboard and the mouse
+ $env:CR="$eng\chrome.exe"; $env:FF=(Get-ChildItem "$r\ff-$FFTAG" -Recurse -Filter aliasmode.exe)[0].FullName; $env:SC=$env:CHROME_BIN; $env:SF="$r\sf-$FFV\core\firefox.exe"
+ $env:SOFT=if((Get-CimInstance Win32_VideoController | % Name) -match 'NVIDIA|AMD|Radeon|Intel'){''}else{'1'}
+ Set-Location $app; & $bun "$r\look\jobs.ts" ($app -replace '\\','/') "$r\out\jobs.json"; & "$r\py\python.exe" "$r\look\checkers.py" "$r\out\jobs.json" "$r\out\look" 3
+}
 if($what -in 'probes','all'){
  $w=foreach($l in 'lane1','lane2'){ Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File C:\gputest\run4.ps1 $l" -RedirectStandardOutput "$r\out\$l.txt" }
  $w | Wait-Process -Timeout 600; Get-Content "$r\out\lane1.txt","$r\out\lane2.txt"
