@@ -516,12 +516,12 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   // Every macOS profile shows the fonts of a stock macOS 15. With the font pack on another OS the names stay out
   // that macOS keeps from pages, the system font and legacy STIX fonts among them.
   const macStock = [...new Set(stocked(1, "MacIntel").firefox!.config.fonts as string[])];
-  const macos15 = ["Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+  const macos15 = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
   for (let seed = 1; seed <= 12; seed++) {
-    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, "PingFang MO", ...macos15]);
+    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, ...macos15]);
     const other = firefoxLaunchConfig(stocked(seed, "MacIntel"), undefined, "/data/runtimes/firefox-fonts/macos-2/fonts").fonts as string[];
     for (const font of [...core.MacIntel!, ...macos15, "Zapfino", "PT Sans", "Noto Sans Gothic"]) expect(other).toContain(font);
-    for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal", "PingFang MO"]) expect(other).not.toContain(font);
+    for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal"]) expect(other).not.toContain(font);
     expect(other.length).toBe(macStock.length - 54 + macos15.length);
   }
   // Every Windows profile shows the whole stock list, on Windows with the named styles of Sitka:
