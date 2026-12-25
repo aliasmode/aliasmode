@@ -1,7 +1,7 @@
 name: system values test
 on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read, actions: read }
-env: { TAG: gates-candidate-chromium-160-mac-1, V: 160.0.8195.83, CR: "3b4ffd6181101d31ae4cb55a9881f98c33297ab2" }
+env: { TAG: gates-candidate-chromium-160-mac-1, V: 160.0.8195.83, CR: "3b4ffd6" }
 jobs:
   tests:
     if: false
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "tests-${{ matrix.part.n }}-${{ matrix.os.arch }}", path: "${{ runner.temp }}/tests.enc" }
   look:
-    if: true
+    if: false
     strategy: { fail-fast: false, matrix: { os: [ { runner: macos-26, arch: arm64 } ] } }
     runs-on: ${{ matrix.os.runner }}
     timeout-minutes: 60
@@ -73,7 +73,7 @@ jobs:
     if: true
     strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-15-intel ] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
     steps:
       - uses: actions/checkout@v4
@@ -87,15 +87,45 @@ jobs:
           python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$T/c.crx3" "$T/c.dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$T/c.dmg" | tail -1; app=$(basename "$(ls -d "$T"/mnt/Google\ Chrome*.app | head -1)" .app); mkdir "$T/chrome"; cp -R "$T/mnt/$app.app" "$T/chrome/"; hdiutil detach "$T/mnt"
           echo "ST=$T/chrome/$app.app/Contents/MacOS/$app" >> "$GITHUB_ENV"; sw_vers
+          curl -sSfL --retry 4 -o "$T/f.dmg" "https://archive.mozilla.org/pub/firefox/releases/159.0.1/mac/en-US/Firefox%20159.0.1.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/fm" "$T/f.dmg" | tail -1; mkdir "$T/ff"; cp -R "$T/fm/Firefox.app" "$T/ff/"; hdiutil detach "$T/fm"; echo "FF=$T/ff/Firefox.app/Contents/MacOS/firefox" >> "$GITHUB_ENV"
           mkdir "$T/sw"; cp scripts/osp/voice.swift "$T/sw/"; swiftc -O -o "$T/sw/voice" "$T/sw/voice.swift"
       - shell: bash
         run: |
           set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; O=$RUNNER_TEMP/out
           for l in en-US en-GB en-AU en-CA en-IE en-IN en-ZA en-NZ de-DE de-AT de-CH fr-FR fr-CA fr-BE fr-CH es-ES es-MX es-US es-419 es-AR es-CO es-CL it-IT pt-BR pt-PT nl-NL nl-BE sv-SE nb-NO da-DK fi-FI pl-PL cs-CZ sk-SK hu-HU ro-RO ru-RU uk-UA tr-TR el-GR he-IL ar-SA ar-AE fa-IR hi-IN bn-IN ta-IN te-IN kn-IN mr-IN th-TH id-ID ms-MY vi-VN ko-KR ja-JP zh-Hans-CN zh-Hant-TW zh-Hant-HK bg-BG hr-HR ca-ES eu-ES gl-ES sl-SI sr-RS lt-LT lv-LV et-EE kk-KZ ur-PK fil-PH af-ZA sw-KE is-IS; do
             defaults write -g AppleLanguages -array "$l" en-US; defaults write -g AppleLocale -string "${l%-*}_${l##*-}"; sleep 0.5; "$RUNNER_TEMP/sw/voice" > "$O/sys-$l.txt" 2>&1
-            PROBE=./voices1.js node scripts/osp/p.mjs "$ST" --use-mock-keychain > "$O/chrome-$l.json" 2> "$O/chrome-$l.err" & p=$!
-            for i in $(seq 40); do kill -0 $p 2>/dev/null || break; sleep 0.5; done; kill -9 $p 2>/dev/null; pkill -9 -f "$(dirname "$ST")" 2>/dev/null; sleep 0.5; echo "$l $(wc -c < "$O/chrome-$l.json") $(head -c 80 "$O/sys-$l.txt" | tr '\n' ' ')"
+            PROBE=./voices2.js node scripts/osp/p.mjs "$ST" --use-mock-keychain > "$O/chrome-$l.json" 2> "$O/chrome-$l.err" & p=$!
+            for i in $(seq 120); do kill -0 $p 2>/dev/null || break; sleep 0.5; done; kill -9 $p 2>/dev/null; pkill -9 -f "$(dirname "$ST")" 2>/dev/null; sleep 0.5
+            case " en-US en-GB de-DE de-AT fr-FR fr-CA es-ES es-MX it-IT pt-BR ru-RU uk-UA pl-PL ja-JP ko-KR zh-Hans-CN zh-Hant-TW zh-Hant-HK he-IL th-TH ar-SA el-GR hi-IN sr-RS et-EE " in *" $l "*) node scripts/osp/ffpage.mjs "$FF" voices > "$O/firefox-$l.json" 2>&1; pkill -9 -f "$(dirname "$FF")" 2>/dev/null;; esac
+            echo "$l $(wc -c < "$O/chrome-$l.json") $(wc -c < "$O/firefox-$l.json" 2>/dev/null) $(head -c 80 "$O/sys-$l.txt" | tr '\n' ' ')"
           done
           bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/vl.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "voicelang-${{ matrix.os }}", path: "${{ runner.temp }}/vl.enc" }
+  frame:
+    if: true
+    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-15-intel ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set -e; T=$RUNNER_TEMP; mkdir "$T/out"; curl -sSfL --retry 4 -o "$T/c.crx3" https://dl.google.com/release2/chrome/fsmodjiawnlhvvnmxaoep4lbnu_160.0.8195.19/com-google-chrome-beta_160.0.8195.19_all_aceenyco33y35md2sem3nmmd3r7q.crx3
+          python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$T/c.crx3" "$T/c.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$T/c.dmg" | tail -1; app=$(basename "$(ls -d "$T"/mnt/Google\ Chrome*.app | head -1)" .app); mkdir "$T/chrome"; cp -R "$T/mnt/$app.app" "$T/chrome/"; hdiutil detach "$T/mnt"
+          echo "ST=$T/chrome/$app.app/Contents/MacOS/$app" >> "$GITHUB_ENV"; sw_vers
+          curl -sSfL --retry 4 -o "$T/f.dmg" "https://archive.mozilla.org/pub/firefox/releases/159.0.1/mac/en-US/Firefox%20159.0.1.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/fm" "$T/f.dmg" | tail -1; mkdir "$T/ff"; cp -R "$T/fm/Firefox.app" "$T/ff/"; hdiutil detach "$T/fm"; echo "FF=$T/ff/Firefox.app/Contents/MacOS/firefox" >> "$GITHUB_ENV"
+      - shell: bash
+        run: |
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; O=$RUNNER_TEMP/out
+          SCALES=1 node scripts/osp/win.mjs "$ST" --use-mock-keychain > "$O/chrome-frame.json" 2> "$O/chrome-frame.err"; pkill -9 -f "$(dirname "$ST")" 2>/dev/null
+          node scripts/osp/ffpage.mjs "$FF" frame > "$O/firefox-frame.json" 2>&1; sw_vers > "$O/sw.txt"; wc -c "$O"/*
+          bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/frame.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "frame-${{ matrix.os }}", path: "${{ runner.temp }}/frame.enc" }
