@@ -71,7 +71,7 @@ jobs:
         with: { name: "look-${{ matrix.os.arch }}", path: "${{ runner.temp }}/look.enc" }
   voicelang:
     if: true
-    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-15-intel ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-26-intel ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
@@ -103,7 +103,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "voicelang-${{ matrix.os }}", path: "${{ runner.temp }}/vl.enc" }
   frame:
-    if: true
+    if: false
     strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-15-intel ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
