@@ -1,0 +1,40 @@
+name: look kit
+on: { push: { branches: [tmp/look-kit] } }
+permissions: { contents: read, actions: read }
+env: { TAG: gates-candidate-chromium-160-30, FIREFOX_RUN: "51793296598", FFV: 159.0.1, FFZIP: windows-x86_64 }
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 2
+      - run: bun install --frozen-lockfile
+      - shell: bash
+        run: |
+          set -e; pip install -q pillow; T=$(cygpath -m "$RUNNER_TEMP"); mkdir -p "$T/e" "$T/c" "$T/ffx" "$T/stock"
+          curl -sSfL --retry 4 -o "$T/e.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/$TAG/aliasmode-chromium-160.0.8195.83-windows-x64.zip" &
+          curl -sSfL --retry 4 -o "$T/c.exe" https://dl.google.com/release2/chrome/adw332sppdjebm6drwvm3klcy6uq_160.0.8195.19/160.0.8195.19_chrome_installer_uncompressed.exe &
+          curl -sSfL --retry 4 -o "$T/ff.exe" "https://ftp.mozilla.org/pub/firefox/releases/$FFV/win64/en-US/Firefox%20Setup%20$FFV.exe" &
+          gh run download "$FIREFOX_RUN" -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-$FFZIP" -D "$T/ffb" & wait
+          7z x -y "-o$T/e" "$T/e.zip" | tail -1; 7z x -y "-o$T/c1" "$T/c.exe" | tail -1; a=$(find "$T/c1" -maxdepth 1 -name "*.7z" | head -1); if [ -n "$a" ]; then 7z x -y "-o$T/c" "$a" | tail -1; else mv "$T/c1/Chrome-bin" "$T/c/"; fi
+          7z x "$(ls "$T"/ffb/*.zip | head -1)" "-o$T/ffx" -y | tail -1; 7z x "$T/ff.exe" "-o$T/stock" -y | tail -1; rm -f "$T/stock/core/updater.exe"
+          export MSYS_NO_PATHCONV=1; for d in c e; do icacls "$(cygpath -w "$T/$d")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1; done
+          w() { cygpath -w "$1"; }
+          { echo "CR=$(w "$(find "$T/e" -name chrome.exe | head -1)")"; echo "SC=$(w "$T/c/Chrome-bin/chrome.exe")"; echo "FF=$(w "$(find "$T/ffx" -name aliasmode.exe | head -1)")"; echo "SF=$(w "$T/stock/core/firefox.exe")"; } >> "$GITHUB_ENV"
+      - shell: pwsh
+        run: |
+          $env:SOFT='1'; bun kit/jobs.ts ($PWD.Path -replace '\\','/') jobs.json
+          python kit/checkers.py jobs.json out 3
+      - if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal out look.enc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: look, path: look.enc }
