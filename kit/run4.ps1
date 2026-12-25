@@ -9,12 +9,16 @@ $eng=(Get-ChildItem "$r\e160-$N" -Recurse -Filter chrome.exe)[0].DirectoryName; 
 $env:CHROME_BIN="$r\c160\Chrome-bin\chrome.exe"; $env:PATH="$node;$(Split-Path $bun);$env:PATH"
 $ai=@('--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none','--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend')
 if($what -in 'probes','all'){
+ $w=foreach($l in 'lane1','lane2'){ Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File C:\gputest\run4.ps1 $l" -RedirectStandardOutput "$r\out\$l.txt" }
+ $w | Wait-Process -Timeout 600; Get-Content "$r\out\lane1.txt","$r\out\lane2.txt"
+}
+if($what -in 'lane1','lane2'){
  $o="$r\out\pr160"; New-Item -ItemType Directory -Force $o | Out-Null; $env:ONCE='1'; $env:SANDBOX='1'
- $who=[ordered]@{ stock=@($cft); win=@("$eng\chrome.exe",'--fingerprint=4242','--fingerprint-platform=windows')+$ai; host=@("$eng\chrome.exe",'--fingerprint=4242','--fingerprint-platform=windows','--fingerprint-gpu-host','--fingerprint-noise=2,fonts=0')+$ai; mac=@("$eng\chrome.exe",'--fingerprint=4242','--fingerprint-platform=macos')+$ai }
+ $who=if($what -eq 'lane1'){ [ordered]@{ stock=@($cft); win=@("$eng\chrome.exe",'--fingerprint=4242','--fingerprint-platform=windows')+$ai } } else { [ordered]@{ host=@("$eng\chrome.exe",'--fingerprint=4242','--fingerprint-platform=windows','--fingerprint-gpu-host','--fingerprint-noise=2,fonts=0')+$ai; mac=@("$eng\chrome.exe",'--fingerprint=4242','--fingerprint-platform=macos')+$ai } }
  foreach($q in 'caps','caps2','play','hlsl','shtest','nan2','relaxed','share','kmap','math'){ foreach($w in $who.Keys){ $env:PROBE="./$q.js"
   $a=@("$r\pr4\probes\p.mjs")+$who[$w]; $p=Start-Process "$node\node.exe" -WindowStyle Hidden -PassThru -ArgumentList ($a | % { '"'+$_+'"' }) -RedirectStandardOutput "$o\$w-$q.json" -RedirectStandardError "$o\$w-$q.err"
   if(!$p.WaitForExit(90000)){ & taskkill.exe /T /F /PID $p.Id | Out-Null; "timeout $w $q" } } }
- "probes done $((Get-ChildItem $o -Filter *.json | ? Length -gt 50).Count)"
+ "$what done $((Get-ChildItem $o -Filter *.json | ? Length -gt 50).Count)"
 }
 if($what -in 'gates','all'){ Set-Location $app; & $bun scripts/gates/gates.mjs "chromium:$eng" windows --only p,a,b --site "$r\site4" --out "$r\out\g160" --runtimes "$r\rt160" *> "$r\out\g160.txt"; "chromium gates exit $LASTEXITCODE" }
 if($what -in 'tests','all'){

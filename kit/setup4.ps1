@@ -27,6 +27,8 @@ if(!(Test-Path "$r\c160\Chrome-bin\chrome.exe")){ New-Item -ItemType Directory -
 if(!(Test-Path "$r\py\python.exe")){ Start-Process "$dl\python.exe" -Wait -ArgumentList "/quiet InstallAllUsers=0 TargetDir=$r\py Include_launcher=0 PrependPath=0 Include_test=0" }
 New-Item -ItemType Directory -Force "$r\site4","$r\pr4" | Out-Null; & tar.exe -xzf "$dl\site4.tgz" -C "$r\site4"; if($LASTEXITCODE){ throw 'unpack site4' }; & tar.exe -xzf "$dl\probes4.tgz" -C "$r\pr4"; if($LASTEXITCODE){ throw 'unpack probes4' }
 $bun=(Get-ChildItem "$r\bun" -Recurse -Filter bun.exe)[0].FullName; $ErrorActionPreference='Continue'
+# A browser unpacked by hand needs this right for its network process (the installer sets it).
+foreach($d in "$r\cft160","$r\c160"){ & icacls.exe $d /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | Out-Null }
 Set-Location (Get-ChildItem "$r\app160-$N" -Directory)[0].FullName; & $bun install --frozen-lockfile 2>&1 | Select-Object -Last 1
 & "$r\py\python.exe" -m pip install -q --no-warn-script-location pytest playwright websocket-client "$((Get-ChildItem "$r\repo160-$N" -Directory)[0].FullName)\python" 2>&1 | Select-Object -Last 2
 "stock $((Get-Item "$r\c160\Chrome-bin\chrome.exe").VersionInfo.ProductVersion)  cft $((Get-ChildItem "$r\cft160" -Recurse -Filter chrome.exe)[0].VersionInfo.ProductVersion)"

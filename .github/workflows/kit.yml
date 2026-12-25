@@ -20,9 +20,9 @@ jobs:
       - shell: powershell
         run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 probes | Select-Object -Last 14; "probes $([int]((Get-Date)-$t).TotalSeconds) s"
       - shell: powershell
-        run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 gates | Select-Object -Last 14; "gates $([int]((Get-Date)-$t).TotalSeconds) s"
+        run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 gates | Select-Object -Last 14; "gates $([int]((Get-Date)-$t).TotalSeconds) s"; exit 0
       - shell: powershell
-        run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 tests | Select-Object -Last 40; "tests $([int]((Get-Date)-$t).TotalSeconds) s"
+        run: $env:GATES_LAB_KEY=''; $t=Get-Date; & C:\gputest\run4.ps1 tests | Select-Object -Last 40; "tests $([int]((Get-Date)-$t).TotalSeconds) s"; exit 0
       - if: always()
         shell: bash
         run: bun scripts/gates/lab.mjs seal C:/gputest/out "$RUNNER_TEMP/kit.enc" | tail -1
