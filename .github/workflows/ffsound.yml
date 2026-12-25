@@ -1,7 +1,7 @@
-name: fflook
+name: ffsound
 on:
   push:
-    branches: [tmp/ff4-win]
+    branches: [tmp/ff-sound]
 permissions: { contents: read, actions: read }
 env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51759125557" }
 jobs:
@@ -72,37 +72,29 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "voices,look,probe,math,names,macnames,fonts,fonts3,fonts4,styles,popup,txt,ink,relaxed,nan2", LATE: "280000", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
+        env: { PROBES: "aud,txt150", LATE: "120000" }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
-          who4=; [ "$RUNNER_OS" = Linux ] && who4=linux
-          whos="stock windows macos $who4"; [ "${{ matrix.os }}" = windows11 ] && whos=stock
-          for who in $whos; do
-            exe=$OURS; [ $who = stock ] && exe=$STOCK
+          for who in stock windows macos linux; do
+            exe=$OURS; [ $who = stock ] && exe=$STOCK; [ $who = linux ] && [ "$RUNNER_OS" != Linux ] && continue
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
-            tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
-            [ $who = stock ] && continue; n="look/${{ matrix.os }}-$who-used"
-            PROBES=caps,caps2,play WAITPLUGINS=1 "${x[@]}" bun scripts/fflook/fflook.ts "$n.json" "$exe" $who > "$n.log" 2>&1 || echo "$who used: $?"; tail -c 300 "$n.log" | cut -c1-200
+            tail -c 300 "look/${{ matrix.os }}-$who.log" | cut -c1-200
           done
-        timeout-minutes: 48
-      - name: Chrome
-        if: always() && matrix.os != 'linux' && matrix.os != 'macos'
-        shell: bash
-        run: |
-          set +e; T=${RUNNER_TEMP//\\\\//}; mkdir -p "$T/cr"; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
-          if [ "$RUNNER_OS" = Windows ]; then
-            curl -sSfL --retry 4 -o "$T/cr/i.exe" https://dl.google.com/release2/chrome/adw332sppdjebm6drwvm3klcy6uq_160.0.8195.19/160.0.8195.19_chrome_installer_uncompressed.exe
-            (cd "$T/cr" && 7z x i.exe -y | tail -1 && 7z x chrome.7z -y | tail -1); C=$(find "$T/cr" -name chrome.exe | head -1); X=
-          else
-            curl -sSfL --retry 4 -o "$T/cr/c.crx3" https://dl.google.com/release2/chrome/fsmodjiawnlhvvnmxaoep4lbnu_160.0.8195.19/com-google-chrome-beta_160.0.8195.19_all_aceenyco33y35md2sem3nmmd3r7q.crx3
-            python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$T/cr/c.crx3" "$T/cr/c.dmg"
-            hdiutil attach -nobrowse -readonly -mountpoint "$T/cr/mnt" "$T/cr/c.dmg" | tail -1; app=$(basename "$(ls -d "$T"/cr/mnt/Google\ Chrome*.app | head -1)" .app); cp -R "$T/cr/mnt/$app.app" "$T/cr/"; hdiutil detach "$T/cr/mnt"; C="$T/cr/$app.app/Contents/MacOS/$app"; X=--use-mock-keychain
-          fi
-          PROBE=./styles.js node scripts/fflook/chrome.mjs "$C" $X > "look/${{ matrix.os }}-chrome.json" 2> "look/${{ matrix.os }}-chrome.log" & p=$!
-          for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "look/${{ matrix.os }}-chrome.json"; tail -c 300 "look/${{ matrix.os }}-chrome.log"
+          "$(command -v python3 || command -v python)" -I - <<'PY'
+          import json, glob
+          files = {f.replace("\\", "/").split("/")[-1][:-5]: json.load(open(f, encoding="utf-8")) for f in sorted(glob.glob("look/*.json"))}
+          stock = next(v for k, v in files.items() if k.endswith("stock"))
+          for name, seen in files.items():
+              a, t = seen.get("aud", {}), seen.get("txt150", {})
+              print(name, "fpjs", a.get("fpjs"), "text", t.get("first"), t.get("hash"))
+              print("   sounds that differ:", {k: v for k, v in a.items() if k not in ("ua", "cpu", "math") and v != stock["aud"].get(k)})
+              rows = [k for k, v in t.get("letters", {}).items() if v != stock["txt150"]["letters"].get(k)]
+              print("   letters that differ:", len(rows), rows[:40])
+          PY
+        timeout-minutes: 20
       - if: always()
         shell: bash
-        run: bun scripts/gates/lab.mjs seal look "fflook-${{ matrix.os }}.enc"
+        run: bun scripts/gates/lab.mjs seal look "ffsound-${{ matrix.os }}.enc"
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: "fflook-${{ matrix.os }}", path: "fflook-${{ matrix.os }}.enc" }
+        with: { name: "ffsound-${{ matrix.os }}", path: "ffsound-${{ matrix.os }}.enc" }
