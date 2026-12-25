@@ -16,11 +16,18 @@ jobs:
       - shell: bash
         run: |
           set +e; T=$(cygpath -m "$RUNNER_TEMP"); O=$T/out; mkdir "$O" "$T/b" "$T/s"; export ONCE=1
-          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip & gh release download gates-candidate-chromium-160-22 -R aliasmode/aliasmode-chromium -p '*.zip' -D "$T/b" & wait
+          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip & gh release download gates-candidate-chromium-160-23 -R aliasmode/aliasmode-chromium -p '*.zip' -D "$T/b" & wait
           (cd "$T/s"; 7z x -y "$T/cft.zip" > /dev/null); (cd "$T/b"; 7z x -y *.zip > /dev/null); ST=$(find "$T/s" -name chrome.exe | head -1); X=$(find "$T/b" -name chrome.exe | head -1); ls "$ST" "$X"
           AI="--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none --disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend"
           one() { n=$1; e=$2; q=$3; shift 3; PROBE=./$q.js node scripts/osp/p.mjs "$e" --use-mock-keychain --ignore-gpu-blocklist "$@" > "$O/$n-$q.json" 2> "$O/$n-$q.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n-$q.json"; taskkill //F //IM chrome.exe > /dev/null 2>&1; }
           for q in caps caps2 relaxed nan2 hlsl; do one stock "$ST" $q; for s in windows macos linux; do one $s "$X" $q --fingerprint=4242 --fingerprint-platform=$s $AI; done; one host "$X" $q --fingerprint=4242 --fingerprint-platform=windows --fingerprint-gpu-host $AI; done
-          bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/nan.enc"
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: bash
+        run: |
+          set +e; T=$(cygpath -m "$RUNNER_TEMP"); X=$(find "$T/b" -name chrome.exe | head -1); git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr"; git -C "$T/cr" checkout -q 1327fc5f8e7a99b588927960230eaa4d6d217bef; python -m pip install -q playwright==1.66.1 pytest==9.2.0 pillow
+          cd "$T/cr/tests"; PYTHONPATH="$T/cr/python" python -m pytest -q --tb=short -rfs -p no:cacheprovider --modes=bare --binary "$X" test_claimed_system.py test_claims_hold.py test_webgl_geometry.py -k "shader or constant or nan or codec or geometry" > "$T/out/tests.txt" 2>&1; tail -1 "$T/out/tests.txt"
+      - shell: bash
+        run: T=$(cygpath -m "$RUNNER_TEMP"); bun scripts/gates/lab.mjs seal "$T/out" "$RUNNER_TEMP/nan.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "nan-${{ matrix.os }}", path: "${{ runner.temp }}/nan.enc" }
