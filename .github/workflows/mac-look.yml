@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read }
 jobs:
   snapshot:
-    strategy: { fail-fast: false, matrix: { include: [ { runner: macos-15, arch: arm64, file: arm64 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { runner: macos-14, arch: arm64, file: arm64 }, { runner: macos-26, arch: arm64, file: arm64 } ] } }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env: { TAG: gates-candidate-chromium-160-mac-1 }
@@ -15,4 +15,4 @@ jobs:
           n=v8_context_snapshot.${{ matrix.file }}.bin; ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=$n
           ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=second.bin; cmp second.bin $n && echo "same bytes twice"; ls -l; shasum -a 256 $n
       - uses: actions/upload-artifact@v4
-        with: { name: "snapshot-${{ matrix.arch }}", path: "${{ runner.temp }}/tool/v8_context_snapshot.${{ matrix.file }}.bin" }
+        with: { name: "snapshot-${{ matrix.arch }}-${{ matrix.runner }}", path: "${{ runner.temp }}/tool/v8_context_snapshot.${{ matrix.file }}.bin" }
