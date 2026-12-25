@@ -1,7 +1,7 @@
 name: system values test
 on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read, actions: read }
-env: { TAG: gates-candidate-chromium-160-mac-2, V: 160.0.8195.83, CR: "e679d24a268e31cc0c3509250e72a67319a4d6a0" }
+env: { TAG: gates-candidate-chromium-160-mac-4, V: 160.0.8195.83, CR: "cc271aa91a4ddbf7f95a4b1bf16f05578ea7da6a" }
 jobs:
   tests:
     if: true
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "tests-${{ matrix.part.n }}-${{ matrix.os.arch }}", path: "${{ runner.temp }}/tests.enc" }
   look:
-    if: false
+    if: true
     strategy: { fail-fast: false, matrix: { os: [ { runner: macos-15, arch: arm64 } ] } }
     runs-on: ${{ matrix.os.runner }}
     timeout-minutes: 60
@@ -64,7 +64,8 @@ jobs:
           one() { # name exe probe flags
             local n=$1 e=$2 q=$3; shift 3; PROBE=./$q.js node scripts/osp/p.mjs "$e" --use-mock-keychain "$@" > "$O/$n-$q.json" 2> "$O/$n-$q.err" & p=$!
             for i in $(seq 150); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; echo "$n $q $(wc -c < "$O/$n-$q.json") $(tail -c 100 "$O/$n-$q.err" | tr '\n' ' ')"; pkill -9 -f "$(dirname "$e")" 2>/dev/null; sleep 1; }
-          for q in voices first uicjk probe names mactest macnames math nan2 styles fonts3 fonts4 emoji3 ink macink; do one stock "$ST" $q; one mac "$E" $q $M; one win "$E" $q $W; done
+          for q in relaxed caps caps2 voices first uicjk probe names mactest macnames math nan2 styles fonts3 fonts4 emoji3 ink macink; do one stock "$ST" $q; one mac "$E" $q $M; one win "$E" $q $W; done
+          one stock2x "$ST" styles --force-device-scale-factor=2; one mac2x "$E" styles $M --force-device-scale-factor=2; one stock1x "$ST" styles --force-device-scale-factor=1; one mac1x "$E" styles $M --force-device-scale-factor=1
           for n in mac win; do f=$M; [ $n = win ] && f=$W; node scripts/osp/wf-first.mjs "$E" 4 $f > "$O/$n-window.txt" 2>&1; done; node scripts/osp/wf-first.mjs "$ST" 4 > "$O/stock-window.txt" 2>&1; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head > "$O/crashes.txt"
           bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/look.enc"
       - uses: actions/upload-artifact@v4
