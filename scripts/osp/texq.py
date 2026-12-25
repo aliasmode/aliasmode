@@ -36,7 +36,7 @@ TEX = r"""(kind) => {
   const dbg = g.getExtension('WEBGL_debug_shaders'), i = g.getExtension('WEBGL_debug_renderer_info'); out.renderer = g.getParameter(i.UNMASKED_RENDERER_WEBGL);
   const sh = g.createShader(g.FRAGMENT_SHADER); g.shaderSource(sh, (two ? '#version 300 es\n' : '') + F('texture(s, u)')); g.compileShader(sh); out.text = dbg && dbg.getTranslatedShaderSource(sh);
   return out; }"""
-log = tempfile.NamedTemporaryFile(delete=False); saved = os.dup(2); os.dup2(log.fileno(), 2)
+log = tempfile.NamedTemporaryFile(delete=False); saved = os.dup(2); os.environ.get("NOLOG") or os.dup2(log.fileno(), 2)
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=exe, headless=True, args=["--use-mock-keychain", "--ignore-gpu-blocklist", "--enable-logging=stderr", *flags])
     page = browser.new_page(); page.goto(f"http://127.0.0.1:{server.server_port}/")

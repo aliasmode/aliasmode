@@ -27,20 +27,17 @@ jobs:
           echo "ST=$ST" >> "$GITHUB_ENV"; echo "E=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" >> "$GITHUB_ENV"; sw_vers
       - shell: bash
         run: |
-          set -e; T=$RUNNER_TEMP; R=https://github.com/aliasmode/aliasmode-chromium/releases/download; python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q playwright==1.66.1 &
-          g() { mkdir "$T/$1"; curl -sSfL --retry 4 -o "$T/$1.zip" "$R/$2"; ditto -x -k "$T/$1.zip" "$T/$1"; xattr -cr "$T/$1"; rm "$T/$1.zip"; }
-          g paid159 v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-arm64.zip & g free159 gates-candidate-chromium-159-mac-2/aliasmode-chromium-159.0.8154.113-macos-arm64-raw.zip & g first160 gates-candidate-chromium-160-mac-1/aliasmode-chromium-160.0.8195.83-macos-arm64.zip & wait
+          set -e; T=$RUNNER_TEMP; python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q playwright==1.66.1 & mkdir "$T/cft"; curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; ditto -x -k "$T/cft.zip" "$T/cft"; wait
+          echo "CFT=$(find "$T/cft" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1)" >> "$GITHUB_ENV"
       - shell: bash
         run: |
-          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; T=$RUNNER_TEMP; O=$T/out; Q="$T/venv/bin/python scripts/osp/texq.py"; x() { find "$T/$1" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1; }
-          GPU=1 $Q "$ST" stock > "$O/stock.txt" 2>&1
-          GPU=1 $Q "$E" ours > "$O/ours.txt" 2>&1
-          for n in paid159 free159 first160; do GPU=1 $Q "$(x $n)" $n > "$O/$n.txt" 2>&1; done
-          $Q "$E" ours-persona --fingerprint=42 --fingerprint-platform=macos > "$O/ours-persona.txt" 2>&1
-          MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 $Q "$E" ours-debug --disable-gpu-sandbox > "$O/ours-debug.txt" 2>&1
-          MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 $Q "$ST" stock-debug --disable-gpu-sandbox > "$O/stock-debug.txt" 2>&1
-          $Q "$E" ours-nosandbox --no-sandbox --disable-gpu-sandbox > "$O/ours-nosandbox.txt" 2>&1
-          $Q "$E" ours-swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader > "$O/ours-swiftshader.txt" 2>&1
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; T=$RUNNER_TEMP; O=$T/out; Q="$T/venv/bin/python scripts/osp/texq.py"
+          GPU=1 $Q "$CFT" cft83 > "$O/cft83.txt" 2>&1
+          $Q "$E" ours-nonoise --fingerprint-noise=2,webgl=0,curves=0,gradients=0 > "$O/ours-nonoise.txt" 2>&1
+          $Q "$E" ours-windows --fingerprint=42 --fingerprint-platform=windows > "$O/ours-windows.txt" 2>&1
+          DEBUG=pw:browser MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 NOLOG=1 $Q "$E" ours-debug --disable-gpu-sandbox --enable-angle-features=enableStderrLogging > "$O/ours-debug.txt" 2>&1
+          DEBUG=pw:browser NOLOG=1 $Q "$E" ours-log --disable-gpu-sandbox --v=1 > "$O/ours-log.txt" 2>&1
+          DEBUG=pw:browser MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 NOLOG=1 $Q "$CFT" cft-debug --disable-gpu-sandbox > "$O/cft-debug.txt" 2>&1
           wc -c "$O"/*; bun scripts/gates/lab.mjs seal "$O" "$T/check.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "check", path: "${{ runner.temp }}/check.enc" }
