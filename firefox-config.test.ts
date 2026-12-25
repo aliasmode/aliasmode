@@ -217,6 +217,7 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.sans-serif.zh-CN": "Microsoft YaHei, SimHei, Noto Sans CJK SC, Noto Sans SC",
     "font.name-list.sans-serif.x-devanagari": "Nirmala UI", "font.default.x-devanagari": "sans-serif", "font.name-list.serif.x-math": "Cambria Math, Times New Roman",
     "font.size.monospace.x-western": 13, "font.minimum-size.th": 10, "gfx.font_loader.delay": 0, "browser.tabs.inTitlebar": 1,
+    "media.eme.enabled": true, "media.gmp.encoder.enabled": true,
     // Windows 11's colours, for light pages and for dark ones.
     "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
     "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
@@ -225,6 +226,7 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   const windowsOnMac = firefoxStartupPrefs(windows, "darwin", "arm64");
   expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
   expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
+  for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "linux", "x64")]) expect(prefs).not.toHaveProperty(["media.eme.enabled"]);
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
   // Each of the 29 language groups gets its five lists, so none of this computer's own is left. One that names no font of a
   // stock computer is empty: Firefox draws it in the default font of the OS. No fantasy family has a font on Windows.
