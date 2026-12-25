@@ -1,0 +1,52 @@
+name: mac check
+on: { push: { branches: [tmp/mac-check] } }
+permissions: { contents: read, actions: read }
+env: { TAG: gates-candidate-chromium-160-mac-2, V: 160.0.8195.83, CR: e679d24 }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set -e; T=$RUNNER_TEMP; mkdir "$T/b" "$T/out"; C=https://dl.google.com/release2/chrome/fsmodjiawnlhvvnmxaoep4lbnu_160.0.8195.19/com-google-chrome-beta_160.0.8195.19_all_aceenyco33y35md2sem3nmmd3r7q.crx3
+          curl -sSfL --retry 4 -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/$TAG/aliasmode-chromium-$V-macos-arm64.zip" &
+          curl -sSfL --retry 4 -o "$T/c.crx3" "$C" & wait
+          ditto -x -k "$T/b.zip" "$T/b"; xattr -cr "$T/b"
+          python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$T/c.crx3" "$T/c.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$T/mnt" "$T/c.dmg" | tail -1; app=$(basename "$(ls -d "$T"/mnt/Google\ Chrome*.app | head -1)" .app); codesign --verify "-R=anchor apple generic and certificate leaf[subject.OU] = EQHXZ8M8AV" "$T/mnt/$app.app"
+          mkdir "$T/chrome"; cp -R "$T/mnt/$app.app" "$T/chrome/"; hdiutil detach "$T/mnt"; ST="$T/chrome/$app.app/Contents/MacOS/$app"; "$ST" --version
+          echo "ST=$ST" >> "$GITHUB_ENV"; echo "E=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" >> "$GITHUB_ENV"; sw_vers
+      - shell: bash
+        run: |
+          set -e; git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$RUNNER_TEMP/cr" && git -C "$RUNNER_TEMP/cr" checkout -q "$CR"
+          python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q playwright==1.66.1 pytest==9.2.0 pillow
+      - shell: bash
+        run: |
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; O=$RUNNER_TEMP/out; T=$RUNNER_TEMP/cr/tests; P=$RUNNER_TEMP/venv/bin/python; Q="$P scripts/osp/macq.py $T"
+          system_profiler SPAudioDataType SPCameraDataType SPDisplaysDataType | head -60
+          $Q "$ST" stock webgl,media; $Q "$ST" stock-headed webgl,media,headed
+          for i in 1 2; do $Q "$E" ours webgl,media >> "$O/ours.txt" 2>&1; $Q "$E" windows webgl,media,popups --fingerprint=42 --fingerprint-platform=windows >> "$O/ours.txt" 2>&1; $Q "$E" windows-headed media,popups,headed --fingerprint=42 --fingerprint-platform=windows >> "$O/ours.txt" 2>&1; done
+          node scripts/osp/wf-first.mjs "$ST" 6 > "$O/stock-window.txt" 2>&1; for s in 42 7; do node scripts/osp/wf-first.mjs "$E" 12 --fingerprint=$s --fingerprint-platform=windows > "$O/win-window-$s.txt" 2>&1; done; node scripts/osp/wf-first.mjs "$E" 8 --fingerprint=42 --fingerprint-platform=macos > "$O/mac-window.txt" 2>&1
+          cd "$T"; for i in 1 2 3; do CHROME_BIN="$ST" PYTHONPATH="$RUNNER_TEMP/cr/python" "$P" -m pytest -q --tb=line -rA -p no:cacheprovider --modes=bare --binary "$E" test_webrtc_address.py -k "two_connections" 2>&1 | grep -a "^PASSED\|^FAILED\|^SKIPPED\|passed\|failed" >> "$O/webrtc.txt"; done; grep -a chrome "$O/webrtc.txt" | cut -c1-200
+          cd "$GITHUB_WORKSPACE"; wc -c "$O"/*; bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/check.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "check", path: "${{ runner.temp }}/check.enc" }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: bash
+        run: |
+          pip install -q playwright==1.66.1; for s in 1 1.25 1.5 1.75 2; do python scripts/osp/macq.py . "C:/Program Files/Google/Chrome/Application/chrome.exe" stock-$s popups,headed --force-device-scale-factor=$s; done
