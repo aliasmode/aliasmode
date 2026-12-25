@@ -1,12 +1,11 @@
-name: fpro
-on: { push: { branches: [tmp/fpro] } }
+name: touch
+on: { push: { branches: [tmp/touch] } }
 permissions: { contents: read }
 env: { TAG: gates-candidate-chromium-160-30 }
 jobs:
   win:
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { lane: [stock, ours, fonts] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,13 +20,5 @@ jobs:
           export MSYS_NO_PATHCONV=1; icacls "$(cygpath -w "$T/c")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1; icacls "$(cygpath -w "$T/e")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
       - shell: bash
         run: |
-          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; n=0
-          v() { n=$((n+1)); name=$1; cdp=$2; exe=$3; shift 3; timeout 150 node fpro/idx.mjs "$O/$(printf %02d $n)-$name.json" "$exe" "$cdp" "$@" 2>&1 | tail -1; sleep 45; }
-          TOUCH='[["Emulation.setTouchEmulationEnabled",{"enabled":true,"maxTouchPoints":10}]]'; CORES='[["Emulation.setHardwareConcurrencyOverride",{"hardwareConcurrency":2}]]'
-          H="--fingerprint-platform=windows --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"
-          case ${{ matrix.lane }} in
-            stock) v base '[]' "$ST"; v touch "$TOUCH" "$ST"; v base-again '[]' "$ST"; v scale125 '[]' "$ST" --force-device-scale-factor=1.25; v cores2 "$CORES" "$ST"; v touch-again "$TOUCH" "$ST"; v dark '[]' "$ST" --force-dark-mode ;;
-            ours) v 4242 '[]' "$E" --fingerprint=4242 $H; v 4242-touch "$TOUCH" "$E" --fingerprint=4242 $H; v 31337 '[]' "$E" --fingerprint=31337 $H; v 31337-touch "$TOUCH" "$E" --fingerprint=31337 $H; v 4242-again '[]' "$E" --fingerprint=4242 $H; v 4242-screen '[]' "$E" --fingerprint=4242 $H --fingerprint-screen-width=2560 --fingerprint-screen-height=1440 --fingerprint-device-memory=8 ;;
-            fonts) pip install -q fonttools; v base '[]' "$ST"; python fpro/font.py "Fira Code"; v free-font '[]' "$ST"; python fpro/font.py "Open Sans"; python fpro/font.py "Lato"; python fpro/font.py "Roboto"; v four-free-fonts '[]' "$ST"; python fpro/font.py "Century Gothic"; v office-font '[]' "$ST"; v office-again '[]' "$ST" ;;
-          esac
-          python fpro/letters.py "$O"; true
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; pip install -q websocket-client
+          python fpro/touch.py "stock=$ST" "ours-windows=$E|--fingerprint=4242|--fingerprint-platform=windows" "ours-macos=$E|--fingerprint=4242|--fingerprint-platform=macos" "ours-linux=$E|--fingerprint=4242|--fingerprint-platform=linux"; true
