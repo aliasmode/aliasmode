@@ -405,8 +405,8 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
   expect(payload.profile.firefox.runtimeVersion).toBe("159.0-beta.43");
   expect(decodePortableProfile(payload).profile.firefox).toEqual(current.firefox);
   // A profile from a newer engine is left for the launcher to refuse.
-  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "160.0-beta.1" } };
-  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("160.0-beta.1");
+  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "999.0-beta.1" } };
+  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("999.0-beta.1");
   expect(completeProfileFingerprint(newer).ua).toBe(ua("152.0"));
 });
 
