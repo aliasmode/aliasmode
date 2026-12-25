@@ -334,8 +334,9 @@ test("a Firefox profile's processor count fits its graphics card class, at launc
   for (let seed = 1; seed <= 30; seed++) {
     expect([2, 4, 8, 12]).toContain(threadsAt("ANGLE (NVIDIA, NVIDIA GeForce GTX 480 Direct3D11 vs_5_0 ps_5_0), or similar", 32, seed) as number);
     expect([2, 4]).toContain(threadsAt("ANGLE (NVIDIA, NVIDIA GeForce 8800 GTX Direct3D11 vs_4_0 ps_4_0)", 16, seed) as number);
-    expect([4, 6, 8, 12, 16]).toContain(threadsAt("ANGLE (AMD, Radeon HD 3200 Graphics Direct3D11 vs_5_0 ps_5_0), or similar", 32, seed) as number);
   }
+  // A workstation's NVIDIA RTX or T card has the oldest GeForce's name too, with Direct3D 11.
+  expect(threadsAt("ANGLE (NVIDIA, NVIDIA GeForce 8800 GTX Direct3D11 vs_5_0 ps_5_0), or similar", 20)).toBe(20);
   // The stored count is kept, and a launch picks the same count each time.
   const old = profile(7, { ...card("ANGLE (NVIDIA, NVIDIA GeForce GTX 480 Direct3D11 vs_5_0 ps_5_0), or similar"), "navigator.hardwareConcurrency": 32 });
   expect(firefoxLaunchConfig(old)["navigator.hardwareConcurrency"]).toBe(firefoxLaunchConfig(structuredClone(old))["navigator.hardwareConcurrency"]!);
@@ -355,6 +356,23 @@ test("a Firefox profile's processor count fits its graphics card class, at launc
       expect(Number(generated["navigator.hardwareConcurrency"])).toBeLessThanOrEqual(20);
     }
   }
+});
+
+test("a stored Windows profile of the old Radeon class launches with the name Firefox 154 and newer give its card", () => {
+  const [old, now] = ["Radeon HD 3200 Graphics", "Radeon R9 200 Series"].map((name) => `ANGLE (AMD, ${name} Direct3D11 vs_5_0 ps_5_0), or similar`);
+  const card = (renderer: string) => ({
+    "webGl:vendor": "Google Inc. (AMD)", "webGl:renderer": renderer,
+    "webGl:parameters": { 37446: renderer, 3379: 16384 }, "webGl2:parameters": { 37446: renderer, 3379: 16384 },
+  });
+  const stored = profile(5, { ...card(old!), "navigator.platform": "Win32" });
+  expect(firefoxLaunchConfig(stored)).toMatchObject(card(now!));
+  expect(firefoxGraphicsRenderer(stored)).toBe(now!);
+  expect(stored.firefox!.config["webGl:renderer"]).toBe(old!);
+  // On Linux the name of a Radeon without a model number did not change.
+  const generated = Array.from({ length: 200 }, (_, seed) => String(graphicsIdentity("windows", seed + 1)["webGl:renderer"]));
+  expect(generated.filter((name) => name === old)).toEqual([]);
+  expect(generated).toContain(now!);
+  expect(Array.from({ length: 200 }, (_, seed) => graphicsIdentity("linux", seed + 1)["webGl:renderer"])).toContain("Radeon HD 3200 Graphics, or similar");
 });
 
 test("a Firefox launch names the font pack folder of this computer only, never a saved one", () => {

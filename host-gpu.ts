@@ -1,6 +1,6 @@
 /**
- * The GPU vendor of this computer, which new profiles keep to (GPU-family rule): a profile that
- * claims another vendor's GPU draws its pages on this one, and a site can compare the two.
+ * The GPU of this computer, which new profiles keep to (GPU-family rule): a profile that claims
+ * another vendor's GPU draws its pages on this one, and a site can compare the two.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,18 +8,21 @@ import { intelMacGraphicsVendor } from "./firefox-config.ts";
 
 export type GpuVendor = "nvidia" | "intel" | "amd" | "apple" | "qualcomm";
 
+/** `name` is the adapter's name on Windows, which Firefox takes a card's class from (firefoxCardName). */
+export interface HostGpu { vendor: GpuVendor; name?: string }
+
 // PCI vendor ids. Virtual and server display adapters (Hyper-V, VMware, VirtualBox, QEMU, ASPEED)
 // have none here: such a computer draws in software and has no GPU family.
 const PCI_VENDORS: Record<string, GpuVendor> = { "10de": "nvidia", "8086": "intel", "1002": "amd", "1022": "amd", "5143": "qualcomm" };
 
 /** One display adapter from `Win32_VideoController`. */
-interface WindowsAdapter { PNPDeviceID?: unknown; CurrentHorizontalResolution?: unknown }
+interface WindowsAdapter { PNPDeviceID?: unknown; Name?: unknown; CurrentHorizontalResolution?: unknown }
 
 /**
- * The vendor of the adapter Chrome and Firefox draw on, from `Get-CimInstance Win32_VideoController`
- * as JSON: the one that drives a display, as the integrated GPU does in a laptop with two.
+ * The adapter Chrome and Firefox draw on, from `Get-CimInstance Win32_VideoController` as JSON:
+ * the one that drives a display, as the integrated GPU does in a laptop with two.
  */
-export function windowsGpuVendor(json: string): GpuVendor | undefined {
+export function windowsGpu(json: string): HostGpu | undefined {
   let parsed: unknown;
   try { parsed = JSON.parse(json); } catch { return undefined; }
   const adapters = (Array.isArray(parsed) ? parsed : [parsed]) as WindowsAdapter[];
@@ -29,8 +32,8 @@ export function windowsGpuVendor(json: string): GpuVendor | undefined {
     return PCI_VENDORS[/^PCI\\VEN_([0-9A-F]{4})/.exec(id)?.[1]?.toLowerCase() ?? ""];
   };
   const known = adapters.filter((adapter) => vendorOf(adapter));
-  const active = known.find((adapter) => Number(adapter.CurrentHorizontalResolution) > 0);
-  return vendorOf(active ?? known[0]!);
+  const drawing = known.find((adapter) => Number(adapter.CurrentHorizontalResolution) > 0) ?? known[0];
+  return drawing && { vendor: vendorOf(drawing)!, ...(typeof drawing.Name === "string" && drawing.Name ? { name: drawing.Name } : {}) };
 }
 
 /** The vendor of the boot display GPU, or of the first GPU, under /sys/class/drm. */
@@ -62,49 +65,50 @@ export async function spawnText(command: string[]): Promise<string> {
   return text;
 }
 
-/** Detect this computer's GPU vendor. Undefined when it has none that a GPU family covers; rejects when it could not be read. */
+/** Detect this computer's GPU. Undefined when it has none that a GPU family covers; rejects when it could not be read. */
 export async function detectHostGpu(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
   run: (command: string[]) => Promise<string> = spawnText,
-): Promise<GpuVendor | undefined> {
+): Promise<HostGpu | undefined> {
+  const gpu = (vendor: GpuVendor | undefined) => vendor && { vendor };
   if (platform === "darwin") {
-    if (arch === "arm64") return "apple";
-    return intelMacGraphicsVendor(await run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"]));
+    if (arch === "arm64") return gpu("apple");
+    return gpu(intelMacGraphicsVendor(await run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"])));
   }
-  if (platform === "linux") return linuxGpuVendor();
+  if (platform === "linux") return gpu(linuxGpuVendor());
   if (platform === "win32") {
     // The full path also works when PATH has no PowerShell folder.
     const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const script = "Get-CimInstance Win32_VideoController -ErrorAction Stop | Select-Object PNPDeviceID, CurrentHorizontalResolution | ConvertTo-Json -Compress";
-    return windowsGpuVendor(await run([powershell, "-NoProfile", "-NonInteractive", "-Command", script]));
+    const script = "Get-CimInstance Win32_VideoController -ErrorAction Stop | Select-Object PNPDeviceID, Name, CurrentHorizontalResolution | ConvertTo-Json -Compress";
+    return windowsGpu(await run([powershell, "-NoProfile", "-NonInteractive", "-Command", script]));
   }
   return undefined;
 }
 
-let known: { vendor: GpuVendor | undefined } | undefined;
-let reading: Promise<GpuVendor | undefined> | undefined;
+let known: { gpu: HostGpu | undefined } | undefined;
+let reading: Promise<HostGpu | undefined> | undefined;
 
 /**
- * Read this computer's GPU vendor once per app run; a new profile waits for it. A failed or timed-out
+ * Read this computer's GPU once per app run; a new profile waits for it. A failed or timed-out
  * read gives undefined (the profile stores no GPU decision) and is not kept, so the next one reads again.
  */
-export function waitForHostGpu(detect: () => Promise<GpuVendor | undefined> = detectHostGpu): Promise<GpuVendor | undefined> {
-  if (known) return Promise.resolve(known.vendor);
+export function waitForHostGpu(detect: () => Promise<HostGpu | undefined> = detectHostGpu): Promise<HostGpu | undefined> {
+  if (known) return Promise.resolve(known.gpu);
   reading ??= detect().then(
-    (vendor) => (known = { vendor }).vendor,
+    (gpu) => (known = { gpu }).gpu,
     () => undefined,
   ).finally(() => { reading = undefined; });
   return reading;
 }
 
-/** This computer's GPU vendor once read, else undefined (and the read starts). */
-export function hostGpuVendor(): GpuVendor | undefined {
+/** This computer's GPU once read, else undefined (and the read starts). */
+export function hostGpu(): HostGpu | undefined {
   if (!known) void waitForHostGpu();
-  return known?.vendor;
+  return known?.gpu;
 }
 
-/** Tests only: forget the read vendor. */
+/** Tests only: forget the read GPU. */
 export function resetHostGpuForTest(): void {
   known = undefined;
   reading = undefined;

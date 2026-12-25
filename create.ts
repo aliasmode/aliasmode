@@ -14,7 +14,7 @@ import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
 import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaOs, normalizeChromiumRuntime, syncFirefoxTimezone } from "./firefox-config.ts";
 import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
 import { deterministicSeed, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff, WINDOWS_FONT_PACK_RELEASE } from "./fingerprint.ts";
-import { hostGpuVendor } from "./host-gpu.ts";
+import { hostGpu } from "./host-gpu.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
 import { parseStrictCustomNo, parseStrictResolution, parsePlatformOs } from "./parse.ts";
@@ -142,7 +142,7 @@ export function generateId(exists: (id: string) => boolean): string {
 
 /** This computer's GPU vendor for a new profile, unless the gpu-family switch is off. */
 function newProfileGpuVendor(): string | undefined {
-  return switchOff("gpu-family") ? undefined : hostGpuVendor();
+  return switchOff("gpu-family") ? undefined : hostGpu()?.vendor;
 }
 
 /** The identity of an AliasMode Chromium profile with this system, made on this computer. */
@@ -179,7 +179,7 @@ export function buildNewProfile(
   const selected = screen ? parseStrictResolution(screen) : engine === "firefox" && display ? display
     : defaultScreen(platformOs, display, scale, engine === "chromium" && chromiumDeviceScale(process.platform, chromiumRuntime, scale) === scale);
   const firefox = engine === "firefox"
-    ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor)
+    ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor, hostGpu()?.name)
     : undefined;
   const identity = chromiumRuntime ? chromiumIdentityHere(platformOs, gpuVendor) : undefined;
   const firefoxUa = firefox?.config["navigator.userAgent"];
@@ -283,7 +283,7 @@ export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVe
     return { ...profile, engine, ...(chromiumRuntime ? { chromiumRuntime } : {}), ...(identity ? { identity } : {}) };
   }
   const platformOs = parsePlatformOs(profile.platformOs) ?? hostPlatformOs();
-  const firefox = createFirefoxProfileConfig(profile.screenWidth, profile.screenHeight, platformOs, profile.fingerprintSeed, gpuVendor);
+  const firefox = createFirefoxProfileConfig(profile.screenWidth, profile.screenHeight, platformOs, profile.fingerprintSeed, gpuVendor, hostGpu()?.name);
   const { "navigator.userAgent": ua, "screen.width": width, "screen.height": height, timezone } = firefox.config;
   const imported: Profile = {
     ...profile,

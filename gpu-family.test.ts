@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildNewProfile, freshIdentity, withDefaultBrowser } from "./create.ts";
 import { chromiumGpuArgs, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
-import { createFirefoxProfileConfig } from "./firefox-config.ts";
-import { detectHostGpu, hostGpuVendor, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpuVendor } from "./host-gpu.ts";
+import { createFirefoxProfileConfig, firefoxCardName, graphicsIdentity } from "./firefox-config.ts";
+import { detectHostGpu, hostGpu, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpu } from "./host-gpu.ts";
 import { parseExport, serializeAdsTxt, serializeXlsxRows } from "./parse.ts";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
 import { Launcher } from "./launcher.ts";
@@ -15,16 +15,17 @@ import { ProfileStore } from "./store.ts";
 const ownRelease = hostOsRelease() ? { osRelease: hostOsRelease() } : {};
 
 test("Windows takes the GPU that drives a display, and skips virtual adapters", () => {
-  const nvidia = { PNPDeviceID: "PCI\\VEN_10DE&DEV_2482&SUBSYS_00000000&REV_A1\\4&1", CurrentHorizontalResolution: 2560 };
-  const intel = { PNPDeviceID: "PCI\\VEN_8086&DEV_9A49&SUBSYS_0A1C1028&REV_01\\3&1", CurrentHorizontalResolution: null };
+  const nvidia = { PNPDeviceID: "PCI\\VEN_10DE&DEV_2482&SUBSYS_00000000&REV_A1\\4&1", Name: "NVIDIA GeForce RTX 3070 Ti", CurrentHorizontalResolution: 2560 };
+  const intel = { PNPDeviceID: "PCI\\VEN_8086&DEV_9A49&SUBSYS_0A1C1028&REV_01\\3&1", Name: "Intel(R) Iris(R) Xe Graphics", CurrentHorizontalResolution: null };
   const hyperV = { PNPDeviceID: "VMBUS\\{DA0A7802-E377-4AAC-8E77-0558EB1073F8}\\{5620E0C7}", CurrentHorizontalResolution: 1024 };
-  expect(windowsGpuVendor(JSON.stringify([intel, nvidia]))).toBe("nvidia");
+  expect(windowsGpu(JSON.stringify([intel, nvidia]))).toEqual({ vendor: "nvidia", name: "NVIDIA GeForce RTX 3070 Ti" });
   // A laptop: the integrated GPU drives the screen, and the browser draws on it.
-  expect(windowsGpuVendor(JSON.stringify([{ ...intel, CurrentHorizontalResolution: 1920 }, { ...nvidia, CurrentHorizontalResolution: null }]))).toBe("intel");
-  expect(windowsGpuVendor(JSON.stringify({ PNPDeviceID: "PCI\\VEN_1002&DEV_73BF&SUBSYS_0E3A1002", CurrentHorizontalResolution: 1920 }))).toBe("amd");
-  expect(windowsGpuVendor(JSON.stringify({ PNPDeviceID: "ACPI\\QCOM0C36\\2&DABA3FF&0" }))).toBe("qualcomm");
-  expect(windowsGpuVendor(JSON.stringify([hyperV, { PNPDeviceID: "PCI\\VEN_1414&DEV_008E" }]))).toBeUndefined();
-  expect(windowsGpuVendor("")).toBeUndefined();
+  expect(windowsGpu(JSON.stringify([{ ...intel, CurrentHorizontalResolution: 1920 }, { ...nvidia, CurrentHorizontalResolution: null }])))
+    .toEqual({ vendor: "intel", name: "Intel(R) Iris(R) Xe Graphics" });
+  expect(windowsGpu(JSON.stringify({ PNPDeviceID: "PCI\\VEN_1002&DEV_73BF&SUBSYS_0E3A1002", CurrentHorizontalResolution: 1920 }))).toEqual({ vendor: "amd" });
+  expect(windowsGpu(JSON.stringify({ PNPDeviceID: "ACPI\\QCOM0C36\\2&DABA3FF&0" }))).toEqual({ vendor: "qualcomm" });
+  expect(windowsGpu(JSON.stringify([hyperV, { PNPDeviceID: "PCI\\VEN_1414&DEV_008E" }]))).toBeUndefined();
+  expect(windowsGpu("")).toBeUndefined();
 });
 
 test("Linux takes the boot display GPU from /sys/class/drm", () => {
@@ -46,9 +47,9 @@ test("Linux takes the boot display GPU from /sys/class/drm", () => {
 
 test("Apple Silicon is Apple, and an Intel Mac reads its vendor from system_profiler", async () => {
   const never = async () => { throw new Error("no command expected"); };
-  expect(await detectHostGpu("darwin", "arm64", never)).toBe("apple");
+  expect(await detectHostGpu("darwin", "arm64", never)).toEqual({ vendor: "apple" });
   const report = JSON.stringify({ SPDisplaysDataType: [{ sppci_model: "Intel UHD Graphics 630", spdisplays_vendor: "Intel" }, { sppci_model: "AMD Radeon Pro 5500M" }] });
-  expect(await detectHostGpu("darwin", "x64", async () => report)).toBe("intel");
+  expect(await detectHostGpu("darwin", "x64", async () => report)).toEqual({ vendor: "intel" });
   expect(await detectHostGpu("darwin", "x64", async () => "")).toBeUndefined();
   expect(await detectHostGpu("freebsd" as NodeJS.Platform, "x64", never)).toBeUndefined();
 });
@@ -59,17 +60,17 @@ test("the host GPU is read once without blocking, and a timed-out read is not ke
   const timedOut = async () => { calls++; throw new Error("GPU detection timed out"); };
   const [first, second] = await Promise.all([waitForHostGpu(timedOut), waitForHostGpu(timedOut)]);
   expect([first, second, calls]).toEqual([undefined, undefined, 1]);
-  expect(await waitForHostGpu(async () => "amd")).toBe("amd");
-  expect(await waitForHostGpu(async () => "nvidia")).toBe("amd");
-  expect(hostGpuVendor()).toBe("amd");
+  expect(await waitForHostGpu(async () => ({ vendor: "amd" }))).toEqual({ vendor: "amd" });
+  expect(await waitForHostGpu(async () => ({ vendor: "nvidia" }))).toEqual({ vendor: "amd" });
+  expect(hostGpu()).toEqual({ vendor: "amd" });
   // While the read is pending, a profile made without waiting stores no GPU decision.
   resetHostGpuForTest();
-  let finish!: (vendor: "intel") => void;
+  let finish!: (gpu: { vendor: "intel" }) => void;
   const pending = waitForHostGpu(() => new Promise((resolve) => { finish = resolve; }));
-  expect(hostGpuVendor()).toBeUndefined();
-  finish("intel");
-  expect(await pending).toBe("intel");
-  expect(hostGpuVendor()).toBe("intel");
+  expect(hostGpu()).toBeUndefined();
+  finish({ vendor: "intel" });
+  expect(await pending).toEqual({ vendor: "intel" });
+  expect(hostGpu()).toEqual({ vendor: "intel" });
   resetHostGpuForTest();
 });
 
@@ -85,7 +86,7 @@ test("a detection command that exits with an error is a failed read, never 'no G
   expect(await waitForHostGpu(failedRead)).toBeUndefined();
   expect(await waitForHostGpu(failedRead)).toBeUndefined();
   expect(calls).toBe(2);
-  expect(await waitForHostGpu(async () => "intel")).toBe("intel");
+  expect(await waitForHostGpu(async () => ({ vendor: "intel" }))).toEqual({ vendor: "intel" });
   resetHostGpuForTest();
 });
 
@@ -205,6 +206,47 @@ test("new Firefox profiles get a card of the host GPU vendor where their system 
     .toBe(createFirefoxProfileConfig(1920, 1080, "windows", seed).config["webGl:renderer"]);
   // 160 generated configs take more than the default 5 seconds on slower computers.
 }, 30_000);
+
+test("a Windows card has the class name Firefox gives it", () => {
+  // The answers of Firefox 163's own SanitizeRenderer.cpp for these adapters.
+  const classes: Record<string, string[]> = {
+    "NVIDIA GeForce GTX 980": ["NVIDIA GeForce RTX 5090", "NVIDIA GeForce RTX 3060", "NVIDIA GeForce GTX 1050 Ti", "NVIDIA GeForce GT 1030", "NVIDIA GeForce GTX 960M", "NVIDIA Quadro P620", "NVIDIA Quadro RTX 4000", "NVIDIA TITAN Xp"],
+    "NVIDIA GeForce GTX 480": ["NVIDIA GeForce GT 710", "NVIDIA GeForce MX450", "NVIDIA GeForce 840M", "NVIDIA Quadro K2200"],
+    "NVIDIA GeForce 8800 GTX": ["NVIDIA L4", "NVIDIA RTX A2000", "NVIDIA RTX 4000 SFF Ada Generation", "NVIDIA T1000", "NVIDIA GeForce MX150", "NVIDIA GeForce 9500 GT", "NVIDIA Quadro 600", "NVIDIA Tesla T4"],
+    "Radeon R9 200 Series": ["AMD Radeon(TM) Graphics", "AMD Radeon RX 6600", "AMD Radeon(TM) 780M Graphics", "AMD Radeon(TM) Vega 8 Graphics", "Radeon RX 580 Series", "AMD Radeon R5 Graphics", "AMD Radeon VII"],
+    "Radeon HD 5850": ["AMD Radeon HD 7800 Series", "AMD Radeon HD 5450"],
+    "Radeon HD 3200 Graphics": ["ATI Radeon HD 4200"],
+    "Intel(R) HD Graphics": ["Intel(R) Iris(R) Xe Graphics", "Intel(R) UHD Graphics", "Intel(R) HD Graphics 4600", "Intel(R) Graphics", "Intel(R) Iris(R) Plus Graphics"],
+    "Intel(R) HD Graphics 400": ["Intel(R) UHD Graphics 620", "Intel(R) UHD Graphics 770", "Intel(R) HD Graphics 5500", "Intel(R) HD Graphics P530", "Intel(R) Iris(R) Plus Graphics 655"],
+    "Intel(R) Arc(TM) A750 Graphics": ["Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) 140V GPU (16GB)"],
+  };
+  for (const [name, adapters] of Object.entries(classes)) for (const adapter of adapters) expect([adapter, firefoxCardName(adapter)]).toEqual([adapter, name]);
+  expect(firefoxCardName("Microsoft Basic Render Driver")).toBeUndefined();
+});
+
+test("a new Windows Firefox profile names the class of this computer's own card, everywhere the card is named", () => {
+  const named = (vendor: string, adapter: string) => graphicsIdentity("windows", 5, vendor, adapter);
+  for (const [vendor, adapter, renderer] of [
+    ["nvidia", "NVIDIA GeForce RTX 3060", "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar"],
+    ["nvidia", "NVIDIA L4", "ANGLE (NVIDIA, NVIDIA GeForce 8800 GTX Direct3D11 vs_5_0 ps_5_0), or similar"],
+    ["intel", "Intel(R) Iris(R) Xe Graphics", "ANGLE (Intel, Intel(R) HD Graphics Direct3D11 vs_5_0 ps_5_0), or similar"],
+    ["intel", "Intel(R) UHD Graphics 620", "ANGLE (Intel, Intel(R) HD Graphics 400 Direct3D11 vs_5_0 ps_5_0), or similar"],
+    ["intel", "Intel(R) Arc(TM) Graphics", "ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11 vs_5_0 ps_5_0), or similar"],
+    ["amd", "AMD Radeon(TM) Graphics", "ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar"],
+  ] as const) {
+    const keys = named(vendor, adapter);
+    expect(keys["webGl:renderer"]).toBe(renderer);
+    for (const list of ["webGl:parameters", "webGl2:parameters"]) {
+      // 37446 is UNMASKED_RENDERER_WEBGL, 7937 RENDERER.
+      const { 37446: unmasked, 7937: plain } = keys[list] as Record<string, string>;
+      expect([list, unmasked ?? renderer, plain ?? renderer]).toEqual([list, renderer, renderer]);
+    }
+    expect(graphicsIdentity("windows", 6, vendor, adapter)).toEqual(keys);
+  }
+  // A name without the vendor (the rule is off), and a profile of another system, change nothing.
+  expect(graphicsIdentity("windows", 5, undefined, "NVIDIA L4")).toEqual(graphicsIdentity("windows", 5));
+  expect(graphicsIdentity("linux", 5, "intel", "Intel(R) UHD Graphics 620")).toEqual(graphicsIdentity("linux", 5, "intel"));
+});
 
 test("a stored identity stays through edits, travels in Cloud schema V5, and older payloads must not carry one", () => {
   const store = new ProfileStore(":memory:");

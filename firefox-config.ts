@@ -46,14 +46,16 @@ const INTEL_MAC_THREADS: Record<MacGraphicsVendor, number[]> = { intel: [4, 8], 
  * SanitizeRenderer.cpp names a range of cards by one model: "GeForce GTX 980" is every GeForce from
  * the 900 series to today's RTX cards, "Radeon R9 200 Series" every newer Radeon, "Intel(R) HD
  * Graphics 400" Intel's UHD and numbered HD graphics since 2015, "Intel(R) HD Graphics" Iris Xe and
- * HD 2000 to 4600, "Radeon HD 3200 Graphics" Radeon graphics without a model number (most Ryzen
- * laptops). The older classes come with the processors of their years.
+ * HD 2000 to 4600, "Radeon HD 3200 Graphics" Radeon graphics without a model number on Linux (most
+ * Ryzen laptops), "GeForce 8800 GTX" with Direct3D 11 the RTX and T cards of workstations and the
+ * small MX ones. The other older classes come with the processors of their years.
  */
 const GRAPHICS_THREADS: Array<[RegExp, number[]]> = [
   [/GeForce GTX 980|Radeon R9 200|HD Graphics 400|Arc\(TM\)/, [4, 6, 8, 12, 16, 20, 24, 32]],
   [/Intel\(R\) HD Graphics/, [4, 8, 12, 16, 20]],
   [/Radeon HD 3200/, [4, 6, 8, 12, 16]],
   [/GeForce GTX 480|Radeon HD 5850/, [2, 4, 8, 12]],
+  [/GeForce 8800 GTX Direct3D11 vs_5/, [4, 8, 12, 16, 20]],
   [/GeForce 8800 GTX|Intel 945GM/, [2, 4]],
 ];
 
@@ -74,6 +76,43 @@ function fitThreads(config: Record<string, JsonValue>, os: PersonaOs, intelMac: 
 /** The end of every graphics card's name in Firefox (SanitizeRenderer.cpp). */
 const SIMILAR = ", or similar";
 
+const RADEON_OLD = "Radeon HD 3200 Graphics", RADEON = "Radeon R9 200 Series";
+const NVIDIA_OTHER = "NVIDIA GeForce 8800 GTX", NVIDIA_400 = "NVIDIA GeForce GTX 480", NVIDIA_900 = "NVIDIA GeForce GTX 980";
+const INTEL_NUMBERED = "Intel(R) HD Graphics 400", INTEL_ARC = "Intel(R) Arc(TM) A750 Graphics";
+
+/** Card names that stand for others in the data set, which has no row of theirs: the values of both are the same. */
+const NO_ROW: Record<string, string> = { [NVIDIA_OTHER]: NVIDIA_900, "Radeon HD 5850": RADEON, [INTEL_ARC]: INTEL_NUMBERED };
+
+/**
+ * The name Firefox shows for a Windows graphics card, from the name of the adapter: one of a few
+ * classes (ChooseDeviceReplacement in SanitizeRenderer.cpp). Undefined for a card it has no class for here.
+ */
+export function firefoxCardName(adapter: string): string | undefined {
+  if (/Radeon|Vega/.test(adapter)) {
+    // Firefox 154 and newer sees the card's device id behind the name and takes its digits for the
+    // model when the name has none: "AMD Radeon(TM) Graphics", in most Ryzen laptops, is no old card.
+    const model = /Radeon.*?(?:(R[579X]|HD) )?([0-9]{3,})/.exec(adapter);
+    return model?.[1] !== "HD" ? RADEON : Number(model[2]) >= 5000 ? "Radeon HD 5850" : RADEON_OLD;
+  }
+  if (adapter.startsWith("NVIDIA")) {
+    const geForce = Number(/GeForce.*?([0-9]{3,})/.exec(adapter)?.[1]);
+    if (geForce) return geForce >= 8000 || geForce < 400 ? NVIDIA_OTHER : geForce >= 900 ? NVIDIA_900 : NVIDIA_400;
+    const quadro = /Quadro.*?([KMPVT]?)[0-9]{3,}/.exec(adapter);
+    if (quadro) return adapter.includes("RTX") || /[MPVT]/.test(quadro[1]!) ? NVIDIA_900 : quadro[1] ? NVIDIA_400 : NVIDIA_OTHER;
+    return /TITAN [XVR]/.test(adapter) ? NVIDIA_900 : NVIDIA_OTHER;
+  }
+  if (adapter.includes("Intel(R) Arc(TM)")) return INTEL_ARC;
+  const intel = /Intel.*Graphics(?: P?([0-9]{3,}))?/.exec(adapter);
+  if (!intel) return undefined;
+  const number = Number(intel[1] ?? 1000);
+  return number >= 1000 && number < 5000 ? "Intel(R) HD Graphics" : INTEL_NUMBERED;
+}
+
+/** Graphics keys with the card's name replaced where they show it: the renderer and both parameter lists. */
+function renamedCard<T>(keys: T, from: string, to: string): T {
+  return JSON.parse(JSON.stringify(keys).replaceAll(from, to)) as T;
+}
+
 /**
  * Real graphics identities per system from the engine's data set, weighted by how
  * common they are. Each has the vendor, the renderer and the matching WebGL limits.
@@ -82,7 +121,8 @@ const SIMILAR = ", or similar";
  * stock Firefox names every Apple Silicon GPU "Apple M1, or similar" (SanitizeRenderer.cpp),
  * and the set's Intel, AMD and Direct3D rows are no current Mac. Its 8192 texture limits are
  * the ones stock Firefox reports and enforces on every Mac (GLContext.cpp, bug 1544446).
- * An Intel Mac shows its own Intel or AMD card instead (intelMac).
+ * An Intel Mac shows its own Intel or AMD card instead (intelMac). The set was recorded before
+ * Firefox 154, which gives most Windows cards of the old Radeon class another one (firefoxCardName).
  */
 const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac", GraphicsIdentity[]>> => {
   const database = Database.deserialize(new Uint8Array(await Bun.file(webglDataPath).arrayBuffer()));
@@ -97,7 +137,7 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
       : [];
   });
   return {
-    windows: forSystem("win"),
+    windows: renamedCard(forSystem("win"), RADEON_OLD, RADEON),
     macos: forSystem("mac", isAppleGraphics),
     linux: forSystem("lin"),
     intelMac: forSystem("mac", (keys) => isIntelMacGraphics(keys)),
@@ -111,13 +151,21 @@ const GPU_VENDOR_CARDS: Record<string, RegExp> = {
 /**
  * Choose the graphics identity of a profile. The same seed always gives the same one. With
  * `gpuVendor`, this computer's GPU vendor, only cards of that vendor (GPU-family rule), when the
- * system has any: pages draw on this computer's GPU.
+ * system has any: pages draw on this computer's GPU. With `gpuName`, the name of its adapter in
+ * Windows, a Windows profile has the class of that very card, as stock Firefox shows it here:
+ * checkers compare the name with what the card draws.
  */
-export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?: string): Record<string, JsonValue> {
+export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?: string, gpuName?: string): Record<string, JsonValue> {
   const pattern = gpuVendor ? GPU_VENDOR_CARDS[gpuVendor] : undefined;
   const family = pattern
     ? graphicsIdentities[platformOs].filter((option) => pattern.test(`${option.keys["webGl:vendor"]} ${option.keys["webGl:renderer"]}`))
     : [];
+  const own = platformOs === "windows" && gpuName ? firefoxCardName(gpuName) : undefined;
+  if (own) {
+    const listed = NO_ROW[own] ?? own;
+    const row = family.find((option) => String(option.keys["webGl:renderer"]).includes(`, ${listed} Direct3D11 vs_5_0 `));
+    if (row) return renamedCard(row.keys, listed, own);
+  }
   return pickGraphics(family.length ? family : graphicsIdentities[platformOs], seed);
 }
 
@@ -150,12 +198,18 @@ const MAX_UNIFORM_BLOCK_SIZE = "35376";
  * - makes WebGL1 on the same OpenGL profile as WebGL2, so both show the same line and point sizes.
  * - caps the uniform block size at 64 KiB.
  * - ends every card's name in ", or similar" (SanitizeRenderer.cpp).
+ * - names a Radeon without a model number "Radeon R9 200 Series" on Windows (firefoxCardName).
  * The same rules as in the engine's own launcher (aliasmode-firefox typescript/src/webgl.ts).
  */
 function currentWebGl(config: Record<string, JsonValue>, os: PersonaOs): void {
   const renderer = config["webGl:renderer"];
   if (typeof renderer === "string" && renderer && !renderer.endsWith(SIMILAR)) {
     config["webGl:renderer"] = renderer.replace(/\/PCIe?\/SSE2$/, "") + SIMILAR;
+  }
+  if (os === "windows") {
+    for (const key of ["webGl:renderer", "webGl:parameters", "webGl2:parameters"]) {
+      if (config[key] !== undefined) config[key] = renamedCard(config[key]!, RADEON_OLD, RADEON);
+    }
   }
   const added = os === "macos" ? [] : ["EXT_depth_clamp", "EXT_polygon_offset_clamp", "EXT_clip_control", "EXT_texture_mirror_clamp_to_edge"];
   for (const [context, own] of [["webGl", []], ["webGl2", ["EXT_texture_norm16"]]] as const) {
@@ -200,7 +254,8 @@ function replacedGraphics(
 /** The graphics card a launch of this profile shows, when the profile stores one (firefoxLaunchConfig). */
 export function firefoxGraphicsRenderer(profile: Profile, intelMac?: { vendor?: MacGraphicsVendor }): JsonValue | undefined {
   const config = profile.firefox?.config ?? {};
-  return (replacedGraphics(profile, config, intelMac) ?? config)["webGl:renderer"];
+  const renderer = (replacedGraphics(profile, config, intelMac) ?? config)["webGl:renderer"];
+  return renderer !== undefined && firefoxPersonaOs(profile, config) === "windows" ? renamedCard(renderer, RADEON_OLD, RADEON) : renderer;
 }
 
 function isIntelMacGraphics(config: Record<string, JsonValue>, vendor?: MacGraphicsVendor): boolean {
@@ -234,7 +289,8 @@ const FIREFOX_UA_MAJOR_VERSION = "159";
  * Generate an OS-matched identity once, for durable profile storage. With a seed the
  * identity also has its own graphics card, so the profile shows the same hardware on
  * every computer instead of the graphics card of the computer that opens it. The card is
- * of `gpuVendor`, this computer's GPU vendor, where the system has one (graphicsIdentity).
+ * of `gpuVendor`, this computer's GPU vendor, where the system has one, and of the class of
+ * `gpuName`, its adapter in Windows (graphicsIdentity).
  */
 export function createFirefoxProfileConfig(
   screenWidth: number,
@@ -242,6 +298,7 @@ export function createFirefoxProfileConfig(
   platformOs: PersonaOs = "windows",
   seed?: number,
   gpuVendor?: string,
+  gpuName?: string,
 ): FirefoxProfileConfig {
   // The chosen size is the screen. The profile's own window opens on it (launchWindow).
   const window = launchWindow({ fingerprintSeed: seed ?? 0, screenWidth, screenHeight }, platformOs);
@@ -267,7 +324,7 @@ export function createFirefoxProfileConfig(
     config.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
   if (seed !== undefined) {
-    Object.assign(config, graphicsIdentity(platformOs, seed, gpuVendor));
+    Object.assign(config, graphicsIdentity(platformOs, seed, gpuVendor, gpuName));
     // The same count a launch would pick for this card (firefoxLaunchConfig).
     fitThreads(config, platformOs, false, (key) => seedFraction(deterministicSeed(`${seed}:${key}`)));
   }
