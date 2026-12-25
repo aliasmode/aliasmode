@@ -68,7 +68,7 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "look,probe,math,names,macnames,fonts,fonts3,fonts4,popup,gpu,txt,ink", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
+        env: { PROBES: "voices,look,probe,math,names,macnames,fonts,fonts3,fonts4,popup,gpu,txt,ink", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
           who4=; [ "$RUNNER_OS" = Linux ] && who4=linux
