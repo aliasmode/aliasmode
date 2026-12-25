@@ -1,0 +1,82 @@
+name: ff-start
+on:
+  push:
+    branches: [tmp/ff-start]
+permissions: { contents: read, actions: read }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51693187732" }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, runner: windows-latest, build: windows-x86_64 }
+          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
+          - { os: macos-26, runner: macos-26-intel, build: macos-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.os != 'windows11'
+        uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - if: matrix.os == 'windows11'
+        shell: pwsh
+        run: |
+          curl.exe -fsSL -o "$env:RUNNER_TEMP\bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.2.21/bun-windows-x64-baseline.zip
+          tar.exe -xf "$env:RUNNER_TEMP\bun.zip" -C "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\bun-windows-x64-baseline" >> $env:GITHUB_PATH
+      - run: bun install --frozen-lockfile
+      - name: Browsers
+        shell: bash
+        run: |
+          set -e; T=${RUNNER_TEMP//\\//}; V=$FIREFOX_VERSION; B=https://ftp.mozilla.org/pub/firefox/releases/$V
+          gh run download "$FIREFOX_RUN" -R aliasmode/aliasmode-firefox -n "AliasModeBuilds-${{ matrix.build }}" -D "$T/ffb"
+          zip=$(ls "$T"/ffb/*.zip | head -1); mkdir -p "$T/ffx" "$T/stock"
+          case "$RUNNER_OS" in
+            Windows) 7z x "$zip" "-o$T/ffx" -y | tail -1; ours=$(find "$T/ffx" -name aliasmode.exe | head -1)
+              curl -fsSL -o "$T/ff.exe" "$B/win64/en-US/Firefox%20Setup%20$V.exe"; 7z x "$T/ff.exe" "-o$T/stock" -y | tail -1; rm -f "$T/stock/core/updater.exe"; stock=$T/stock/core/firefox.exe;;
+            macOS) ditto -x -k "$zip" "$T/ffx"; ours=$(find "$T/ffx" -path '*Contents/MacOS/aliasmode' | head -1)
+              curl -fsSL -o "$T/ff.dmg" "$B/mac/en-US/Firefox%20$V.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1
+              cp -R "$T/ffmnt/Firefox.app" "$T/stock/"; hdiutil detach "$T/ffmnt"; stock=$T/stock/Firefox.app/Contents/MacOS/firefox;;
+            Linux) sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; sudo apt-get install -y -q xvfb libgtk-3-0t64 libasound2t64 | tail -1
+              unzip -q "$zip" -d "$T/ffx"; ours=$(find "$T/ffx" -maxdepth 3 -name aliasmode -type f | head -1); chmod +x "$ours"
+              curl -fsSL -o "$T/ff.tar.xz" "$B/linux-x86_64/en-US/firefox-$V.tar.xz"; tar -xJf "$T/ff.tar.xz" -C "$T/stock"; stock=$T/stock/firefox/firefox;;
+          esac
+          test -f "$ours"; test -f "$stock"; echo "OURS=$ours" >> "$GITHUB_ENV"; echo "STOCK=$stock" >> "$GITHUB_ENV"
+      - name: The font packs of the next release
+        shell: bash
+        run: |
+          set -e; T=${RUNNER_TEMP//\\//}
+          gh run download 51689472368 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs"
+          for p in windows=c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92 macos=b46b29e87940d60b9b1edce10579095cb70b28f2e29701e044cc50f2599bed0d; do
+            sum=${p#*=}; d="$T/fflook-runtimes/firefox-fonts/${p%=*}-${sum:0:16}"; mkdir -p "$d/fonts"
+            if [ "$RUNNER_OS" = Windows ]; then 7z x "$T/packs/aliasmode-fonts-${p%=*}-3.zip" "-o$d/fonts" -y | tail -1; else unzip -q "$T/packs/aliasmode-fonts-${p%=*}-3.zip" -d "$d/fonts"; fi
+            printf %s "$sum" > "$d/pack.sha256"; ls "$d/fonts" | wc -l
+          done; rm -rf "$T/packs"
+      - name: Start again and again
+        shell: bash
+        env: { PROBES: voices, LATE: "200000" }
+        timeout-minutes: 32
+        run: |
+          mkdir -p look; O=${{ matrix.os }}; tl() { tail -c 4000 "$1"; }
+          for i in 1 2 3; do for who in windows macos; do
+            log=look/$O-$i-$who.log; s=$(date +%s); T0=$s bun scripts/fflook/fflook.ts "look/$O-$i-$who.json" "$OURS" $who > "$log" 2>&1 & p=$!
+            n=0; while kill -0 $p 2>/dev/null; do sleep 1; n=$((n+1))
+              if [ "$RUNNER_OS" = macOS ] && { [ $n = 40 ] || [ $n = 90 ] || [ $n = 150 ]; }; then
+                ps -Ao pid,ppid,pcpu,rss,etime,command | grep -v grep | grep -E "aliasmode|node |bun |plugin-container" | cut -c1-260 > "look/$O-$i-$who-$n.ps"
+                sysctl -n vm.loadavg >> "look/$O-$i-$who-$n.ps"; ps -Ao pcpu,etime,command -r | head -12 | cut -c1-160 >> "look/$O-$i-$who-$n.ps"
+                for q in $(pgrep -f "Contents/MacOS/aliasmode" | head -2); do sample $q 2 -file "look/$O-$i-$who-$n-$q.sample" > /dev/null 2>&1; done
+              fi
+            done
+            echo "$O $i $who: $(( $(date +%s) - s )) s, $(wc -c < "look/$O-$i-$who.json") bytes"; grep -a "^launcher\|^+" "$log" | cut -c1-200
+          done; done
+      - if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal look "ffstart-${{ matrix.os }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "ffstart-${{ matrix.os }}", path: "ffstart-${{ matrix.os }}.enc" }

@@ -70,7 +70,7 @@ function launcher(store: ProfileStore, spec: Spec, dataRoot: string, autofill?: 
     ...(spec.firefox ? { firefoxBinaryPath: spec.firefox.path, expectedFirefoxBinarySha256: spec.firefox.sha256 } : {}),
     baseArgs: spec.baseArgs, chromiumSandboxBlocked: () => false, ensureSearchProvider: ensureDuckDuckGoDefault,
     softwareRendering: (kind, executable, os) => drawsInSoftware(spec, kind, executable, os),
-    gracefulStopMs: 1000, teardownTimeoutMs: 1500, log: (line: string) => { if (/rejected|fail/i.test(line)) process.stderr.write(`launcher: ${line}\n`); },
+    gracefulStopMs: 1000, teardownTimeoutMs: 1500, log: (line: string) => { process.stderr.write(`launcher ${process.env.T0 ? (Date.now() / 1000 - Number(process.env.T0)).toFixed(1) : ""}: ${line}\n`); },
   });
 }
 

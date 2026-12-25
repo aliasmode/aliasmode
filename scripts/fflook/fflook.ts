@@ -24,5 +24,5 @@ if (stock) {
   writeFileSync(join(dir, "spec.json"), JSON.stringify(spec));
   child = spawn(process.execPath, [new URL("../engine-audit/audit.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), "open", join(dir, "spec.json"), dir, url], { stdio: "inherit", env: process.env });
 }
-const late = setTimeout(() => { console.log(who, "no answer"); done(); }, 300_000); await finished; clearTimeout(late);
+const late = setTimeout(() => { console.log(who, "no answer"); done(); }, Number(process.env.LATE || 300_000)); await finished; clearTimeout(late);
 writeFileSync(out, JSON.stringify(results)); if (!stock) { writeFileSync(`${pidFile}.stop`, ""); await new Promise((r) => setTimeout(r, 4000)); } child.kill("SIGKILL"); process.exit(0);
