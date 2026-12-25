@@ -1,7 +1,7 @@
 name: fpro
 on: { push: { branches: [tmp/fpro] } }
 permissions: { contents: read }
-env: { TAG: gates-candidate-chromium-160-26 }
+env: { TAG: gates-candidate-chromium-160-27 }
 jobs:
   win:
     runs-on: windows-latest
