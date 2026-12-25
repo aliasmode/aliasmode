@@ -1,7 +1,7 @@
 name: ff163look
 on:
   push:
-    branches: [tmp/ff163-look]
+    branches: [tmp/ff163-look-linux]
 permissions: { contents: read, actions: read }
 env: { FIREFOX_VERSION: 163.0b7, FIREFOX_RUN: "51844095743" }
 jobs:
@@ -10,9 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows, runner: windows-latest, build: windows-x86_64 }
-          - { os: macos, runner: macos-15, build: macos-arm64 }
-          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
+          - { os: linux, runner: ubuntu-latest, build: linux-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
