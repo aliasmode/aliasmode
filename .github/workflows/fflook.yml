@@ -3,7 +3,7 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51693187732" }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51731154148" }
 jobs:
   look:
     strategy:
@@ -17,7 +17,7 @@ jobs:
           - { os: macos-26, runner: macos-26-intel, build: macos-x86_64 }
           - { os: windows11, runner: windows-11-arm, build: windows-x86_64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
       GH_TOKEN: ${{ github.token }}
@@ -56,8 +56,8 @@ jobs:
         shell: bash
         run: |
           set -e; T=${RUNNER_TEMP//\\//}
-          gh run download 51689472368 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs"
-          for p in windows=c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92 macos=b46b29e87940d60b9b1edce10579095cb70b28f2e29701e044cc50f2599bed0d; do
+          gh run download 51726888789 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs"
+          for p in windows=c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92 macos=62d4dda0f5558c722d9350e07185af8b507523a98b092f290b642fb782f04b6f; do
             sum=${p#*=}; d="$T/fflook-runtimes/firefox-fonts/${p%=*}-${sum:0:16}"; mkdir -p "$d/fonts"
             if [ "$RUNNER_OS" = Windows ]; then 7z x "$T/packs/aliasmode-fonts-${p%=*}-3.zip" "-o$d/fonts" -y | tail -1; else unzip -q "$T/packs/aliasmode-fonts-${p%=*}-3.zip" -d "$d/fonts"; fi
             printf %s "$sum" > "$d/pack.sha256"; ls "$d/fonts" | wc -l
@@ -72,7 +72,7 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "voices,styles,popup", LATE: "150000", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
+        env: { PROBES: "voices,look,probe,math,names,macnames,fonts,fonts3,fonts4,styles,popup,txt,ink,relaxed,nan2", LATE: "280000", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
           who4=; [ "$RUNNER_OS" = Linux ] && who4=linux
@@ -81,8 +81,10 @@ jobs:
             exe=$OURS; [ $who = stock ] && exe=$STOCK
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
             tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
+            [ $who = stock ] && continue; n="look/${{ matrix.os }}-$who-used"
+            PROBES=caps,caps2,play WAITPLUGINS=1 "${x[@]}" bun scripts/fflook/fflook.ts "$n.json" "$exe" $who > "$n.log" 2>&1 || echo "$who used: $?"; tail -c 300 "$n.log" | cut -c1-200
           done
-        timeout-minutes: 30
+        timeout-minutes: 48
       - name: Chrome
         if: always() && matrix.os != 'linux' && matrix.os != 'macos'
         shell: bash
