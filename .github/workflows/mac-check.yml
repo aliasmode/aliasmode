@@ -1,7 +1,7 @@
 name: mac check
 on: { push: { branches: [tmp/mac-check] } }
 permissions: { contents: read, actions: read }
-env: { TAG: gates-candidate-chromium-160-mac-2, V: 160.0.8195.83, CR: e679d24 }
+env: { TAG: gates-candidate-chromium-160-mac-4, V: 160.0.8195.83, CR: cc271aa91a4ddbf7f95a4b1bf16f05578ea7da6a }
 jobs:
   mac:
     runs-on: macos-15
@@ -32,12 +32,17 @@ jobs:
       - shell: bash
         run: |
           set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; T=$RUNNER_TEMP; O=$T/out; Q="$T/venv/bin/python scripts/osp/texq.py"
-          GPU=1 $Q "$CFT" cft83 > "$O/cft83.txt" 2>&1
-          $Q "$E" ours-nonoise --fingerprint-noise=2,webgl=0,curves=0,gradients=0 > "$O/ours-nonoise.txt" 2>&1
+          $Q "$CFT" cft83 > "$O/cft83.txt" 2>&1
+          $Q "$E" ours > "$O/ours.txt" 2>&1
+          $Q "$E" ours-macos --fingerprint=42 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0 > "$O/ours-macos.txt" 2>&1
           $Q "$E" ours-windows --fingerprint=42 --fingerprint-platform=windows > "$O/ours-windows.txt" 2>&1
-          DEBUG=pw:browser MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 NOLOG=1 $Q "$E" ours-debug --disable-gpu-sandbox --enable-angle-features=enableStderrLogging > "$O/ours-debug.txt" 2>&1
-          DEBUG=pw:browser NOLOG=1 $Q "$E" ours-log --disable-gpu-sandbox --v=1 > "$O/ours-log.txt" 2>&1
-          DEBUG=pw:browser MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 NOLOG=1 $Q "$CFT" cft-debug --disable-gpu-sandbox > "$O/cft-debug.txt" 2>&1
+          git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" && git -C "$T/cr" checkout -q "$CR"
+          M="$T/venv/bin/python scripts/osp/macq.py $T/cr/tests"
+          $M "$ST" stock media,webgl > "$O/m-stock.txt" 2>&1
+          $M "$CFT" cft media,webgl > "$O/m-cft.txt" 2>&1
+          $M "$E" macos42 media,webgl --fingerprint=42 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0 > "$O/m-macos42.txt" 2>&1
+          $M "$E" windows42 media,webgl --fingerprint=42 --fingerprint-platform=windows > "$O/m-windows42.txt" 2>&1
+          $M "$E" linux42 media,webgl --fingerprint=42 --fingerprint-platform=linux > "$O/m-linux42.txt" 2>&1
           wc -c "$O"/*; bun scripts/gates/lab.mjs seal "$O" "$T/check.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "check", path: "${{ runner.temp }}/check.enc" }

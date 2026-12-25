@@ -16,7 +16,11 @@ MEDIA = """async () => {
   out.before = await list();
   for (const [k, c] of [['audio', {audio: true}], ['video', {video: true}]])
     try { const s = await navigator.mediaDevices.getUserMedia(c); out[k] = s.getTracks().map((t) => t.label); s.getTracks().forEach((t) => t.stop()); } catch (e) { out[k] = String(e); }
-  out.after = await list(); return out; }"""
+  out.after = await list(); out.each = {};
+  for (const d of await navigator.mediaDevices.enumerateDevices()) {
+    if (d.kind === 'audiooutput') continue; const k = d.kind === 'audioinput' ? 'audio' : 'video', n = k + ' ' + d.label + (d.deviceId === 'default' ? ' (default)' : '');
+    for (let i = 0; i < 2; i++) { const t0 = performance.now(); let r; try { const s = await navigator.mediaDevices.getUserMedia({[k]: {deviceId: {exact: d.deviceId}}}); r = s.getTracks().map((t) => t.label + (t.getSettings().deviceId === d.deviceId ? ' same id' : ' OTHER ID')).join(); s.getTracks().forEach((t) => t.stop()); } catch (e) { r = String(e); } out.each[n + ' #' + i] = r + ' ' + Math.round(performance.now() - t0) + ' ms'; } }
+  return out; }"""
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=exe, headless="headed" not in what, args=["--use-mock-keychain", "--use-fake-ui-for-media-stream", "--ignore-gpu-blocklist", *flags], ignore_default_args=["--mute-audio", "--hide-scrollbars"])
     page = browser.new_page(no_viewport=True); page.goto(f"http://127.0.0.1:{server.server_port}/")
