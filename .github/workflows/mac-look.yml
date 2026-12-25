@@ -1,14 +1,14 @@
 name: system values test
 on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read, actions: read }
-env: { TAG: gates-candidate-chromium-160-mac-1, V: 160.0.8195.83, CR: "3b4ffd6" }
+env: { TAG: gates-candidate-chromium-160-mac-2, V: 160.0.8195.83, CR: "e679d24a268e31cc0c3509250e72a67319a4d6a0" }
 jobs:
   tests:
-    if: false
+    if: true
     strategy:
       fail-fast: false
       matrix:
-        os: [ { runner: macos-26, arch: arm64 } ]
+        os: [ { runner: macos-15, arch: arm64 } ]
         part:
           - { n: profile, f: "test_profile.py test_contexts.py test_determinism.py" }
           - { n: values, f: "test_webrtc_address.py test_window_badge.py test_media_devices.py test_readback.py test_host_mode.py test_text_widths.py test_last_modified.py test_webgl_geometry.py test_claims_hold.py test_gpu_catalogue.py" }
@@ -37,7 +37,7 @@ jobs:
         with: { name: "tests-${{ matrix.part.n }}-${{ matrix.os.arch }}", path: "${{ runner.temp }}/tests.enc" }
   look:
     if: false
-    strategy: { fail-fast: false, matrix: { os: [ { runner: macos-26, arch: arm64 } ] } }
+    strategy: { fail-fast: false, matrix: { os: [ { runner: macos-15, arch: arm64 } ] } }
     runs-on: ${{ matrix.os.runner }}
     timeout-minutes: 60
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
@@ -64,13 +64,13 @@ jobs:
           one() { # name exe probe flags
             local n=$1 e=$2 q=$3; shift 3; PROBE=./$q.js node scripts/osp/p.mjs "$e" --use-mock-keychain "$@" > "$O/$n-$q.json" 2> "$O/$n-$q.err" & p=$!
             for i in $(seq 150); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; echo "$n $q $(wc -c < "$O/$n-$q.json") $(tail -c 100 "$O/$n-$q.err" | tr '\n' ' ')"; pkill -9 -f "$(dirname "$e")" 2>/dev/null; sleep 1; }
-          for q in voices first uicjk probe names mactest macnames math fonts3 fonts4 emoji3 ink macink; do one stock "$ST" $q; one mac "$E" $q $M; one win "$E" $q $W; done
+          for q in voices first uicjk probe names mactest macnames math nan2 styles fonts3 fonts4 emoji3 ink macink; do one stock "$ST" $q; one mac "$E" $q $M; one win "$E" $q $W; done
           for n in mac win; do f=$M; [ $n = win ] && f=$W; node scripts/osp/wf-first.mjs "$E" 4 $f > "$O/$n-window.txt" 2>&1; done; node scripts/osp/wf-first.mjs "$ST" 4 > "$O/stock-window.txt" 2>&1; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head > "$O/crashes.txt"
           bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/look.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "look-${{ matrix.os.arch }}", path: "${{ runner.temp }}/look.enc" }
   voicelang:
-    if: true
+    if: false
     strategy: { fail-fast: false, matrix: { os: [ macos-26-intel ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
