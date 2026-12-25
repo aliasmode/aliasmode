@@ -4,7 +4,7 @@ permissions: { contents: read, actions: read }
 env: { TAG: gates-candidate-chromium-160-mac-4, V: 160.0.8195.83, CR: 0231fbbcf231ea991ae7ff356193c651bc51203d }
 jobs:
   mac:
-    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
@@ -35,11 +35,7 @@ jobs:
           git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" && git -C "$T/cr" checkout -q "$CR"
           M="$T/venv/bin/python scripts/osp/macq.py $T/cr/tests"
           export PYTHONPATH="$T/cr/python"; python3 -c 'print(1)' > /dev/null
-          (cd "$T/cr/tests" && "$T/venv/bin/python" -m pytest -q --tb=short -rf -p no:cacheprovider --modes=bare test_claims_hold.py "--binary=$E") > "$O/claims.txt" 2>&1
-          (cd "$T/cr/tests" && CHROME_BIN="$ST" "$T/venv/bin/python" -m pytest -q --tb=short -rf -p no:cacheprovider --modes=bare test_claimed_system.py -k "nan or shader or vector" "--binary=$E") > "$O/system.txt" 2>&1
-          "$T/venv/bin/python" scripts/osp/badge.py "$T/cr/tests" "$E" 4 > "$O/badge.txt" 2>&1
-          for s in 1 2; do for w in stock mac; do F=; X=$ST; [ $w = mac ] && F="--fingerprint=42 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0" && X=$E
-            PROBE=./uicjk.js node scripts/osp/p.mjs "$X" --use-mock-keychain --force-device-scale-factor=$s $F > "$O/uicjk-$w-$s.json" 2> "$O/uicjk-$w-$s.err" & p=$!; for i in $(seq 90); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; pkill -9 -f osp- ; done; done
+          "$T/venv/bin/python" scripts/osp/dec.py "$T/cr/tests" "$ST" "$E" "$O/dec.json" > "$O/dec.txt" 2>&1
           wc -c "$O"/*; bun scripts/gates/lab.mjs seal "$O" "$T/check.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "check-${{ matrix.os }}", path: "${{ runner.temp }}/check.enc" }
