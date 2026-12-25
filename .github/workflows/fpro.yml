@@ -1,11 +1,12 @@
 name: fpro
 on: { push: { branches: [tmp/fpro] } }
 permissions: { contents: read }
-env: { TAG: gates-candidate-chromium-160-27 }
+env: { TAG: gates-candidate-chromium-160-28 }
 jobs:
   win:
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { seeds: ["4242 777 31337", "101 202 303", "404 505 606"] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,8 +25,10 @@ jobs:
           P="--fingerprint=4242 --fingerprint-platform=windows"; H="--fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"; OFF="2,curves=0,gradients=0,webgl=0,fonts=0,emoji=0,text=0"
           r() { n=$1; w=$2; shift 2; timeout 120 node fpro/hands.mjs "$O/$w-$n.json" $w "$@" 2>&1 | tail -1; }
           only() { o=2; for k in curves gradients webgl fonts emoji text; do case " $* " in *" $k "*) ;; *) o=$o,$k=0;; esac; done; echo --fingerprint-noise=$o; }
-          P1="--fingerprint=777 --fingerprint-platform=windows"; P2="--fingerprint=31337 --fingerprint-platform=windows"; D2="--fingerprint-noise=2,fonts=0,webgl=0"; TG="--text-gamma=1.95 --text-contrast=0.62"
-          lane1() { r host-2d op "$E" $P $H $D2; r host-2d-b op "$E" $P1 $H $D2; r host-2d-c op "$E" $P2 $H $D2; r host-2d-tg op "$E" $P $H $D2 $TG; r stock op "$ST"; }
-          lane2() { r host-2d fp "$E" $P $H $D2; r host-2d-b fp "$E" $P1 $H $D2; r host-2d-c fp "$E" $P2 $H $D2; r host-2d-tg fp "$E" $P $H $D2 $TG; r stock fp "$ST"; }
-          lane3() { r claim-2d fp "$E" $P $D2; r claim-2d op "$E" $P $D2; r host-2d-tg-b op "$E" $P1 $H $D2 $TG; r host-2d-tg-b fp "$E" $P1 $H $D2 $TG; r stock2 op "$ST"; }
-          lane1 > l1.txt & lane2 > l2.txt & lane3 > l3.txt & wait; cat l1.txt l2.txt l3.txt; true
+          D2="--fingerprint-noise=2,fonts=0,webgl=0"; TG="--text-gamma=1.95 --text-contrast=0.62"; C="--fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2"; s1=$(echo "${{ matrix.seeds }}" | cut -d" " -f1)
+          seed() { echo "--fingerprint=$1 --fingerprint-platform=windows $C"; }
+          lane1() { for s in ${{ matrix.seeds }}; do r host-$s op "$E" $(seed $s) $H $D2; done; r stock op "$ST"; }
+          lane2() { for s in ${{ matrix.seeds }}; do r host-$s fp "$E" $(seed $s) $H $D2; done; r stock fp "$ST"; }
+          lane3() { r claim-$s1 op "$E" $(seed $s1) $D2; r claim-$s1 fp "$E" $(seed $s1) $D2; r tg-$s1 op "$E" $(seed $s1) $H $D2 $TG; r tg-$s1 fp "$E" $(seed $s1) $H $D2 $TG; }
+          lane1 > l1.txt & lane2 > l2.txt & lane3 > l3.txt & wait; cat l1.txt l2.txt l3.txt
+          for v in stock host-$s1 claim-$s1 tg-$s1; do python fpro/rawdump.py "$O/fp-$v.json" $v; done; true
