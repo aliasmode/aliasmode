@@ -98,7 +98,7 @@ jobs:
           fi
           chrome_channel=${chrome_channel:-stable}; firefox_version=${firefox_version:-159.0.1}
           [[ $chrome_channel =~ ^(stable|beta|https://dl\.google\.com/release2/chrome/[A-Za-z0-9_./-]+(_chrome_installer_uncompressed\.exe|\.crx3))$ ]] || { echo "chrome_channel must be stable, beta or, on dl.google.com, a Windows installer or a macOS update (.crx3)" >&2; exit 1; }
-          [[ $chrome_major =~ ^[0-9]*$ && $firefox_version =~ ^[0-9]+\.[0-9.]+$ ]] || { echo "bad chrome_major or firefox_version" >&2; exit 1; }
+          [[ $chrome_major =~ ^[0-9]*$ && $firefox_version =~ ^[0-9]+\.[0-9.]+(b[0-9]+)?$ ]] || { echo "bad chrome_major or firefox_version" >&2; exit 1; }
           matrix=$(jq -cn --arg os "${os:-windows,macos,macos-intel}" '{windows: "windows-latest", macos: "macos-15", "macos-26": "macos-26", "macos-intel": "macos-15-intel"} as $r
             | [$os | split(",")[] | select($r[.]) | {os: ., runner: $r[.]}]')
           case ",$only," in *,c,*) parallel=1;; *) parallel=3;; esac
