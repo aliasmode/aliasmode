@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/nan] } }
 permissions: { contents: read }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { os: [ macos-15, macos-26, macos-15-intel ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-15 ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
@@ -16,8 +16,8 @@ jobs:
       - shell: bash
         run: |
           set +e; O=$RUNNER_TEMP/out; mkdir "$O"; ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; "$ST" --version | tee "$O/version.txt"; uname -m
-          PROBE=./nan2.js node scripts/osp/p.mjs "$ST" --use-mock-keychain > "$O/nan.json" 2> "$O/nan.err" & p=$!
-          for i in $(seq 120); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O"/*
+          PROBE=./relaxed.js node scripts/osp/p.mjs "$ST" --use-mock-keychain > "$O/nan.json" 2> "$O/nan.err" & p=$!
+          for i in $(seq 120); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O"/*; echo "RESULT $(tr -d '\n' < "$O/nan.json")"
           bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/nan.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "nan-${{ matrix.os }}", path: "${{ runner.temp }}/nan.enc" }
