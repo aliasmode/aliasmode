@@ -3,7 +3,7 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51731154148" }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51759125557" }
 jobs:
   look:
     strategy:
@@ -56,8 +56,8 @@ jobs:
         shell: bash
         run: |
           set -e; T=${RUNNER_TEMP//\\//}
-          gh run download 51726888789 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs"
-          for p in windows=c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92 macos=62d4dda0f5558c722d9350e07185af8b507523a98b092f290b642fb782f04b6f; do
+          gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs"
+          for p in windows=c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92 macos=fb06b1a39db14f09c94ffd04f3fc4dc4173b516e21433ad2cc3aedb8a72680e4; do
             sum=${p#*=}; d="$T/fflook-runtimes/firefox-fonts/${p%=*}-${sum:0:16}"; mkdir -p "$d/fonts"
             if [ "$RUNNER_OS" = Windows ]; then 7z x "$T/packs/aliasmode-fonts-${p%=*}-3.zip" "-o$d/fonts" -y | tail -1; else unzip -q "$T/packs/aliasmode-fonts-${p%=*}-3.zip" -d "$d/fonts"; fi
             printf %s "$sum" > "$d/pack.sha256"; ls "$d/fonts" | wc -l
