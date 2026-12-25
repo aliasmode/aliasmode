@@ -435,22 +435,15 @@ test("Firefox supports Darwin arm64, Darwin x64 and Linux x64 personas without c
   }
 });
 
-test("an Intel Mac asks its GPU vendor once for macOS profiles and shows a card of that vendor", async () => {
+test("a macOS profile on an Intel Mac opens without a claimed graphics card", async () => {
   const f = fixture("darwin", "x64");
-  let asked = 0;
-  const launcher = new Launcher({ ...f.options, macGraphicsVendor: async () => { asked++; return "amd"; } });
-  await launcher.start(f.profile.id);
-  // The fixture's profile is a Windows one: no question, and the config is unchanged.
-  expect(asked).toBe(0);
-  expect(await launcher.stop(f.profile.id)).toBe(true);
   const mac = { ...f.profile.firefox!.config, "navigator.platform": "MacIntel", ...graphicsIdentity("macos", 1) };
   f.store.upsertProfile({ ...f.profile, firefox: { ...f.profile.firefox!, config: mac } });
   const profile = f.store.getProfile(f.profile.id)!;
-  await launcher.start(profile.id);
-  expect(asked).toBe(1);
-  expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, undefined, undefined, { vendor: "amd" }));
-  expect((f.config() as Record<string, unknown>)["webGl:vendor"]).toBe("ATI Technologies Inc.");
-  expect(await launcher.stop(profile.id)).toBe(true);
+  await f.launcher.start(profile.id);
+  expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, undefined, undefined, true, undefined, undefined, undefined, undefined, "macos"));
+  expect(f.config()).not.toHaveProperty(["webGl:vendor"]);
+  expect(await f.launcher.stop(profile.id)).toBe(true);
 });
 
 test("a Firefox window opens inside a display smaller than the profile's screen, and the saved screen stays", async () => {

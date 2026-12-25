@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { buildNewProfile, freshIdentity, withDefaultBrowser } from "./create.ts";
 import { chromiumGpuArgs, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
 import { createFirefoxProfileConfig, firefoxCardName, graphicsIdentity } from "./firefox-config.ts";
-import { detectHostGpu, hostGpu, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpu } from "./host-gpu.ts";
+import { detectHostGpu, hostGpu, intelMacGraphicsVendor, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpu } from "./host-gpu.ts";
 import { parseExport, serializeAdsTxt, serializeXlsxRows } from "./parse.ts";
 import { decodePortableProfile, encodePortableProfile } from "./portable-profile.ts";
 import { Launcher } from "./launcher.ts";
@@ -190,6 +190,17 @@ test("new AliasMode Chromium profiles store the host GPU; CloakBrowser and hosts
   expect(buildNewProfile({ engine: "firefox", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   const imported = withDefaultBrowser({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false), engine: undefined, extensions: ["abcdefghijklmnopabcdefghijklmnop"] }, "amd");
   if (imported.chromiumRuntime) expect(imported.identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
+});
+
+test("the Intel Mac GPU vendor comes from system_profiler, Intel first on a Mac with both", () => {
+  const report = (...cards: object[]) => JSON.stringify({ SPDisplaysDataType: cards });
+  expect(intelMacGraphicsVendor(report({ _name: "Intel Iris Plus Graphics", spdisplays_vendor: "sppci_vendor_intel" }))).toBe("intel");
+  expect(intelMacGraphicsVendor(report({ _name: "Radeon Pro 5500M", spdisplays_vendor: "sppci_vendor_amd" }))).toBe("amd");
+  expect(intelMacGraphicsVendor(report(
+    { _name: "AMD Radeon Pro 5500M", sppci_vendor: "AMD (0x1002)" }, { _name: "Intel UHD Graphics 630", sppci_vendor: "Intel" },
+  ))).toBe("intel");
+  expect(intelMacGraphicsVendor(report({ _name: "Display", sppci_model: "VMware SVGA II" }))).toBeUndefined();
+  expect(intelMacGraphicsVendor("not json")).toBeUndefined();
 });
 
 test("new Firefox profiles get a card of the host GPU vendor where their system has one", () => {
