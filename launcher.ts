@@ -2949,12 +2949,13 @@ export class Launcher {
       this.store.recordLaunch(launch);
       cancel.check();
       profile = this.requireUnchangedProfile(profileId, snapshot, "Firefox startup");
-      let startupStatus = await this.firefoxStatus(launch);
+      // A busy computer can keep a browser that just started from answering at once.
+      let startupStatus = await cancel.race(this.firefoxStatus(launch, this.cdpReadyTimeoutMs));
       const restoreDeadline = Date.now() + 3_000;
       while (restoreLastSession && !startupStatus.pageTargets.some((target) => canonicalUserPageUrl(target.url))
         && Date.now() < restoreDeadline) {
         await sleep(50);
-        startupStatus = await this.firefoxStatus(launch);
+        startupStatus = await cancel.race(this.firefoxStatus(launch, this.cdpReadyTimeoutMs));
       }
       let nativeSessionRestored = restoreLastSession && startupStatus.pageTargets.some((target) => canonicalUserPageUrl(target.url));
       // The capture comes before the tabs: it can then use the empty first window, and no extra
@@ -3028,13 +3029,13 @@ export class Launcher {
     }
   }
 
-  private async firefoxStatus(launch: LaunchInfo): Promise<{
+  private async firefoxStatus(launch: LaunchInfo, timeoutMs = 800): Promise<{
     generation: string; directory: string; executablePath: string;
     browserPid: number; pid: number; profileId: string;
     hasPages: boolean; pageTargets: Array<{ id: string; url: string }>;
   }> {
     if (!launch.firefoxOwner) throw new Error("Firefox owner is missing");
-    const status = await this.firefoxRuntime.call<any>(launch.firefoxOwner, "status", {}, { timeoutMs: 800 });
+    const status = await this.firefoxRuntime.call<any>(launch.firefoxOwner, "status", {}, { timeoutMs });
     if (status.generation !== launch.firefoxOwner.generation || status.profileId !== launch.profileId
       || status.directory !== launch.userDataDir || status.executablePath !== launch.binaryPath
       || !Number.isInteger(status.browserPid) || status.browserPid <= 0

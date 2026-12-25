@@ -806,6 +806,16 @@ test("Firefox target probes ignore replaced launch generations", async () => {
   expect(await f.launcher.stop(f.profile.id)).toBe(true);
 });
 
+test("Firefox opens on a busy computer that answers seconds after the start", async () => {
+  const f = fixture();
+  const call = f.options.firefoxRuntime!.call;
+  f.options.firefoxRuntime!.call = async (...args) => {
+    if (args[1] === "status" && (args[3]?.timeoutMs ?? 0) < 5_000) throw new FirefoxOwnerError("timeout", "Firefox owner operation timed out");
+    return call<any>(...args);
+  };
+  expect((await f.launcher.start(f.profile.id)).ws.startsWith("firefox://")).toBe(true);
+});
+
 test("Firefox rejects status from a different owner process", async () => {
   const f = fixture();
   const call = f.options.firefoxRuntime!.call;

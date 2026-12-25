@@ -492,7 +492,7 @@ const WINDOWS_11_FONTS = [
 ];
 
 /** Families of a stock macOS 15 that the engine's stock list lacks (read in stock Firefox on both kinds of Mac); the macOS font pack holds them. */
-const MACOS_15_FONTS = ["Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+const MACOS_15_FONTS = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
 
 /**
  * Families in the font files of macOS that macOS gives to no page, by name or by local() (stock Firefox, macOS 15): the
@@ -520,7 +520,7 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
     "Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner",
     "Segoe UI Variable Display", "Segoe UI Variable Small", ...WINDOWS_11_FONTS,
   ],
-  macos: ["PingFang MO", ...MACOS_15_FONTS],
+  macos: MACOS_15_FONTS,
 };
 
 /**
@@ -821,6 +821,8 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   if (os === "macos" && host === "windows") prefs["gfx.font_rendering.cleartype_params.cleartype_level"] = 0;
   // Windows and macOS have the tabs in the title bar; a Linux desktop can put a title bar of its own above them.
   if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
+  // Firefox plays protected video and encodes H.264 on Windows and macOS. On Linux both wait for a setting.
+  if (!linux && host === "linux") Object.assign(prefs, { "media.eme.enabled": true, "media.gmp.encoder.enabled": true });
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";

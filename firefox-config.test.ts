@@ -217,6 +217,7 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.sans-serif.zh-CN": "Microsoft YaHei, SimHei, Noto Sans CJK SC, Noto Sans SC",
     "font.name-list.sans-serif.x-devanagari": "Nirmala UI", "font.default.x-devanagari": "sans-serif", "font.name-list.serif.x-math": "Cambria Math, Times New Roman",
     "font.size.monospace.x-western": 13, "font.minimum-size.th": 10, "gfx.font_loader.delay": 0, "browser.tabs.inTitlebar": 1,
+    "media.eme.enabled": true, "media.gmp.encoder.enabled": true,
     // Windows 11's colours, for light pages and for dark ones.
     "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
     "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
@@ -225,6 +226,7 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   const windowsOnMac = firefoxStartupPrefs(windows, "darwin", "arm64");
   expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
   expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
+  for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "linux", "x64")]) expect(prefs).not.toHaveProperty(["media.eme.enabled"]);
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
   // Each of the 29 language groups gets its five lists, so none of this computer's own is left. One that names no font of a
   // stock computer is empty: Firefox draws it in the default font of the OS. No fantasy family has a font on Windows.
@@ -516,12 +518,12 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   // Every macOS profile shows the fonts of a stock macOS 15. With the font pack on another OS the names stay out
   // that macOS keeps from pages, the system font and legacy STIX fonts among them.
   const macStock = [...new Set(stocked(1, "MacIntel").firefox!.config.fonts as string[])];
-  const macos15 = ["Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+  const macos15 = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
   for (let seed = 1; seed <= 12; seed++) {
-    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, "PingFang MO", ...macos15]);
+    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, ...macos15]);
     const other = firefoxLaunchConfig(stocked(seed, "MacIntel"), undefined, "/data/runtimes/firefox-fonts/macos-2/fonts").fonts as string[];
     for (const font of [...core.MacIntel!, ...macos15, "Zapfino", "PT Sans", "Noto Sans Gothic"]) expect(other).toContain(font);
-    for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal", "PingFang MO"]) expect(other).not.toContain(font);
+    for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal"]) expect(other).not.toContain(font);
     expect(other.length).toBe(macStock.length - 54 + macos15.length);
   }
   // Every Windows profile shows the whole stock list, on Windows with the named styles of Sitka:
@@ -558,16 +560,12 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   expect(firefoxLaunchConfig(profile(5, { fonts: ["Arial", "Gabriola"] })).fonts).toEqual(["Arial", "Gabriola"]);
 });
 
-test("most Windows Firefox profiles list voices beyond the stock set, macOS profiles a stock set, each the same on every launch", () => {
+test("most Windows Firefox profiles list voices beyond the stock set, the same on every launch", () => {
   const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => onLinux(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
   const windows = lists("Win32");
   const share = windows.filter((list) => list.length > Math.min(...windows.map((other) => other.length))).length / windows.length;
   expect(share).toBeGreaterThan(0.5);
   expect(share).toBeLessThan(0.75);
-  // No downloaded MacinTalk voice: macOS 26 does not offer Bruce or Vicki.
-  for (const list of lists("MacIntel")) {
-    expect(list.some((voice) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri))).toBe(false);
-  }
   expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
 });
 
@@ -837,13 +835,11 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
   };
   expect(stock("26.6.2")).toHaveLength(53);
   expect(stock("26.6.2")).toContain("Samantha|en-US|urn:moz-tts:osx:com.apple.voice.super-compact.en-US.Samantha");
-  const downloaded = (voice: { voiceUri: string }) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri);
   const versions = new Set<string>();
   for (let seed = 1; seed <= 100; seed++) {
     const list = voices("en-US", seed);
-    // Without its downloaded extras, the list is one version's stock list in stock order, the same on every launch.
-    const base = { "en-US": list, "de-DE": voices("de-DE", seed) };
-    const [english, german] = (["en-US", "de-DE"] as const).map((locale) => base[locale].filter((voice) => !downloaded(voice)));
+    // The list is one version's stock list in stock order, the same on every launch.
+    const [english, german] = [list, voices("de-DE", seed)];
     const version = ["15.7.9", "14.8.9"].find((macos) => JSON.stringify(stock(macos)) === JSON.stringify(english!.map(entry)))
       ?? (english!.map(entry).sort().join() === [...stock("26.6.2")].sort().join() ? "26.6.2" : undefined);
     expect(version).toBeDefined();
@@ -851,32 +847,46 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
     if (version === "26.6.2") {
       expect(english!.map((voice) => voice.name)).toEqual(mac26["en-US"]);
       expect(german!.map((voice) => voice.name)).toEqual(mac26["de-DE"]);
-      // Other locales are assumed to follow the same rule: Thomas, then the other French voice.
-      expect(voices("fr-FR", seed).slice(0, 2).map((voice) => voice.name)).toEqual(["Thomas", "Amélie"]);
+      const first = (locale: string, count: number) => voices(locale, seed).slice(0, count).map((voice) => voice.name);
+      expect(first("fr-FR", 2)).toEqual(["Thomas", "Amélie"]);
+      // Stock Firefox 159.0.1 on macOS 26.7: the voices of the default's own locale come next, also for a language without a voice.
+      expect(first("et-EE", 6)).toEqual(["Samantha", "Fred", "Junior", "Kathy", "Ralph", "Daniel"]);
+      expect(first("zh-HK", 2)).toEqual(["Sinji", "Alice"]);
     } else {
       // Before macOS 26 the system language changes only the default.
       expect(german!.map(entry)).toEqual(english!.map(entry));
     }
     expect(voices("en-US", seed)).toEqual(list);
     expect(list.every((voice) => voice.isLocalService)).toBe(true);
-    // A downloaded voice joins its language.
-    for (const locale of ["en-US", "de-DE"] as const) {
-      base[locale].forEach((voice, at) => { if (downloaded(voice)) expect(base[locale][at - 1]!.lang).toBe("en-US"); });
-    }
     expect(defaults("en-US", seed)).toEqual(["Samantha en-US"]);
     expect(defaults("de-DE", seed)).toEqual(["Anna de-DE"]);
     expect(defaults("en-GB", seed)).toEqual(["Daniel en-GB"]);
+    expect(defaults("es-AR", seed)).toEqual([version === "26.6.2" ? "Mónica es-ES" : "Paulina es-MX"]);
     expect(defaults("en-US", seed, "Win32")).toEqual([]);
   }
   expect([...versions].sort()).toEqual(["14.8.9", "15.7.9", "26.6.2"]);
   for (const [locale, voice] of [
-    ["fr-CA", "Amélie fr-CA"], ["en-CA", "Samantha en-US"], ["es-AR", "Mónica es-ES"], ["de-AT", "Anna de-DE"],
+    ["fr-CA", "Amélie fr-CA"], ["en-CA", "Samantha en-US"], ["de-AT", "Anna de-DE"],
     ["zh-Hant-TW", "Meijia zh-TW"], ["ar-SA", "Majed ar-001"], ["ja-JP", "Kyoko ja-JP"],
   ] as const) {
     expect(defaults(locale, 1)).toEqual([voice]);
   }
-  // macOS has no Lithuanian voice, so it gives none for that language.
-  expect(defaults("lt-LT", 1)).toEqual([]);
+  // macOS has no Lithuanian voice, so it reads that language with Samantha.
+  expect(defaults("lt-LT", 1)).toEqual(["Samantha en-US"]);
+});
+
+test("a Windows profile on another computer lists the voices of its speech packs in the order of a real Windows", () => {
+  const names = (locale: string, seed: number) => (onLinux({ ...profile(seed, { "navigator.platform": "Win32" }), locale })
+    .voices as Array<{ name: string }>).map((voice) => voice.name.replace(/^Microsoft /, "").replace(/ - .*/, ""));
+  const lists = (locale: string) => Array.from({ length: 60 }, (_, seed) => names(locale, seed + 1));
+  // Stock Firefox 159.0.1 on Windows 11: the registry keys by name, the default voice and the first one swapped, then the Desktop voices.
+  expect(lists("en-US")).toContainEqual(["David", "Mark", "Zira", "David Desktop", "Zira Desktop"]);
+  expect(lists("en-US")).toContainEqual(["David", "Katja", "Stefan", "Hedda", "Mark", "Zira", "David Desktop", "Hedda Desktop", "Zira Desktop"]);
+  expect(lists("fr-FR")).toContainEqual(["Hortense", "Mark", "Zira", "David", "Julie", "Paul", "Hortense Desktop", "Zira Desktop", "David Desktop"]);
+  // The pack of the display language, or of the closest one.
+  for (const [locale, voice] of [["ru-RU", "Irina"], ["sv-SE", "Bengt"], ["es-CO", "Raul"], ["zh-MO", "Danny"], ["de-LU", "Hedda"], ["uk-UA", "David"], ["en-NZ", "David"]] as const) {
+    expect(new Set(lists(locale).map((list) => list[0]))).toEqual(new Set([voice]));
+  }
 });
 
 test("a Firefox launch carries the closed loopback ports of that launch and never stores them", () => {
