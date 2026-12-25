@@ -3,7 +3,7 @@ on:
   push:
     branches: [tmp/ff4-win]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51690006872" }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51693187732" }
 jobs:
   look:
     strategy:
@@ -14,6 +14,7 @@ jobs:
           - { os: linux, runner: ubuntu-latest, build: linux-x86_64 }
           - { os: macos, runner: macos-15, build: macos-arm64 }
           - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
+          - { os: macos-26, runner: macos-26-intel, build: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
