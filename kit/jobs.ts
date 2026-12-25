@@ -31,4 +31,4 @@ add("ff-op-seed0", FF!, "firefox", OP, firefox(11, (c) => { c["aliasmode:canvasS
 add("ff-op-stock", SF!, "firefox", OP);
 for (const s of [4242, 777]) add(`cr-fp-${s}`, CR!, "chromium", FP, { args: chromium(s) });
 add("ff-fp-a", FF!, "firefox", FP, firefox(11)); add("ff-fp-b", FF!, "firefox", FP, firefox(22));
-await Bun.write(out!, JSON.stringify(jobs)); for (const j of jobs) console.log(j.name.padEnd(14), j.note ?? (j.args.find((a: string) => a.startsWith("--fingerprint-noise")) ?? "stock")); process.exit(0);
+await Bun.write(out!, JSON.stringify(jobs)); for (const j of jobs) console.log(j.name.padEnd(14), j.note ?? (j.args?.length ? j.args.find((a: string) => a.startsWith("--fingerprint-noise")) ?? "no change of pictures" : "stock")); process.exit(0);

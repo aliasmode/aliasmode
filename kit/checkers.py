@@ -1,6 +1,6 @@
 """checkers.py <jobs.json> <out folder> [windows at a time] [name part]: opens a checker page in each browser as a person does. Nothing is attached: the page text comes by Ctrl+A and Ctrl+C at the end.
 Prints verdicts only. Text files and pictures hold IPs and visitor IDs: never print them."""
-import json, os, re, sys, tempfile, time, hashlib
+import json, os, re, subprocess, sys, tempfile, time, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import winapi as w
 jobs, out, many, part = json.load(open(sys.argv[1], encoding='utf-8')), sys.argv[2], int((sys.argv[3:] or ['3'])[0]), (sys.argv[4:] or [''])[0]
@@ -24,7 +24,8 @@ def start(j, place):
         line = f'"{j["exe"]}" --profile "{d}" --no-remote --new-instance "{j["site"]}"'
     else: line = ' '.join([f'"{j["exe"]}"', f'"--user-data-dir={d}"', '--no-first-run', '--no-default-browser-check'] + [f'"{a}"' for a in j['args']] + [f'"{j["site"]}"'])
     before = {x['hwnd'] for x in w.windows()}; env = dict(j.get('env') or {}, GOOGLE_API_KEY='no', GOOGLE_DEFAULT_CLIENT_ID='no', GOOGLE_DEFAULT_CLIENT_SECRET='no')
-    pid = w.start(line, env); h = None; t = time.time()
+    # Not winapi.start: Windows lets that call have at most 1,024 characters, and the app gives Chromium more.
+    pid = subprocess.Popen(line, env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid; h = None; t = time.time()
     while time.time() - t < 25 and not h:
         time.sleep(0.3); mine = w.tree(pid)
         c = [x for x in w.windows() if x['hwnd'] not in before and x['class'] in ('MozillaWindowClass', 'Chrome_WidgetWin_1') and x['rect'][2] > 300 and (x['pid'] in mine or os.path.normcase(x['exe'] or '') == os.path.normcase(j['exe']))]
