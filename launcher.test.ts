@@ -5531,8 +5531,8 @@ test("Chromium 155 keeps WebGL without a graphics card, sharp pages on scaled Wi
   expect(await launchArgs("darwin", "aliasmode")).not.toContain("--force-device-scale-factor=1");
   expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--force-device-scale-factor=1");
   // Each Chromium 155 profile draws its own canvas image. CloakBrowser varies it by itself.
-  // Text keeps its stock widths. On a Mac the emoji keep their stock drawing too.
-  const noise = { win32: "2,fonts=0", darwin: "2,fonts=0,emoji=0", linux: "2,fonts=0" };
+  // Text keeps its stock widths, and WebGL its stock pictures. On a Mac the emoji keep their stock drawing too.
+  const noise = { win32: "2,fonts=0,webgl=0", darwin: "2,fonts=0,emoji=0,webgl=0", linux: "2,fonts=0,webgl=0" };
   for (const host of ["win32", "darwin", "linux"] as const) {
     const args = await launchArgs(host, "aliasmode");
     expect(args).toContain(`--fingerprint-noise=${noise[host]}`);
@@ -6499,7 +6499,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   // A GPU, an unknown answer, or a persona of another OS: the launch is as before.
   for (const [host, os, software] of [["win32", "windows", false], ["win32", "windows", undefined], ["linux", "windows", true]] as const) {
     const other = await launch(host, os, software);
-    expect(other.args).toContain("--fingerprint-noise=2,fonts=0");
+    expect(other.args).toContain("--fingerprint-noise=2,fonts=0,webgl=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
     expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend");

@@ -71,9 +71,12 @@ const WINDOWS_BUILD = {
   webRtcIp: true,
   // --aliasmode-keep-alive keeps the browser running after its last window closes.
   keepAlive: true,
-  // Installed fonts keep their stock sizes, so text is as wide as in any other browser on the computer;
-  // only how text is drawn differs per profile (real-variation.ts on Windows, the engine on Linux).
-  noise: "2,fonts=0",
+  // Per profile: how text is drawn (real-variation.ts on Windows, the engine on Linux), and the curves and
+  // gradients of a canvas that the graphics card draws. Installed fonts keep their stock sizes, so text is as
+  // wide as in any other browser on the computer. WebGL and WebGPU draw as the computer's card does: every card
+  // of one kind draws the same picture, so a changed one marks a browser. Fingerprint Pro and OverpoweredJS
+  // name it an anti-detect browser for that alone.
+  noise: "2,fonts=0,webgl=0",
 };
 // The Mac build is ad-hoc signed by the linker only (not notarized). The app downloads it with
 // curl, which sets no quarantine mark, so Gatekeeper does not check it.
@@ -86,7 +89,7 @@ const MACOS_BUILD = {
   keepAlive: true,
   // As on the other systems, text keeps its stock widths. Emoji keep their stock drawing too: a stock Mac
   // draws them from pictures, the same on every Mac, so a change would show.
-  noise: "2,fonts=0,emoji=0",
+  noise: "2,fonts=0,emoji=0,webgl=0",
 };
 const MACOS_X64_BUILD = {
   ...MACOS_BUILD,
