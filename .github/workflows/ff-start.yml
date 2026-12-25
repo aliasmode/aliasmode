@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows, runner: windows-latest, build: windows-x86_64 }
+          - { os: macos, runner: macos-15, build: macos-arm64 }
           - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
           - { os: macos-26, runner: macos-26-intel, build: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
@@ -62,7 +62,7 @@ jobs:
         env: { PROBES: voices, LATE: "200000" }
         timeout-minutes: 32
         run: |
-          mkdir -p look; O=${{ matrix.os }}; tl() { tail -c 4000 "$1"; }
+          set +e; mkdir -p look; O=${{ matrix.os }}
           for i in 1 2 3; do for who in windows macos; do
             log=look/$O-$i-$who.log; s=$(date +%s); T0=$s bun scripts/fflook/fflook.ts "look/$O-$i-$who.json" "$OURS" $who > "$log" 2>&1 & p=$!
             n=0; while kill -0 $p 2>/dev/null; do sleep 1; n=$((n+1))
