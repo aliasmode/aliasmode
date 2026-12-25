@@ -1,0 +1,18 @@
+// node hands.mjs <out.json> <fp|op|url> <chrome> [flags...]: opens a page as a person does (address on the command line, nothing attached), and reads its text only at the end. WAIT ms (25000), PORT, PROXY
+import { spawn, spawnSync } from "node:child_process"; import { mkdtempSync, writeFileSync, rmSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os";
+const [out, what, exe, ...flags] = process.argv.slice(2); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const url = { fp: "https://demo.fingerprint.com/playground", op: "https://overpoweredjs.com/" }[what] || what, ready = { fp: /tampering_ml_score: \S+/, op: /Bot score\s*\n\s*\S+\s*\n\s*[0-9.]+/i }[what] || /[\s\S]/;
+const dir = process.env.UDD || mkdtempSync(join(tmpdir(), "hands-")), port = +(process.env.PORT || 30000 + Math.floor(Math.random() * 9000));
+const args = [`--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain", `--remote-debugging-port=${port}`, ...(process.platform === "linux" ? ["--no-sandbox", "--test-type"] : []), ...(process.env.PROXY ? [`--proxy-server=${process.env.PROXY}`] : []), ...flags, url];
+const p = spawn(exe, args, { stdio: "ignore", detached: process.platform !== "win32" }); await sleep(+(process.env.WAIT || 25000));
+let t; for (let i = 0; i < 40 && !t; i++) { try { t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === "page" && x.url.startsWith("http")); } catch {} if (!t) await sleep(500); }
+let text = "";
+if (t) { const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r)); let id = 0; const w = new Map(); ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) w.get(m.id)?.(m); };
+  const send = (method, params = {}) => new Promise((r) => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  for (let i = 0; i < 25; i++) { const r = await send("Runtime.evaluate", { expression: "document.body.innerText", returnByValue: true }); text = r.result?.result?.value || ""; if (ready.test(text)) break; await sleep(1000); } }
+writeFileSync(out, JSON.stringify({ flags, text })); const g = (k) => (text.match(new RegExp("^" + k + ": (.+)$", "m")) || [])[1]?.replace(/"/g, ""), one = (k) => (text.match(new RegExp("^" + k + "\\s*\\n\\s*(.+)$", "m")) || [])[1];
+const name = out.replace(/.*[\\/]/, "").padEnd(26);
+if (what === "fp") console.log(name, "tamper", g("tampering"), g("tampering_ml_score"), "anti", g("anti_detect_browser"), "anomaly", g("anomaly_score"), "| bot", g("bot"), "| vm", g("virtual_machine"), g("virtual_machine_ml_score"), "| rare", g("rare_device"), g("rare_device_percentile_bucket"), "| susp", g("suspect_score"), "| audio", g("audio"), "geo", g("geometry")?.slice(0, 8), "text", g("text")?.slice(0, 8), "| math", g("math")?.slice(0, 6), "fonts", g("font_hash")?.slice(0, 6), "|", g("renderer_unmasked")?.slice(0, 60));
+else if (what === "op") { const s = text.match(/Bot score\s*\n\s*(\S+)\s*\n\s*([0-9.]+)/i) || []; console.log(name, "score", s[1], s[2], "| automated", one("Automated browser"), "| antidetect", one("Anti-detect browser"), "| ua", one("Fake user agent"), "| devtools", one("Developer tools attached")); }
+else console.log(name, text.slice(0, 400).replace(/\n/g, " | "));
+if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(p.pid)]); else try { process.kill(-p.pid, "SIGKILL"); } catch {} await sleep(300); if (!process.env.UDD) try { rmSync(dir, { recursive: true, force: true }); } catch {} process.exit(0);

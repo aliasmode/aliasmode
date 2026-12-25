@@ -17,12 +17,13 @@ jobs:
           curl -sSfL --retry 4 -o "$T/c.exe" https://dl.google.com/release2/chrome/adw332sppdjebm6drwvm3klcy6uq_160.0.8195.19/160.0.8195.19_chrome_installer_uncompressed.exe & wait
           7z x -y "-o$T/e" "$T/e.zip" | tail -1; 7z x -y "-o$T/c1" "$T/c.exe" | tail -1; a=$(find "$T/c1" -maxdepth 1 -name "*.7z" | head -1); if [ -n "$a" ]; then 7z x -y "-o$T/c" "$a" | tail -1; else mv "$T/c1/Chrome-bin" "$T/c/"; fi
           echo "E=$(find "$T/e" -name chrome.exe | head -1)" >> "$GITHUB_ENV"; echo "ST=$T/c/Chrome-bin/chrome.exe" >> "$GITHUB_ENV"; echo "O=$T/out" >> "$GITHUB_ENV"; ls "$T/c/Chrome-bin"
-          icacls "$(cygpath -w "$T/c")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1; icacls "$(cygpath -w "$T/e")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
+          export MSYS_NO_PATHCONV=1; icacls "$(cygpath -w "$T/c")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1; icacls "$(cygpath -w "$T/e")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
       - shell: bash
         run: |
-          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no WAIT=60000
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
           P="--fingerprint=4242 --fingerprint-platform=windows"; H="--fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"; OFF="2,curves=0,gradients=0,webgl=0,fonts=0,emoji=0,text=0"
-          r() { n=$1; shift; timeout 100 node fpro/fp.mjs "$O/$n.json" "$@" > "$O/$n.txt" 2>&1; }
-          lane1() { r stock "$ST"; r host "$E" $P $H; r host-noise "$E" $P $H --fingerprint-noise=2,fonts=0; r host-audio "$E" $P $H --fingerprint-noise=$OFF; r stock2 "$ST"; }
-          lane2() { r claim "$E" $P; r claim-noise "$E" $P --fingerprint-noise=2,fonts=0; r claim-audio "$E" $P --fingerprint-noise=$OFF; r claim43 "$E" ${P/4242/43}; r claim43-noise "$E" ${P/4242/43} --fingerprint-noise=2,fonts=0; }
-          lane1 & lane2 & wait; python fpro/show.py "$O"/*.json; true
+          r() { n=$1; w=$2; shift 2; timeout 120 node fpro/hands.mjs "$O/$w-$n.json" $w "$@" 2>&1 | tail -1; }
+          lane1() { r stock fp "$ST"; r host fp "$E" $P $H; r host-noise fp "$E" $P $H --fingerprint-noise=2,fonts=0; r host-audio fp "$E" $P $H --fingerprint-noise=$OFF; r stock2 fp "$ST"; r host2 fp "$E" $P $H; }
+          lane2() { r claim fp "$E" $P; r claim-noise fp "$E" $P --fingerprint-noise=2,fonts=0; r claim-audio fp "$E" $P --fingerprint-noise=$OFF; r claim43 fp "$E" ${P/4242/43}; r claim43-noise fp "$E" ${P/4242/43} --fingerprint-noise=2,fonts=0; r claim43-audio fp "$E" ${P/4242/43} --fingerprint-noise=$OFF; }
+          lane3() { r stock op "$ST"; r host op "$E" $P $H; r claim op "$E" $P; r claim-noise op "$E" $P --fingerprint-noise=2,fonts=0; r claim-audio op "$E" $P --fingerprint-noise=$OFF; r stock2 op "$ST"; }
+          lane1 > l1.txt & lane2 > l2.txt & lane3 > l3.txt & wait; cat l1.txt l2.txt l3.txt; true
