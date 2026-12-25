@@ -1,0 +1,42 @@
+name: long visit test
+on: { push: { branches: [tmp/soak] } }
+permissions: { contents: read }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+    strategy: { fail-fast: false, matrix: { who: [ stock, windows, macos ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set +e; T=$(cygpath -m "$RUNNER_TEMP"); mkdir "$T/out" "$T/b"; W=${{ matrix.who }}
+          if [ $W = stock ]; then curl -sSfL --retry 4 -o "$T/b/c.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip; F=; else gh release download gates-candidate-chromium-160-23 -R aliasmode/aliasmode-chromium -p '*.zip' -D "$T/b"; F="--fingerprint=4242 --fingerprint-platform=$W --fingerprint-noise=2,fonts=0"; fi
+          (cd "$T/b"; 7z x -y *.zip > /dev/null); X=$(find "$T/b" -name chrome.exe | head -1); ls "$X"
+          node scripts/osp/soak.mjs "$T/out/win-$W.json" 20 "$X" $F; bun scripts/gates/lab.mjs seal "$T/out" "$RUNNER_TEMP/s.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "soak-win-${{ matrix.who }}", path: "${{ runner.temp }}/s.enc" }
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+    strategy: { fail-fast: false, matrix: { who: [ stock, macos, windows ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set +e; T=$RUNNER_TEMP; mkdir "$T/out" "$T/b"; W=${{ matrix.who }}
+          if [ $W = stock ]; then curl -sSfL --retry 4 -o "$T/c.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; F=; else gh release download gates-candidate-chromium-160-mac-5 -R aliasmode/aliasmode-chromium -p 'aliasmode-*.zip' -O "$T/c.zip"; F="--fingerprint=4242 --fingerprint-platform=$W --fingerprint-noise=2,fonts=0,emoji=0"; fi
+          ditto -x -k "$T/c.zip" "$T/b"; xattr -cr "$T/b"; X=$(find "$T/b" -path '*.app/Contents/MacOS/*' -type f | grep -v Helper | head -1); ls "$X"
+          node scripts/osp/soak.mjs "$T/out/mac-$W.json" 20 "$X" --use-mock-keychain $F; bun scripts/gates/lab.mjs seal "$T/out" "$RUNNER_TEMP/s.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "soak-mac-${{ matrix.who }}", path: "${{ runner.temp }}/s.enc" }
