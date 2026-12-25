@@ -15,7 +15,7 @@ jobs:
         with: { bun-version: 1.2.21 }
       - run: bun install --frozen-lockfile
       - shell: bash
-        env: { PROBES: "caps,caps2" }
+        env: { PROBES: "play,caps,caps2", WAITPLUGINS: "1" }
         run: |
           set -e; T=$RUNNER_TEMP; [ "$RUNNER_OS" = Windows ] && T=$(cygpath -m "$T"); mkdir "$T/stock"; U=https://ftp.mozilla.org/pub/firefox/releases/$FIREFOX_VERSION
           if [ "$RUNNER_OS" = Windows ]; then curl -fsSL -o "$T/ff.exe" "$U/win64/en-US/Firefox%20Setup%20$FIREFOX_VERSION.exe"; 7z x -y "-o$T/stock" "$T/ff.exe" > /dev/null; rm -f "$T/stock/core/updater.exe"; E="$T/stock/core/firefox.exe"
