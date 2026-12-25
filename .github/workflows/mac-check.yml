@@ -4,7 +4,7 @@ permissions: { contents: read, actions: read }
 env: { TAG: gates-candidate-chromium-160-mac-4, V: 160.0.8195.83, CR: cc271aa91a4ddbf7f95a4b1bf16f05578ea7da6a }
 jobs:
   mac:
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
@@ -19,7 +19,7 @@ jobs:
       - shell: bash
         run: |
           set -e; T=$RUNNER_TEMP; mkdir "$T/b" "$T/out"; C=https://dl.google.com/release2/chrome/fsmodjiawnlhvvnmxaoep4lbnu_160.0.8195.19/com-google-chrome-beta_160.0.8195.19_all_aceenyco33y35md2sem3nmmd3r7q.crx3
-          curl -sSfL --retry 4 -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/$TAG/aliasmode-chromium-$V-macos-arm64.zip" &
+          A=$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64); curl -sSfL --retry 4 -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/v159.0.8154.34-aliasmode.1/aliasmode-chromium-159.0.8154.34-macos-$A.zip" &
           curl -sSfL --retry 4 -o "$T/c.crx3" "$C" & wait
           ditto -x -k "$T/b.zip" "$T/b"; xattr -cr "$T/b"
           python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$T/c.crx3" "$T/c.dmg"
@@ -28,18 +28,15 @@ jobs:
           echo "ST=$ST" >> "$GITHUB_ENV"; echo "E=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" >> "$GITHUB_ENV"; sw_vers
       - shell: bash
         run: |
-          set -e; T=$RUNNER_TEMP; python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q playwright==1.66.1 pytest & mkdir "$T/cft"; curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; ditto -x -k "$T/cft.zip" "$T/cft"; wait
-          echo "CFT=$(find "$T/cft" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1)" >> "$GITHUB_ENV"
+          set -e; T=$RUNNER_TEMP; python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q playwright==1.66.1 pytest & wait
       - shell: bash
         run: |
           set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; T=$RUNNER_TEMP; O=$T/out; Q="$T/venv/bin/python scripts/osp/texq.py"
           git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" && git -C "$T/cr" checkout -q "$CR"
           M="$T/venv/bin/python scripts/osp/macq.py $T/cr/tests"
-          $M "$ST" stock media,webgl > "$O/m-stock.txt" 2>&1
-          $M "$CFT" cft media,webgl > "$O/m-cft.txt" 2>&1
-          $M "$E" macos42 media,webgl --fingerprint=42 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0 > "$O/m-macos42.txt" 2>&1
-          $M "$E" windows42 media,webgl --fingerprint=42 --fingerprint-platform=windows > "$O/m-windows42.txt" 2>&1
-          $M "$E" linux42 media,webgl --fingerprint=42 --fingerprint-platform=linux > "$O/m-linux42.txt" 2>&1
+          $M "$ST" stock media > "$O/m-stock.txt" 2>&1
+          for p in macos windows; do $M "$E" $p-released media --fingerprint=42 --fingerprint-platform=$p > "$O/m-$p.txt" 2>&1; done
+          system_profiler SPAudioDataType > "$O/audio.txt"
           wc -c "$O"/*; bun scripts/gates/lab.mjs seal "$O" "$T/check.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "check-${{ matrix.os }}", path: "${{ runner.temp }}/check.enc" }
