@@ -3,14 +3,13 @@ on:
   push:
     branches: [tmp/ff-start]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51693187732" }
+env: { FIREFOX_VERSION: 159.0.1, FIREFOX_RUN: "51731154148" }
 jobs:
   look:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos, runner: macos-15, build: macos-arm64 }
           - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
           - { os: macos-26, runner: macos-26-intel, build: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
