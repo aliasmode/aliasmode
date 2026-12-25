@@ -1,7 +1,7 @@
 name: fpro
 on: { push: { branches: [tmp/fpro] } }
 permissions: { contents: read }
-env: { TAG: gates-candidate-chromium-160-24 }
+env: { TAG: gates-candidate-chromium-160-26 }
 jobs:
   win:
     runs-on: windows-latest
@@ -23,7 +23,8 @@ jobs:
           set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
           P="--fingerprint=4242 --fingerprint-platform=windows"; H="--fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"; OFF="2,curves=0,gradients=0,webgl=0,fonts=0,emoji=0,text=0"
           r() { n=$1; w=$2; shift 2; timeout 120 node fpro/hands.mjs "$O/$w-$n.json" $w "$@" 2>&1 | tail -1; }
-          lane1() { r stock fp "$ST"; r host fp "$E" $P $H; r host-noise fp "$E" $P $H --fingerprint-noise=2,fonts=0; r host-audio fp "$E" $P $H --fingerprint-noise=$OFF; r stock2 fp "$ST"; r host2 fp "$E" $P $H; }
-          lane2() { r claim fp "$E" $P; r claim-noise fp "$E" $P --fingerprint-noise=2,fonts=0; r claim-audio fp "$E" $P --fingerprint-noise=$OFF; r claim43 fp "$E" ${P/4242/43}; r claim43-noise fp "$E" ${P/4242/43} --fingerprint-noise=2,fonts=0; r claim43-audio fp "$E" ${P/4242/43} --fingerprint-noise=$OFF; }
-          lane3() { r stock op "$ST"; r host op "$E" $P $H; r claim op "$E" $P; r claim-noise op "$E" $P --fingerprint-noise=2,fonts=0; r claim-audio op "$E" $P --fingerprint-noise=$OFF; r stock2 op "$ST"; }
+          only() { o=2; for k in curves gradients webgl fonts emoji text; do case " $* " in *" $k "*) ;; *) o=$o,$k=0;; esac; done; echo --fingerprint-noise=$o; }
+          lane1() { r stock fp "$ST"; r host fp "$E" $P $H; r host-noise fp "$E" $P $H --fingerprint-noise=2,fonts=0; r stock2 fp "$ST"; r host2 fp "$E" $P $H; r host-noise2 fp "$E" $P $H --fingerprint-noise=2,fonts=0; }
+          lane2() { r claim fp "$E" $P; r claim-noise fp "$E" $P --fingerprint-noise=2,fonts=0; r claim-curves fp "$E" $P $(only curves); r claim-gradients fp "$E" $P $(only gradients); r claim-webgl fp "$E" $P $(only webgl); r claim-text-emoji fp "$E" $P $(only text emoji); }
+          lane3() { r stock op "$ST"; r host op "$E" $P $H; r host-noise op "$E" $P $H --fingerprint-noise=2,fonts=0; r claim op "$E" $P; r claim-noise op "$E" $P --fingerprint-noise=2,fonts=0; r claim-again fp "$E" $P; }
           lane1 > l1.txt & lane2 > l2.txt & lane3 > l3.txt & wait; cat l1.txt l2.txt l3.txt; true
