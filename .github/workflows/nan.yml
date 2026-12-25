@@ -15,8 +15,8 @@ jobs:
         with: { node-version: 22 }
       - shell: bash
         run: |
-          set +e; T=$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP"); O=$T/out; mkdir "$O" "$T/b"; export PROBE=./caps2.js
-          one() { n=$1; shift; node scripts/osp/p.mjs "$@" --use-mock-keychain > "$O/$n.json" 2> "$O/$n.err" & p=$!; for i in $(seq 90); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n.json"; }
+          set +e; T=$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP"); O=$T/out; mkdir "$O" "$T/b"; export ONCE=1 PROBE=./caps2.js
+          one() { n=$1; shift; node scripts/osp/p.mjs "$@" --use-mock-keychain > "$O/$n.json" 2> "$O/$n.err" & p=$!; for i in $(seq 150); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n.json"; }
           case "${{ matrix.os }}" in
             macos*) ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";;
             *) ST="C:/Program Files/Google/Chrome/Application/chrome.exe"; [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe";;
