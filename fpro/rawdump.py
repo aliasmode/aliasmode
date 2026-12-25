@@ -1,7 +1,7 @@
 # rawdump.py <file.json> <label>: the raw device values of a Fingerprint Pro visit, one per line, without IDs, addresses and places
 import json,re,sys
 HIDE=re.compile(r'visitor_id|event_id|sealed|ip_|address|latitude|longitude|postal|city|asn|subdiv|timestamp|seen|url|time$|name$|geolocation|network|velocity|minutes|hour',re.I)
-d=json.load(open(sys.argv[1])); t=d.get('text',''); i=t.find('raw_device_attributes'); t=t[i:] if i>=0 else ''
+d=json.load(open(sys.argv[1],encoding='utf-8')); t=d.get('text',''); i=t.find('raw_device_attributes'); t=t[i:] if i>=0 else ''
 out={}; path=[]
 for l in t.split('\n'):
     l=l.strip(); m=re.match(r'^([\w.\- ]+): ?(.*)$',l)
