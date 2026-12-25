@@ -1,7 +1,7 @@
 name: system values test
 on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read, actions: read }
-env: { TAG: gates-candidate-chromium-160-mac-5, V: 160.0.8195.83, CR: "1327fc5f8e7a99b588927960230eaa4d6d217bef" }
+env: { TAG: gates-candidate-chromium-160-mac-6, V: 160.0.8195.83, CR: "eca50311c8120c1abfe5777495dc41542dfb8651" }
 jobs:
   tests:
     if: true
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "tests-${{ matrix.part.n }}-${{ matrix.os.arch }}", path: "${{ runner.temp }}/tests.enc" }
   look:
-    if: true
+    if: false
     strategy: { fail-fast: false, matrix: { os: [ { runner: macos-15, arch: arm64 } ] } }
     runs-on: ${{ matrix.os.runner }}
     timeout-minutes: 60
@@ -72,7 +72,7 @@ jobs:
         with: { name: "look-${{ matrix.os.arch }}", path: "${{ runner.temp }}/look.enc" }
   voicelang:
     if: false
-    strategy: { fail-fast: false, matrix: { os: [ macos-26-intel ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-15-intel ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
@@ -105,7 +105,7 @@ jobs:
         with: { name: "voicelang-${{ matrix.os }}", path: "${{ runner.temp }}/vl.enc" }
   frame:
     if: false
-    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-15-intel ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-15, macos-15-intel ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
