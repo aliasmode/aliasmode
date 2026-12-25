@@ -30,7 +30,7 @@ export interface FirefoxFontPack {
 // tables with what a real Mac answers, which both engines read: the names, styles and fallbacks of its fonts.
 // The Windows and the Linux pack hold Firefox's own emoji font, which Firefox for macOS does not come with.
 const FONT_PACK_RELEASE = "aliasmode-runtime-163.0-beta.43-r1";
-const FONT_PACK_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
+const FONT_PACK_BASE = process.env.ALIASMODE_TEST_FONT_PACKS ?? `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
 
 export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> = {
   windows: {
