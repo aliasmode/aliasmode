@@ -492,7 +492,7 @@ const WINDOWS_11_FONTS = [
 ];
 
 /** Families of a stock macOS 15 that the engine's stock list lacks (read in stock Firefox on both kinds of Mac); the macOS font pack holds them. */
-const MACOS_15_FONTS = ["Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+const MACOS_15_FONTS = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
 
 /**
  * Families in the font files of macOS that macOS gives to no page, by name or by local() (stock Firefox, macOS 15): the
@@ -520,7 +520,7 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
     "Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner",
     "Segoe UI Variable Display", "Segoe UI Variable Small", ...WINDOWS_11_FONTS,
   ],
-  macos: ["PingFang MO", ...MACOS_15_FONTS],
+  macos: MACOS_15_FONTS,
 };
 
 /**
