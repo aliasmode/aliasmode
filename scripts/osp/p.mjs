@@ -12,4 +12,4 @@ const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise(r => ws.onop
 const send = (method, params = {}) => new Promise(r => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 const probe = readFileSync(new URL(process.env.PROBE || "./probe.js", import.meta.url), "utf8");
 const run = async scheme => { await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }); const r = await send("Runtime.evaluate", { expression: probe, awaitPromise: true, returnByValue: true, userGesture: true }); return r.result.exceptionDetails ? { error: r.result.exceptionDetails.exception?.description } : r.result.result.value; };
-console.log(JSON.stringify({ light: await run("light"), dark: process.env.ONCE ? null : await run("dark") }, null, 1)); p.kill("SIGKILL"); process.exit(0);
+console.log(JSON.stringify({ light: await run("light"), dark: process.env.ONCE ? null : await run("dark") }, null, 1)); p.kill("SIGKILL"); await new Promise(r => setTimeout(r, 400)); try { (await import("node:fs")).rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} process.exit(0);
