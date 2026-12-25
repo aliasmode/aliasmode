@@ -25,7 +25,8 @@ if($what -in 'lane1','lane2'){
   if(!$p.WaitForExit(90000)){ & taskkill.exe /T /F /PID $p.Id | Out-Null; "timeout $w $q" } } }
  "$what done $((Get-ChildItem $o -Filter *.json | ? Length -gt 50).Count)"
 }
-if($what -in 'gates','all'){ Set-Location $app; & $bun scripts/gates/gates.mjs "chromium:$eng" windows --only p,a,b --site "$r\site4" --out "$r\out\g160" --runtimes "$r\rt160" *> "$r\out\g160.txt"; "chromium gates exit $LASTEXITCODE" }
+if($what -in 'gates','all'){ $env:FIREFOX_BIN="$r\sf-$FFV\core\firefox.exe"; $ffd=(Get-ChildItem "$r\ff-$FFTAG" -Recurse -Filter aliasmode.exe)[0].DirectoryName
+ Set-Location $app; & $bun scripts/gates/gates.mjs "chromium:$eng,firefox:$ffd" windows --only p,a,b --site "$r\site4" --out "$r\out\g160" --runtimes "$r\rt160" *> "$r\out\g160.txt"; "gates exit $LASTEXITCODE" }
 if($what -in 'tests','all'){
  $env:PYTHONPATH="$repo\python"; Set-Location "$repo\tests"
  $parts=@('test_profile.py test_browser_answers.py','test_webgl_geometry.py test_webgpu_vertices.py','test_stock_parity.py test_claims_hold.py test_call_codecs.py','test_gpu_catalogue.py test_host_mode.py test_second_display.py test_letters.py','test_media_devices.py test_window_badge.py','test_readback.py test_windows_fonts.py test_claimed_system.py')
