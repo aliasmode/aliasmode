@@ -1,7 +1,7 @@
 name: system values test
 on: { push: { branches: [tmp/os-values] } }
 permissions: { contents: read, actions: read }
-env: { TAG: gates-candidate-chromium-160-mac-4, V: 160.0.8195.83, CR: "cc271aa91a4ddbf7f95a4b1bf16f05578ea7da6a" }
+env: { TAG: gates-candidate-chromium-160-mac-5, V: 160.0.8195.83, CR: "1327fc5f8e7a99b588927960230eaa4d6d217bef" }
 jobs:
   tests:
     if: true
