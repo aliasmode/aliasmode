@@ -24,7 +24,8 @@ jobs:
           P="--fingerprint=4242 --fingerprint-platform=windows"; H="--fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"; OFF="2,curves=0,gradients=0,webgl=0,fonts=0,emoji=0,text=0"
           r() { n=$1; w=$2; shift 2; timeout 120 node fpro/hands.mjs "$O/$w-$n.json" $w "$@" 2>&1 | tail -1; }
           only() { o=2; for k in curves gradients webgl fonts emoji text; do case " $* " in *" $k "*) ;; *) o=$o,$k=0;; esac; done; echo --fingerprint-noise=$o; }
-          lane1() { r host-webgl op "$E" $P $H $(only webgl); r host-curves op "$E" $P $H $(only curves); r host-gradients op "$E" $P $H $(only gradients); r host-text op "$E" $P $H $(only text); r host-emoji op "$E" $P $H $(only emoji); r host op "$E" $P $H; }
-          lane2() { r host-webgl fp "$E" $P $H $(only webgl); r host-curves fp "$E" $P $H $(only curves); r host-text fp "$E" $P $H $(only text); r host-emoji fp "$E" $P $H $(only emoji); r host-gradients fp "$E" $P $H $(only gradients); r host-all fp "$E" $P $H --fingerprint-noise=2,fonts=0; }
-          lane3() { r stock op "$ST"; r claim-webgl op "$E" $P $(only webgl); r claim-curves op "$E" $P $(only curves); r claim-text op "$E" $P $(only text); r claim op "$E" $P; r stock2 op "$ST"; }
+          P1="--fingerprint=777 --fingerprint-platform=windows"; P2="--fingerprint=31337 --fingerprint-platform=windows"; D2="--fingerprint-noise=2,fonts=0,webgl=0"; TG="--text-gamma=1.95 --text-contrast=0.62"
+          lane1() { r host-2d op "$E" $P $H $D2; r host-2d-b op "$E" $P1 $H $D2; r host-2d-c op "$E" $P2 $H $D2; r host-2d-tg op "$E" $P $H $D2 $TG; r stock op "$ST"; }
+          lane2() { r host-2d fp "$E" $P $H $D2; r host-2d-b fp "$E" $P1 $H $D2; r host-2d-c fp "$E" $P2 $H $D2; r host-2d-tg fp "$E" $P $H $D2 $TG; r stock fp "$ST"; }
+          lane3() { r claim-2d fp "$E" $P $D2; r claim-2d op "$E" $P $D2; r host-2d-tg-b op "$E" $P1 $H $D2 $TG; r host-2d-tg-b fp "$E" $P1 $H $D2 $TG; r stock2 op "$ST"; }
           lane1 > l1.txt & lane2 > l2.txt & lane3 > l3.txt & wait; cat l1.txt l2.txt l3.txt; true
