@@ -1,7 +1,7 @@
 name: touch
 on: { push: { branches: [tmp/touch] } }
 permissions: { contents: read }
-env: { TAG: gates-candidate-chromium-160-30 }
+env: { TAG: gates-candidate-chromium-160-31 }
 jobs:
   win:
     runs-on: windows-latest
