@@ -5030,7 +5030,7 @@ test("a window fits a display smaller than the profile's screen, in the pixels o
   expect(place(2560, 1440, "macos", { width: 1440, height: 801 })).toEqual({ left: 0, top: 44, width: 1440, height: 757 });
   expect(place(2560, 1440, "linux", { width: 1366, height: 736 })).toEqual({ left: 0, top: 32, width: 1366, height: 704 });
   // And off a dock on the left, where the display has the room.
-  for (const [os, left, top] of [["macos", 79, 44], ["linux", 66, 32]] as const) for (let seed = 1; seed <= 200; seed++) {
+  for (const [os, left, top] of [["macos", 79, 44], ["linux", 72, 32]] as const) for (let seed = 1; seed <= 200; seed++) {
     const window = launchWindow({ fingerprintSeed: seed, screenWidth: 1920, screenHeight: 1080 }, os);
     expect(window.left).toBeGreaterThanOrEqual(left);
     expect(window.top).toBeGreaterThanOrEqual(top);
