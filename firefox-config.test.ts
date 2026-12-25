@@ -558,16 +558,12 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   expect(firefoxLaunchConfig(profile(5, { fonts: ["Arial", "Gabriola"] })).fonts).toEqual(["Arial", "Gabriola"]);
 });
 
-test("most Windows Firefox profiles list voices beyond the stock set, macOS profiles a stock set, each the same on every launch", () => {
+test("most Windows Firefox profiles list voices beyond the stock set, the same on every launch", () => {
   const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => onLinux(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
   const windows = lists("Win32");
   const share = windows.filter((list) => list.length > Math.min(...windows.map((other) => other.length))).length / windows.length;
   expect(share).toBeGreaterThan(0.5);
   expect(share).toBeLessThan(0.75);
-  // No downloaded MacinTalk voice: macOS 26 does not offer Bruce or Vicki.
-  for (const list of lists("MacIntel")) {
-    expect(list.some((voice) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri))).toBe(false);
-  }
   expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
 });
 
@@ -837,13 +833,11 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
   };
   expect(stock("26.6.2")).toHaveLength(53);
   expect(stock("26.6.2")).toContain("Samantha|en-US|urn:moz-tts:osx:com.apple.voice.super-compact.en-US.Samantha");
-  const downloaded = (voice: { voiceUri: string }) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri);
   const versions = new Set<string>();
   for (let seed = 1; seed <= 100; seed++) {
     const list = voices("en-US", seed);
-    // Without its downloaded extras, the list is one version's stock list in stock order, the same on every launch.
-    const base = { "en-US": list, "de-DE": voices("de-DE", seed) };
-    const [english, german] = (["en-US", "de-DE"] as const).map((locale) => base[locale].filter((voice) => !downloaded(voice)));
+    // The list is one version's stock list in stock order, the same on every launch.
+    const [english, german] = [list, voices("de-DE", seed)];
     const version = ["15.7.9", "14.8.9"].find((macos) => JSON.stringify(stock(macos)) === JSON.stringify(english!.map(entry)))
       ?? (english!.map(entry).sort().join() === [...stock("26.6.2")].sort().join() ? "26.6.2" : undefined);
     expect(version).toBeDefined();
@@ -851,32 +845,46 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
     if (version === "26.6.2") {
       expect(english!.map((voice) => voice.name)).toEqual(mac26["en-US"]);
       expect(german!.map((voice) => voice.name)).toEqual(mac26["de-DE"]);
-      // Other locales are assumed to follow the same rule: Thomas, then the other French voice.
-      expect(voices("fr-FR", seed).slice(0, 2).map((voice) => voice.name)).toEqual(["Thomas", "Amélie"]);
+      const first = (locale: string, count: number) => voices(locale, seed).slice(0, count).map((voice) => voice.name);
+      expect(first("fr-FR", 2)).toEqual(["Thomas", "Amélie"]);
+      // Stock Firefox 159.0.1 on macOS 26.7: the voices of the default's own locale come next, also for a language without a voice.
+      expect(first("et-EE", 6)).toEqual(["Samantha", "Fred", "Junior", "Kathy", "Ralph", "Daniel"]);
+      expect(first("zh-HK", 2)).toEqual(["Sinji", "Alice"]);
     } else {
       // Before macOS 26 the system language changes only the default.
       expect(german!.map(entry)).toEqual(english!.map(entry));
     }
     expect(voices("en-US", seed)).toEqual(list);
     expect(list.every((voice) => voice.isLocalService)).toBe(true);
-    // A downloaded voice joins its language.
-    for (const locale of ["en-US", "de-DE"] as const) {
-      base[locale].forEach((voice, at) => { if (downloaded(voice)) expect(base[locale][at - 1]!.lang).toBe("en-US"); });
-    }
     expect(defaults("en-US", seed)).toEqual(["Samantha en-US"]);
     expect(defaults("de-DE", seed)).toEqual(["Anna de-DE"]);
     expect(defaults("en-GB", seed)).toEqual(["Daniel en-GB"]);
+    expect(defaults("es-AR", seed)).toEqual([version === "26.6.2" ? "Mónica es-ES" : "Paulina es-MX"]);
     expect(defaults("en-US", seed, "Win32")).toEqual([]);
   }
   expect([...versions].sort()).toEqual(["14.8.9", "15.7.9", "26.6.2"]);
   for (const [locale, voice] of [
-    ["fr-CA", "Amélie fr-CA"], ["en-CA", "Samantha en-US"], ["es-AR", "Mónica es-ES"], ["de-AT", "Anna de-DE"],
+    ["fr-CA", "Amélie fr-CA"], ["en-CA", "Samantha en-US"], ["de-AT", "Anna de-DE"],
     ["zh-Hant-TW", "Meijia zh-TW"], ["ar-SA", "Majed ar-001"], ["ja-JP", "Kyoko ja-JP"],
   ] as const) {
     expect(defaults(locale, 1)).toEqual([voice]);
   }
-  // macOS has no Lithuanian voice, so it gives none for that language.
-  expect(defaults("lt-LT", 1)).toEqual([]);
+  // macOS has no Lithuanian voice, so it reads that language with Samantha.
+  expect(defaults("lt-LT", 1)).toEqual(["Samantha en-US"]);
+});
+
+test("a Windows profile on another computer lists the voices of its speech packs in the order of a real Windows", () => {
+  const names = (locale: string, seed: number) => (onLinux({ ...profile(seed, { "navigator.platform": "Win32" }), locale })
+    .voices as Array<{ name: string }>).map((voice) => voice.name.replace(/^Microsoft /, "").replace(/ - .*/, ""));
+  const lists = (locale: string) => Array.from({ length: 60 }, (_, seed) => names(locale, seed + 1));
+  // Stock Firefox 159.0.1 on Windows 11: the registry keys by name, the default voice and the first one swapped, then the Desktop voices.
+  expect(lists("en-US")).toContainEqual(["David", "Mark", "Zira", "David Desktop", "Zira Desktop"]);
+  expect(lists("en-US")).toContainEqual(["David", "Katja", "Stefan", "Hedda", "Mark", "Zira", "David Desktop", "Hedda Desktop", "Zira Desktop"]);
+  expect(lists("fr-FR")).toContainEqual(["Hortense", "Mark", "Zira", "David", "Julie", "Paul", "Hortense Desktop", "Zira Desktop", "David Desktop"]);
+  // The pack of the display language, or of the closest one.
+  for (const [locale, voice] of [["ru-RU", "Irina"], ["sv-SE", "Bengt"], ["es-CO", "Raul"], ["zh-MO", "Danny"], ["de-LU", "Hedda"], ["uk-UA", "David"], ["en-NZ", "David"]] as const) {
+    expect(new Set(lists(locale).map((list) => list[0]))).toEqual(new Set([voice]));
+  }
 });
 
 test("a Firefox launch carries the closed loopback ports of that launch and never stores them", () => {

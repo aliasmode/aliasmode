@@ -15,6 +15,7 @@ jobs:
           - { os: macos, runner: macos-15, build: macos-arm64 }
           - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
           - { os: macos-26, runner: macos-26-intel, build: macos-x86_64 }
+          - { os: windows11, runner: windows-11-arm, build: windows-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -31,6 +32,8 @@ jobs:
           curl.exe -fsSL -o "$env:RUNNER_TEMP\bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.2.21/bun-windows-x64-baseline.zip
           tar.exe -xf "$env:RUNNER_TEMP\bun.zip" -C "$env:RUNNER_TEMP"
           "$env:RUNNER_TEMP\bun-windows-x64-baseline" >> $env:GITHUB_PATH
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
       - run: bun install --frozen-lockfile
       - name: Browsers
         shell: bash
@@ -69,16 +72,32 @@ jobs:
           Get-Content "look/${{ matrix.os }}-substitutes.txt" | Select-Object -First 60
       - name: Look
         shell: bash
-        env: { PROBES: "voices,look,probe,math,names,macnames,fonts,fonts3,fonts4,popup,gpu,txt,ink", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
+        env: { PROBES: "voices,styles,popup", LATE: "150000", EXTRA_PREFS: '{"dom.disable_open_during_load":false}' }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
           who4=; [ "$RUNNER_OS" = Linux ] && who4=linux
-          for who in stock windows macos $who4; do
+          whos="stock windows macos $who4"; [ "${{ matrix.os }}" = windows11 ] && whos=stock
+          for who in $whos; do
             exe=$OURS; [ $who = stock ] && exe=$STOCK
             "${x[@]}" bun scripts/fflook/fflook.ts "look/${{ matrix.os }}-$who.json" "$exe" $who > "look/${{ matrix.os }}-$who.log" 2>&1 || echo "$who: $?"
             tail -c 400 "look/${{ matrix.os }}-$who.log" | cut -c1-200
           done
         timeout-minutes: 30
+      - name: Chrome
+        if: always() && matrix.os != 'linux' && matrix.os != 'macos'
+        shell: bash
+        run: |
+          set +e; T=${RUNNER_TEMP//\\\\//}; mkdir -p "$T/cr"; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -sSfL --retry 4 -o "$T/cr/i.exe" https://dl.google.com/release2/chrome/adw332sppdjebm6drwvm3klcy6uq_160.0.8195.19/160.0.8195.19_chrome_installer_uncompressed.exe
+            (cd "$T/cr" && 7z x i.exe -y | tail -1 && 7z x chrome.7z -y | tail -1); C=$(find "$T/cr" -name chrome.exe | head -1); X=
+          else
+            curl -sSfL --retry 4 -o "$T/cr/c.crx3" https://dl.google.com/release2/chrome/fsmodjiawnlhvvnmxaoep4lbnu_160.0.8195.19/com-google-chrome-beta_160.0.8195.19_all_aceenyco33y35md2sem3nmmd3r7q.crx3
+            python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$T/cr/c.crx3" "$T/cr/c.dmg"
+            hdiutil attach -nobrowse -readonly -mountpoint "$T/cr/mnt" "$T/cr/c.dmg" | tail -1; app=$(basename "$(ls -d "$T"/cr/mnt/Google\ Chrome*.app | head -1)" .app); cp -R "$T/cr/mnt/$app.app" "$T/cr/"; hdiutil detach "$T/cr/mnt"; C="$T/cr/$app.app/Contents/MacOS/$app"; X=--use-mock-keychain
+          fi
+          PROBE=./styles.js node scripts/fflook/chrome.mjs "$C" $X > "look/${{ matrix.os }}-chrome.json" 2> "look/${{ matrix.os }}-chrome.log" & p=$!
+          for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "look/${{ matrix.os }}-chrome.json"; tail -c 300 "look/${{ matrix.os }}-chrome.log"
       - if: always()
         shell: bash
         run: bun scripts/gates/lab.mjs seal look "fflook-${{ matrix.os }}.enc"
