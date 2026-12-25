@@ -3,7 +3,7 @@ on:
   push:
     branches: [tmp/ff163-look]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 163.0b7, FIREFOX_RUN: "51823850362" }
+env: { FIREFOX_VERSION: 163.0b7, FIREFOX_RUN: "51844095743" }
 jobs:
   look:
     strategy:
@@ -11,7 +11,9 @@ jobs:
       matrix:
         include:
           - { os: windows, runner: windows-latest, build: windows-x86_64 }
+          - { os: linux, runner: ubuntu-latest, build: linux-x86_64 }
           - { os: macos, runner: macos-15, build: macos-arm64 }
+          - { os: macos-intel, runner: macos-15-intel, build: macos-x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -53,7 +55,7 @@ jobs:
           done; rm -rf "$T/packs"
       - name: Look
         shell: bash
-        env: { PROBES: "audguard,boldtwice,icestat", LATE: "90000" }
+        env: { PROBES: "glfull,look,probe,math,fonts,fonts3,fonts4,styles,names,caps,caps2,voices,popup,txt,ink,nan2,relaxed,aud,audguard,boldtwice,icestat", LATE: "400000" }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
           for who in stock windows macos linux; do
