@@ -19,6 +19,19 @@
     hot(I, I, d, 4); a.hot = h(d); hotDv(I, I, e, 2, false); a.hotView = hex(e.buffer, 0, s); hotDv(I, I, e, 2, true); a.hotViewLittle = hex(e.buffer, 0, s);
     const p = new Uint8Array(d.buffer); p.fill(0xff); own4(d, 4); a.hotCopy = h(d); hot(1, 2.5, d, 4); a.after = d[0]; o[T.name] = a;
   }
+  // every operation that can give NaN: cold, optimised, and with constants that a compiler works out itself
+  { const u = new Uint32Array(2), d = new Float64Array(u.buffer), bits = () => (u[1] >>> 0).toString(16).padStart(8, "0") + (u[0] >>> 0).toString(16).padStart(8, "0"), r = {};
+    const ops = { sub: ["a - b", I, I, 3, 1], add: ["a + b", I, -I, 3, 1.5], mul: ["a * b", 0, I, 3, 1.5], div: ["a / b", 0, 0, 3, 1.5], divInf: ["a / b", I, I, 3, 1.5], mod: ["a % b", I, 2, 3.5, 2], mod0: ["a % b", 1, 0, 3.5, 2], sqrt: ["Math.sqrt(a)", -1, 0, 3.5, 2], pow: ["Math.pow(a, b)", -1, 0.5, 3.5, 2], pow2: ["a ** b", 1, I, 3.5, 2],
+      max: ["Math.max(a, b)", NaN, 1, 3.5, 2], max2: ["Math.max(a, b)", 1, NaN, 3.5, 2], min: ["Math.min(a, b)", NaN, 1, 3.5, 2], min2: ["Math.min(a, b)", 1, NaN, 3.5, 2], max3: ["Math.max(a, b)", n, 1, 3.5, 2], max4: ["Math.max(a, b)", -NaN, 1, 3.5, 2], neg: ["-a", NaN, 0, 3.5, 2], negsub: ["-(a - b)", I, I, 3.5, 2], negadd: ["-a + b", NaN, 1, 3.5, 2], subnan: ["b - a", NaN, 1, 3.5, 2], abs: ["Math.abs(a - b)", I, I, 3.5, 2], fround: ["Math.fround(a - b)", I, I, 3.5, 2], frsub: ["Math.fround(Math.fround(a) - Math.fround(b))", I, I, 3.5, 2],
+      floor: ["Math.floor(a - b)", I, I, 3.5, 2.25], round: ["Math.round(a - b)", I, I, 3.5, 2.25], trunc: ["Math.trunc(a - b)", I, I, 3.5, 2.25], sin: ["Math.sin(a)", I, 0, 3.5, 2], cos: ["Math.cos(a)", I, 0, 3.5, 2], log: ["Math.log(a)", -1, 0, 3.5, 2], acos: ["Math.acos(a)", 2, 0, 0.5, 2], asin: ["Math.asin(a)", 2, 0, 0.5, 2], atanh: ["Math.atanh(a)", 2, 0, 0.5, 2], acosh: ["Math.acosh(a)", 0, 0, 1.5, 2], hypot: ["Math.hypot(a, b)", NaN, 1, 1.5, 2], cbrt: ["Math.cbrt(a)", n, 0, 1.5, 2], exp: ["Math.exp(a)", n, 0, 1.5, 2], atan2: ["Math.atan2(a, b)", n, 1, 1.5, 2], sign: ["Math.sign(a)", n, 0, 1.5, 2], undef: ["+a", undefined, 0, 1.5, 2], text: ["+a", "x", 0, 1.5, 2], inc: ["(a -= b, a++, a)", I, I, 1.5, 2], sum: ["a - b + (b - a)", I, I, 1.5, 2] };
+    const lit = v => v === undefined ? "undefined" : typeof v === "string" ? JSON.stringify(v) : Object.is(v, NaN) ? "NaN" : v < 0 ? "(" + v + ")" : String(v);
+    for (const [k, [x, a, b, c, e]] of Object.entries(ops)) {
+      const cold = new Function("a", "b", "d", "d[0] = " + x), hot = new Function("a", "b", "d", "n", "for (let i = 0; i < n; i++) { d[0] = " + x + "; }"), num = new Function("a", "b", "return " + x);
+      const fixed = new Function("d", "n", "for (let i = 0; i < n; i++) { d[0] = " + x.replace(/\b[ab]\b/g, m => lit(m === "a" ? a : b)).replace(/\((\S+) -= .*/, m => "(() => { let q = Infinity; q -= Infinity; q++; return q; })()") + "; }");
+      cold(a, b, d); r[k] = bits(); for (let i = 0; i < 25; i++) hot(c, e, d, 2e4); hot(a, b, d, 1); r[k] += " " + bits(); for (let i = 0; i < 25; i++) hot(c, e, d, 2e4), hot(a, b, d, 200); r[k] += " " + bits();
+      d[0] = num(a, b); r[k] += " " + bits(); fixed(d, 1); r[k] += " " + bits(); for (let i = 0; i < 25; i++) fixed(d, 2e4); r[k] += " " + bits();
+    }
+    o.op = r; }
   // WebAssembly: type, function, memory, export and code sections by hand
   const F32 = 125, F64 = 124, I32 = 127, I64 = 126, str = s => [s.length, ...[...s].map(c => c.charCodeAt(0))];
   const fns = [["i64", [F64, F64], [I64], [32, 0, 32, 1, 161, 189]], ["i32", [F32, F32], [I32], [32, 0, 32, 1, 147, 188]], ["neg64", [F64, F64], [I64], [32, 0, 32, 1, 161, 154, 189]], ["neg32", [F32, F32], [I32], [32, 0, 32, 1, 147, 140, 188]], ["mem64", [F64, F64], [], [65, 0, 32, 0, 32, 1, 161, 57, 3, 0]], ["mem32", [F32, F32], [], [65, 0, 32, 0, 32, 1, 147, 56, 2, 0]],
