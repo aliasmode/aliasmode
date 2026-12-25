@@ -6,11 +6,14 @@ import {
   firefoxOwnerReady,
   readReady,
   forgetFirefoxOwner,
+  keepFirefoxWorkerReady,
   reserveFirefoxOwner,
+  startFirefoxOwner,
   type FirefoxOwner,
 } from "./firefox-runtime.ts";
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
 import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages, waitForProfileUnlocked } from "./firefox-worker.mjs";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +36,52 @@ async function ownerServer(handler: RequestListener) {
   };
   return { server, owner };
 }
+
+test("a Firefox start uses the waiting worker, and the next start gets a new one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aliasmode-spare-worker-"));
+  const executablePath = join(dir, "firefox");
+  writeFileSync(executablePath, "not a browser", { mode: 0o755 });
+  const executableSha256 = createHash("sha256").update("not a browser").digest("hex");
+  const start = async () => {
+    const reservation = await reserveFirefoxOwner();
+    let spawned: FirefoxOwner | undefined;
+    const exit = Promise.withResolvers<string>();
+    await expect(startFirefoxOwner(
+      { profileId: "p", executablePath, executableSha256, userDataDir: join(dir, "data"), config: {}, headless: true, timeoutMs: 20_000 },
+      { reservation, onSpawn: (owner) => { spawned = owner; }, onExit: ({ stderrTail }) => exit.resolve(stderrTail) },
+    )).rejects.toThrow();
+    // The worker had the request: it tried to start the browser and says why that failed.
+    expect((await exit.promise).trim()).not.toBe("");
+    return { spare: spawned!.generation !== reservation.generation, generation: spawned!.generation, endpoint: spawned!.endpoint === reservation.endpoint };
+  };
+  expect(await start()).toMatchObject({ spare: false, endpoint: true });
+  const stop = keepFirefoxWorkerReady(true);
+  try {
+    const first = await start();
+    const second = await start();
+    expect([first.spare, first.endpoint, second.spare, second.endpoint]).toEqual([true, true, true, true]);
+    expect(second.generation).not.toBe(first.generation);
+    // A browser gets the worker's environment, so a worker from before a change is not used.
+    process.env.SPARE_WORKER_TEST = "changed";
+    expect((await start()).spare).toBe(false);
+  } finally {
+    delete process.env.SPARE_WORKER_TEST;
+    stop();
+  }
+  expect((await start()).spare).toBe(false);
+}, 60_000);
+
+test("a waiting Firefox worker takes its request while the pipe stays open, and ends when the app closes it", async () => {
+  const spawnWorker = () => Bun.spawn(["node", join(import.meta.dir, "firefox-worker.mjs"), "--aliasmode-firefox-owner=g"], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const open = spawnWorker();
+  open.stdin.write("{}\n");
+  open.stdin.flush();
+  expect(JSON.parse(await new Response(open.stdout).text())).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  await open.exited;
+  const idle = spawnWorker();
+  idle.stdin.end();
+  expect(await idle.exited).toBe(1);
+}, 30_000);
 
 test("a crashed Firefox tab never reads as a closed last window", () => {
   // As Playwright does: a crashed page emits "crash", then leaves the context's page list.

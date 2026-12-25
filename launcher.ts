@@ -2929,7 +2929,10 @@ export class Launcher {
         reservation,
         signal: cancel.overdue.signal,
         onSpawn: (spawned) => {
+          // A worker that was ready before this open has a generation of its own.
+          if (spawned.generation !== owner.generation) forgetFirefoxOwner(owner);
           launch.firefoxOwner = { ...owner, ...spawned };
+          launch.ws = firefoxEndpoint(launch.firefoxOwner);
           this.store.recordLaunch(launch);
         },
         onExit: (info) => this.log(`${profileId}: ${firefoxOwnerExitLine(info)}`),

@@ -89,6 +89,7 @@ async function readConfig() {
     bytes += chunk.length;
     if (bytes > MAX_BYTES) throw typed("invalid_request");
     chunks.push(chunk);
+    if (chunk.includes(10)) break;
   }
   let input;
   try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw typed("invalid_request"); }
@@ -319,7 +320,7 @@ export async function waitForProfileUnlocked(directory, { platform = process.pla
   }
 }
 
-async function launchOwner(input) {
+async function launchOwner(input, driver) {
   if (await sha256File(input.executablePath) !== input.executableSha256) throw typed("operation_failed");
   camouEnvironment(input.config, input.prefs);
   // Firefox reads its font settings through fontconfig, from this file in every process.
@@ -327,7 +328,7 @@ async function launchOwner(input) {
   if (input.timezone) process.env.TZ = input.timezone;
   process.env.ALIASMODE_FIREFOX_SESSION_GENERATION = input.sessionGeneration ?? input.owner.generation;
   let runtime;
-  try { runtime = await import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href); } catch { throw typed("runtime_unavailable"); }
+  try { runtime = await driver; } catch { throw typed("runtime_unavailable"); }
   if (!runtime.firefox) throw typed("runtime_unavailable");
   await waitForProfileUnlocked(input.userDataDir);
   try {
@@ -338,10 +339,26 @@ async function launchOwner(input) {
   }
 }
 
+/** A spare worker can wait for hours. It ends with the app, also when another process holds a copy of its input pipe. */
+function endWithApp() {
+  const app = process.ppid;
+  const timer = setInterval(() => {
+    try {
+      if (process.ppid === app) { process.kill(app, 0); return; }
+    } catch (error) { if (error?.code !== "ESRCH") return; }
+    process.exit(0);
+  }, 5_000);
+  return () => clearInterval(timer);
+}
+
 async function run() {
-  const input = await readConfig();
+  // Load the driver before the request is here: this is most of the time that a worker needs.
+  const driver = import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href);
+  driver.catch(() => {});
+  const requested = endWithApp();
+  const input = await readConfig().finally(requested);
   if (!process.argv.includes(`--aliasmode-firefox-owner=${input.owner.generation}`)) throw typed("invalid_request");
-  const context = await launchOwner(input);
+  const context = await launchOwner(input, driver);
   const browser = context.browser?.();
   let browserPid;
   try { browserPid = await browserPidOf(context, input); }
