@@ -13,6 +13,7 @@ import { CloudProfileEditor, cloudProfileEditorErrorStatus, type CloudProfileEdi
 import { freshIdentity } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import type { Launcher } from "./launcher.ts";
+import { withOwnMachine } from "./machine.ts";
 import { assertSafeProfileId } from "./profile-id.ts";
 import type { ProfileStore } from "./store.ts";
 import type { Profile } from "./types.ts";
@@ -57,8 +58,9 @@ export async function startNewIdentity(deps: NewIdentityDeps, profileId: string)
   const launch = store.getLaunch(profileId);
   const headless = launch?.headless !== undefined ? { headless: launch.headless } : {};
   await waitForHostGpu();
-  const seeds = new Set(store.listProfiles().map((profile) => profile.fingerprintSeed));
-  const fresh = (profile: Profile) => freshIdentity(profile, (seed) => seeds.has(seed));
+  const profiles = store.listProfiles();
+  const seeds = new Set(profiles.map((profile) => profile.fingerprintSeed));
+  const fresh = (profile: Profile) => withOwnMachine(() => freshIdentity(profile, (seed) => seeds.has(seed)), profiles);
   // This computer goes first, and Cloud last: a refusal here must leave the browser open and Cloud unchanged.
   const refusal = launcher.resetUserDataRefusal(profileId);
   if (refusal) throw new NewIdentityError(refusal, 409);
