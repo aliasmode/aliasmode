@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/nan] } }
 permissions: { contents: read }
 jobs:
   look:
-    strategy: { fail-fast: false, matrix: { os: [ macos-15, macos-15-intel, windows-latest, windows-11-arm ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-15, macos-26 ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
@@ -15,17 +15,11 @@ jobs:
         with: { node-version: 22 }
       - shell: bash
         run: |
-          set +e; T=$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP"); O=$T/out; mkdir "$O" "$T/b"; export ONCE=1 PROBE=./caps2.js
-          one() { n=$1; shift; node scripts/osp/p.mjs "$@" --use-mock-keychain > "$O/$n.json" 2> "$O/$n.err" & p=$!; for i in $(seq 150); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n.json"; }
-          case "${{ matrix.os }}" in
-            macos*) ST="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";;
-            *) ST="C:/Program Files/Google/Chrome/Application/chrome.exe"; [ -f "$ST" ] || ST="C:/Program Files (x86)/Google/Chrome/Application/chrome.exe";;
-          esac
-          one stock "$ST"; echo "RESULT $(tr -d '\n' < "$O/stock.json" | cut -c1-6000)"; cat "$O/stock.err" | tail -3
-          case "${{ matrix.os }}" in
-            windows-latest) gh release download gates-candidate-chromium-160-21 -R aliasmode/aliasmode-chromium -p '*.zip' -D "$T/b"; (cd "$T/b"; 7z x -y *.zip > /dev/null); X=$(find "$T/b" -name chrome.exe | head -1);;
-          esac
-          [ -n "$X" ] && for s in windows macos linux; do one ours-$s "$X" --fingerprint=4242 --fingerprint-platform=$s; done
+          set +e; T=$RUNNER_TEMP; O=$T/out; mkdir "$O" "$T/b"; export ONCE=1
+          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; ditto -x -k "$T/cft.zip" "$T/b"
+          ST=$(find "$T/b" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1); "$ST" --version; sw_vers | tail -2
+          one() { n=$1; shift; node scripts/osp/p.mjs "$ST" --use-mock-keychain --ignore-gpu-blocklist "$@" > "$O/$n.json" 2> "$O/$n.err" & p=$!; for i in $(seq 150); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n.json"; tail -c 200 "$O/$n.err"; }
+          PROBE=./hlsl.js one hlsl; PROBE=./shtest.js one shtest; PROBE=./hlsl.js one hlsl2
           bun scripts/gates/lab.mjs seal "$O" "$RUNNER_TEMP/nan.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "nan-${{ matrix.os }}", path: "${{ runner.temp }}/nan.enc" }
