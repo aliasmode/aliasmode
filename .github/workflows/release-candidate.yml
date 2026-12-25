@@ -1076,3 +1076,14 @@ jobs:
             printf 'published release tag does not point to the validated source\n' >&2
             exit 1
           fi
+      - name: Add the copy for new users
+        # aliasmode.com links this copy. Installed apps accept only `_x64-setup.exe` as their update, so GitHub counts new installs and updates apart.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.provenance.outputs.version }}
+        run: |
+          set -euo pipefail
+          copy="AliasMode_${RELEASE_VERSION}_x64-web-setup.exe"
+          cp "signed-current/AliasMode_${RELEASE_VERSION}_x64-setup.exe" "$copy"
+          gh release upload "v${RELEASE_VERSION}" "$copy" --repo "$GITHUB_REPOSITORY"
