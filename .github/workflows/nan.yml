@@ -20,14 +20,14 @@ jobs:
           curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip & gh release download gates-candidate-chromium-160-28 -R aliasmode/aliasmode-chromium -p '*windows*.zip' -D "$T/b" & pip install -q playwright pytest 2>&1 | tail -1 & git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" & wait
           (cd "$T/s"; 7z x -y "$T/cft.zip" > /dev/null); (cd "$T/b"; 7z x -y *.zip > /dev/null); export STOCK=$(find "$T/s" -name chrome.exe | head -1); X=$(find "$T/b" -name chrome.exe | head -1); icacls "$(cygpath -w "$T/s")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
           git -C "$T/cr" checkout -q 0dcdeca74e8a185e955bda85017dcb1b15262553; export CR=$T/cr
-          for s in stock windows macos linux; do python scripts/osp/pipw.py "$X" $s > "$O/pip-$s.txt" 2>&1 & done; wait; SCALES=1.25,1.5,2 HEADED=1 python scripts/osp/pipw.py "$X" stock > "$O/pip-scales.txt" 2>&1; wc -l "$O"/*.txt
+          for s in stock windows macos linux; do python scripts/osp/popnow.py "$X" $s > "$O/now-$s.txt" 2>&1; done; wc -l "$O"/*.txt
           true
       - shell: bash
         run: T=$(cygpath -m "$RUNNER_TEMP"); bun scripts/gates/lab.mjs seal "$T/out" "$RUNNER_TEMP/nan.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "nan-windows-latest", path: "${{ runner.temp }}/nan.enc" }
   mac:
-    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26-intel] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -38,7 +38,7 @@ jobs:
         run: |
           set +e; T=$RUNNER_TEMP; O=$T/out; mkdir "$O" "$T/s"; curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-x64/chrome-mac-x64.zip & (python3 -m venv "$T/v"; "$T/v/bin/pip" install -q playwright pytest 2>&1 | tail -1) & git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" & wait
           (cd "$T/s"; ditto -x -k "$T/cft.zip" .); export STOCK=$(find "$T/s" -path '*MacOS/Google Chrome for Testing' | head -1); git -C "$T/cr" checkout -q 0dcdeca74e8a185e955bda85017dcb1b15262553; export CR=$T/cr
-          SCALES=own "$T/v/bin/python" scripts/osp/pipw.py - stock > "$O/pip-stock.txt" 2>&1; wc -l "$O"/*.txt; true
+          OWNSCALE=1 "$T/v/bin/python" scripts/osp/popnow.py - stock > "$O/now-stock.txt" 2>&1; wc -l "$O"/*.txt; true
       - run: bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/nan.enc"
       - uses: actions/upload-artifact@v4
         with: { name: "nan-${{ matrix.os }}", path: "${{ runner.temp }}/nan.enc" }
