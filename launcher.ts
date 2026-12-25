@@ -67,7 +67,7 @@ import {
   chromiumFontconfigFile, ensureFirefoxFontPack, firefoxFontPackFor, firefoxFontPackPrefs, pruneFirefoxFontPacks,
   type FirefoxFontPack,
 } from "./firefox-fonts.ts";
-import { renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
+import { realProgramPath, renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, personaText, textBucket, writeTextBucketFontconfig, type TextBucket } from "./real-variation.ts";
 import type { EngineKind } from "./software-host.ts";
 import {
@@ -1336,7 +1336,7 @@ export class Launcher {
     let path: string;
     let stat: ReturnType<typeof statSync>;
     try {
-      path = realpathSync(binaryPath);
+      path = realProgramPath(binaryPath);
       stat = statSync(path);
     } catch {
       throw new Error(`approved ${engine} binary cannot be read`);
@@ -1357,7 +1357,7 @@ export class Launcher {
         let finalPath: string;
         let finalStat: ReturnType<typeof statSync>;
         try {
-          finalPath = realpathSync(binaryPath);
+          finalPath = realProgramPath(binaryPath);
           finalStat = statSync(path);
         } catch (error) {
           throw new Error(
@@ -3213,7 +3213,7 @@ export class Launcher {
     let binaryPath = launch.binaryPath;
     let userDataDir = launch.userDataDir;
     try {
-      binaryPath ||= this.unsafeDisableIdentityGates ? this.binaryPath : realpathSync(this.binaryPath);
+      binaryPath ||= this.unsafeDisableIdentityGates ? this.binaryPath : realProgramPath(this.binaryPath);
       userDataDir ||= this.userDataDir(profileId);
     } catch (error) {
       this.log(`legacy launch ${profileId}: configured process identity is unavailable (${error})`);
@@ -5165,7 +5165,7 @@ function normalizedExecutablePath(path: string, windows = IS_WINDOWS): string {
   // was atomically replaced. The running process still belongs to the exact
   // launch path and must remain manageable instead of looking foreign/dead.
   if (!windows) normalized = normalized.replace(/ \(deleted\)$/, "");
-  try { normalized = realpathSync(normalized); } catch { normalized = resolve(normalized); }
+  try { normalized = realProgramPath(normalized); } catch { normalized = resolve(normalized); }
   return windows ? normalized.replace(/\//g, "\\").toLowerCase() : normalized;
 }
 
@@ -5614,6 +5614,15 @@ export function parseDarwinFirefoxPsSnapshot(
 }
 
 async function readDarwinFirefoxProcessSnapshot(): Promise<HostProcessSnapshot | null> {
+  // A process that ends between the list and the kernel query makes one scan incomplete; the next scan is without it.
+  for (let attempt = 0; ; attempt++) {
+    const snapshot = await scanDarwinFirefoxProcesses();
+    if (!snapshot?.incomplete || attempt === 4) return snapshot;
+    await Bun.sleep(50);
+  }
+}
+
+async function scanDarwinFirefoxProcesses(): Promise<HostProcessSnapshot | null> {
   try {
     const child = Bun.spawn(["ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "args="], { stdout: "pipe", stderr: "ignore" });
     const result = await readSnapshotChildBounded(
