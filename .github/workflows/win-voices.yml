@@ -1,0 +1,25 @@
+name: windows voices test
+on: { push: { branches: [tmp/win-voices] } }
+permissions: { contents: read }
+jobs:
+  voices:
+    strategy: { fail-fast: false, matrix: { os: [ windows-2025, windows-11-arm ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\out" | Out-Null; $env:GOOGLE_API_KEY = 'no'
+          $c = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $c) { choco install googlechrome -y --ignore-checksums --no-progress | Select-Object -Last 2; $c = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" }
+          "$c $((Get-Item $c).VersionInfo.ProductVersion)"; ./scripts/osp/voices.ps1 "$env:RUNNER_TEMP\out" $c
+      - shell: bash
+        run: bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/wv.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "winvoices-${{ matrix.os }}", path: "${{ runner.temp }}/wv.enc" }
