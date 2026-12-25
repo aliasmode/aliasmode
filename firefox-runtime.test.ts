@@ -42,14 +42,17 @@ test("a Firefox start uses the waiting worker, and the next start gets a new one
   const executablePath = join(dir, "firefox");
   writeFileSync(executablePath, "not a browser", { mode: 0o755 });
   const executableSha256 = createHash("sha256").update("not a browser").digest("hex");
+  // The app always has its server running. With nothing that runs, Bun on Windows misses the end of a waiting worker.
+  const running = setInterval(() => {}, 1000);
   const start = async () => {
     const reservation = await reserveFirefoxOwner();
     let spawned: FirefoxOwner | undefined;
     const exit = Promise.withResolvers<string>();
-    await expect(startFirefoxOwner(
+    const failed = await startFirefoxOwner(
       { profileId: "p", executablePath, executableSha256, userDataDir: join(dir, "data"), config: {}, headless: true, timeoutMs: 20_000 },
       { reservation, onSpawn: (owner) => { spawned = owner; }, onExit: ({ stderrTail }) => exit.resolve(stderrTail) },
-    )).rejects.toThrow();
+    ).then(() => false, () => true);
+    expect(failed).toBe(true);
     // The worker had the request: it tried to start the browser and says why that failed.
     expect((await exit.promise).trim()).not.toBe("");
     return { spare: spawned!.generation !== reservation.generation, generation: spawned!.generation, endpoint: spawned!.endpoint === reservation.endpoint };
@@ -69,6 +72,7 @@ test("a Firefox start uses the waiting worker, and the next start gets a new one
     stop();
   }
   expect((await start()).spare).toBe(false);
+  clearInterval(running);
 }, 60_000);
 
 test("a waiting Firefox worker takes its request while the pipe stays open, and ends when the app closes it", async () => {
