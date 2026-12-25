@@ -389,11 +389,11 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
     ua: ua("152.0"), locale: "en-US", timezone: "UTC",
   };
   const current = completeProfileFingerprint(legacy);
-  expect(current.firefox!.runtimeVersion).toBe("159.0-beta.43");
-  expect(current.ua).toBe(ua("159.0"));
-  expect(current.firefox!.config).toMatchObject({ "navigator.userAgent": ua("159.0"), "headers.User-Agent": ua("159.0") });
+  expect(current.firefox!.runtimeVersion).toBe("163.0b7-beta.43");
+  expect(current.ua).toBe(ua("163.0"));
+  expect(current.firefox!.config).toMatchObject({ "navigator.userAgent": ua("163.0"), "headers.User-Agent": ua("163.0") });
   // Nothing else of the identity changes.
-  const unchanged = completeProfileFingerprint({ ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "159.0-beta.43" } });
+  const unchanged = completeProfileFingerprint({ ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "163.0b7-beta.43" } });
   expect({ ...current.firefox!.config, "navigator.userAgent": "", "headers.User-Agent": "" })
     .toEqual({ ...unchanged.firefox!.config, "navigator.userAgent": "", "headers.User-Agent": "" });
   expect({ ...current, ua: "", firefox: undefined }).toEqual({ ...unchanged, ua: "", firefox: undefined });
@@ -402,7 +402,7 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
   const payload = encodePortableProfile(completeProfileFingerprint(legacy) as Profile & { engine: "firefox"; firefox: FirefoxProfileConfig });
   expect(payload.schemaVersion).toBe(2);
   expect(Object.keys(payload.profile.firefox).sort()).toEqual(["config", "runtimeVersion", "version"]);
-  expect(payload.profile.firefox.runtimeVersion).toBe("159.0-beta.43");
+  expect(payload.profile.firefox.runtimeVersion).toBe("163.0b7-beta.43");
   expect(decodePortableProfile(payload).profile.firefox).toEqual(current.firefox);
   // A profile from a newer engine is left for the launcher to refuse.
   const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "999.0-beta.1" } };

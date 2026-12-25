@@ -106,7 +106,7 @@ function Install-AcceptanceArtifact(
     throw "candidate browser metadata still names a bundled CloakBrowser"
   }
   if (
-    $metadata.firefox.version -ne "159.0-beta.43" -or
+    $metadata.firefox.version -ne "163.0b7-beta.43" -or
     [string]$metadata.firefox.executable -notmatch '(?i)(?:^|[\\/])aliasmode\.exe$' -or
     [string]$metadata.firefox.sha256 -notmatch '^[a-f0-9]{64}$'
   ) {

@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const FIREFOX_VERSION: &str = "159.0-beta.43";
+const FIREFOX_VERSION: &str = "163.0b7-beta.43";
 const FIREFOX_EXECUTABLE_NAME: &str = if cfg!(windows) {
     "aliasmode.exe"
 } else {

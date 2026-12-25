@@ -262,8 +262,8 @@ export function firefoxGraphicsRenderer(profile: Profile): JsonValue | undefined
   return renderer !== undefined && firefoxPersonaOs(profile, config) === "windows" ? renamedCard(renderer, RADEON_OLD, RADEON) : renderer;
 }
 
-export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
-const FIREFOX_UA_MAJOR_VERSION = "159";
+export const FIREFOX_RUNTIME_VERSION = "163.0b7-beta.43";
+const FIREFOX_UA_MAJOR_VERSION = "163";
 
 /**
  * Generate an OS-matched identity once, for durable profile storage. With a seed the

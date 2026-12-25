@@ -25,15 +25,15 @@ const OWN_RELEASE = "aliasmode.1";
 const PINS = {
   windows: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "4a0c2e49dbb9daaf6aacbf0741f04ce0a2c4d0ddec2a30c32995ebdbf6e154d7",
+    size: 218982278,
+    executableSha256: "9d5f27a2c0b2b867aba3fe307214f46e0811c74b80ca8a00bce0539b22262335",
   },
   macosArm64: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "5fc26bd6e4ddfb09eb8d289fd4314d375a8a8412c4ae6776cc2e4a9918870de3",
+    size: 167421565,
+    executableSha256: "5ba8f34b9c08c6f78a9d46f1003fb08b0ef52bf2433b33fde8a2861b2167ed6e",
   },
   macosX64: {
     version: "160.0.8195.83",
@@ -43,9 +43,9 @@ const PINS = {
   },
   linux: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "82dc214417e0fdcf7f894ddd04c7901e28c6aefa40affdc50435fb605542d0a1",
+    size: 183264170,
+    executableSha256: "799191f905fa1f36002b05431fcf6324cdef7b3a202eb4290cffdbc784fd96b5",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
@@ -55,7 +55,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${release}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-31", "macos-arm64": "gates-candidate-chromium-160-mac-7"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }

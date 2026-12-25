@@ -25,12 +25,12 @@ permissions:
 # whose archive the installer bundles. The release carries that run's archives, which hold no
 # fonts of other operating systems; the app downloads those as font packs when a profile needs them.
 env:
-  ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r3
-  ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256: 3f90bb44d15c8e27a8fb360e973e66204927d991368cbaf102e5765b72004961
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51467585674"
+  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-2
+  ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256: cfeec35d67cc2b948840c96de9a6af8fa2c093dd391c4a97365381c896561f2f
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51844095743"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
-  ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
-  ALIASMODE_FIREFOX_BUILD_SHA: faf11e0a18d2f505de9d6e4fe463fea20e0b6c5c
+  ALIASMODE_FIREFOX_BUILD_BRANCH: tmp/ff163
+  ALIASMODE_FIREFOX_BUILD_SHA: 37af0b6a496fba395d5dba3e091de4598b45e6db
 
 concurrency:
   group: >-
@@ -99,8 +99,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "artifacts/firefox" | Out-Null
-          gh release download $env:ALIASMODE_FIREFOX_RELEASE --repo aliasmode/aliasmode-firefox --pattern "aliasmode-159.0-beta.43-win.x86_64.zip" --dir "artifacts/firefox"
-          $sha = (Get-FileHash -LiteralPath "artifacts/firefox/aliasmode-159.0-beta.43-win.x86_64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          gh release download $env:ALIASMODE_FIREFOX_RELEASE --repo aliasmode/aliasmode-firefox --pattern "aliasmode-163.0b7-beta.43-win.x86_64.zip" --dir "artifacts/firefox"
+          $sha = (Get-FileHash -LiteralPath "artifacts/firefox/aliasmode-163.0b7-beta.43-win.x86_64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sha -cne $env:ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256) { throw "released AliasMode Firefox archive SHA-256 mismatch: $sha" }
       - name: Verify owned AliasMode Firefox artifact
         id: verify
@@ -109,7 +109,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $root = Resolve-Path ".\artifacts\firefox"
           $entries = @(Get-ChildItem -LiteralPath $root -Force)
-          $archiveName = "aliasmode-159.0-beta.43-win.x86_64.zip"
+          $archiveName = "aliasmode-163.0b7-beta.43-win.x86_64.zip"
           if (
             $entries.Count -ne 1 -or
             $entries[0].PSIsContainer -or
@@ -132,7 +132,7 @@ jobs:
           $stderrPath = Join-Path $env:RUNNER_TEMP "firefox-version-stderr.txt"
           $process = Start-Process -FilePath $executable -ArgumentList "--version" -Wait -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
           $version = [IO.File]::ReadAllText($stdoutPath)
-          if ($process.ExitCode -ne 0 -or $version -notmatch '159\.0') {
+          if ($process.ExitCode -ne 0 -or $version -notmatch '163\.0') {
             Write-Host "Firefox version probe exited $($process.ExitCode): $version"
             Write-Host ([IO.File]::ReadAllText($stderrPath))
             throw "owned AliasMode Firefox did not report Firefox 159.0"
@@ -227,7 +227,7 @@ jobs:
           $externalIdentity = @(
             "node-win-x64=22.23.2:1177b4137ba5adaa56354ae40f1080c7450e8ae09cecb47da459d1c52ac99f97"
             "aliasmode-firefox-source=aliasmode/aliasmode-firefox@$env:ALIASMODE_FIREFOX_BUILD_SHA"
-            "aliasmode-firefox-version=159.0-beta.43"
+            "aliasmode-firefox-version=163.0b7-beta.43"
             "aliasmode-firefox-archive-sha256=$env:FIREFOX_ARCHIVE_SHA256"
             "aliasmode-firefox-executable-sha256=$env:FIREFOX_EXECUTABLE_SHA256"
           ) -join "`n"
@@ -413,7 +413,7 @@ jobs:
           WINDOWS_PRODUCT_KEY: ${{ needs.windows_cache.outputs.product_key }}
           WINDOWS_SOURCE: ${{ needs.windows_cache.outputs.source }}
           WINDOWS_VERSION: ${{ needs.windows_cache.outputs.version }}
-          ALIASMODE_FIREFOX_ARCHIVE: ${{ github.workspace }}\artifacts\firefox\aliasmode-159.0-beta.43-win.x86_64.zip
+          ALIASMODE_FIREFOX_ARCHIVE: ${{ github.workspace }}\artifacts\firefox\aliasmode-163.0b7-beta.43-win.x86_64.zip
           ALIASMODE_FIREFOX_ARCHIVE_SHA256: ${{ needs.windows_cache.outputs.firefox_archive_sha256 }}
           ALIASMODE_FIREFOX_EXECUTABLE_SHA256: ${{ needs.windows_cache.outputs.firefox_executable_sha256 }}
         run: |
@@ -556,7 +556,7 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_BASELINE_SHA: ${{ needs.windows_cache.outputs.baseline_bun_sha }}
-          ALIASMODE_FIREFOX_ARCHIVE: ${{ github.workspace }}\artifacts\firefox\aliasmode-159.0-beta.43-win.x86_64.zip
+          ALIASMODE_FIREFOX_ARCHIVE: ${{ github.workspace }}\artifacts\firefox\aliasmode-163.0b7-beta.43-win.x86_64.zip
           ALIASMODE_FIREFOX_ARCHIVE_SHA256: ${{ needs.windows_cache.outputs.firefox_archive_sha256 }}
           ALIASMODE_FIREFOX_EXECUTABLE_SHA256: ${{ needs.windows_cache.outputs.firefox_executable_sha256 }}
         run: |
@@ -651,7 +651,7 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_BASELINE_SHA: ${{ needs.windows_cache.outputs.baseline_bun_sha }}
-          ALIASMODE_FIREFOX_ARCHIVE: ${{ github.workspace }}\artifacts\firefox\aliasmode-159.0-beta.43-win.x86_64.zip
+          ALIASMODE_FIREFOX_ARCHIVE: ${{ github.workspace }}\artifacts\firefox\aliasmode-163.0b7-beta.43-win.x86_64.zip
           ALIASMODE_FIREFOX_ARCHIVE_SHA256: ${{ needs.windows_cache.outputs.firefox_archive_sha256 }}
           ALIASMODE_FIREFOX_EXECUTABLE_SHA256: ${{ needs.windows_cache.outputs.firefox_executable_sha256 }}
         run: |
@@ -836,7 +836,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $metadata = Get-Content ".\src-tauri\generated\browser.json" -Raw | ConvertFrom-Json
           if (
-            $metadata.firefox.version -cne "159.0-beta.43" -or
+            $metadata.firefox.version -cne "163.0b7-beta.43" -or
             [string]$metadata.firefox.sha256 -notmatch '^[a-f0-9]{64}$' -or
             [string]$metadata.firefox.archiveSha256 -notmatch '^[a-f0-9]{64}$' -or
             [string]::IsNullOrWhiteSpace([string]$metadata.firefox.executable)
@@ -852,7 +852,7 @@ jobs:
           $stderrPath = Join-Path $env:RUNNER_TEMP "firefox-version-stderr.txt"
           $process = Start-Process -FilePath $firefox.Path -ArgumentList "--version" -Wait -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
           $version = [IO.File]::ReadAllText($stdoutPath)
-          if ($process.ExitCode -ne 0 -or $version -notmatch '159\.0') {
+          if ($process.ExitCode -ne 0 -or $version -notmatch '163\.0') {
             Write-Host "Firefox version probe exited $($process.ExitCode): $version"
             Write-Host ([IO.File]::ReadAllText($stderrPath))
             throw "owned AliasMode Firefox did not report Firefox 159.0"

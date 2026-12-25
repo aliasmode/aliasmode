@@ -73,15 +73,15 @@ permissions:
   actions: read
   contents: read
 
-# The aliasmode/aliasmode-firefox build.yml run under test (release aliasmode-runtime-159.0-beta.43-r3).
+# The aliasmode/aliasmode-firefox build.yml run under test (release gates-candidate-firefox-163-2).
 # The macOS and Linux jobs install the archive of the release that the app pins; its archives are
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
 env:
-  ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r3
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51467585674"
+  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-2
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "51844095743"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
-  ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
-  ALIASMODE_FIREFOX_BUILD_SHA: faf11e0a18d2f505de9d6e4fe463fea20e0b6c5c
+  ALIASMODE_FIREFOX_BUILD_BRANCH: tmp/ff163
+  ALIASMODE_FIREFOX_BUILD_SHA: 37af0b6a496fba395d5dba3e091de4598b45e6db
 
 jobs:
   windows:
@@ -135,7 +135,7 @@ jobs:
           $sums = Join-Path $root "SHA256SUMS-windows-x86_64"
           if (Test-Path -LiteralPath $sums) {
             $listed = ((Get-Content -LiteralPath $sums -Raw).Trim() -split '\s+')[0]
-            $actual = (Get-FileHash -LiteralPath (Join-Path $root "aliasmode-159.0-beta.43-win.x86_64.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actual = (Get-FileHash -LiteralPath (Join-Path $root "aliasmode-163.0b7-beta.43-win.x86_64.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($listed -cne $actual) { throw "AliasMode Firefox archive does not match its checksum file" }
             Remove-Item -LiteralPath $sums
           }
@@ -144,7 +144,7 @@ jobs:
             $entries.Count -ne 1 -or
             $entries[0].PSIsContainer -or
             (($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) -or
-            $entries[0].Name -cne "aliasmode-159.0-beta.43-win.x86_64.zip"
+            $entries[0].Name -cne "aliasmode-163.0b7-beta.43-win.x86_64.zip"
           ) {
             throw "AliasMode Firefox artifact must contain exactly the approved archive"
           }
@@ -162,7 +162,7 @@ jobs:
           Write-Host "stdout: $version"
           Write-Host "stderr: $versionError"
           (Get-Item -LiteralPath $executables[0].FullName).VersionInfo | Select-Object ProductVersion, FileVersion, CompanyName, ProductName | Format-List
-          if ($process.ExitCode -ne 0 -or $version -notmatch '159\.0') {
+          if ($process.ExitCode -ne 0 -or $version -notmatch '163\.0') {
             throw "owned AliasMode Firefox did not report Firefox 159.0"
           }
           "ALIASMODE_FIREFOX_BINARY_PATH=$($executables[0].FullName)" | Add-Content $env:GITHUB_ENV
@@ -269,17 +269,17 @@ jobs:
             runner: ubuntu-24.04
             platform: linux
             architecture: x86_64
-            archive: aliasmode-159.0-beta.43-lin.x86_64.zip
+            archive: aliasmode-163.0b7-beta.43-lin.x86_64.zip
           - name: macOS arm64
             runner: macos-15
             platform: darwin
             architecture: arm64
-            archive: aliasmode-159.0-beta.43-mac.arm64.zip
+            archive: aliasmode-163.0b7-beta.43-mac.arm64.zip
           - name: macOS x64
             runner: macos-15-intel
             platform: darwin
             architecture: x86_64
-            archive: aliasmode-159.0-beta.43-mac.x86_64.zip
+            archive: aliasmode-163.0b7-beta.43-mac.x86_64.zip
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -361,7 +361,7 @@ jobs:
             grep -Eq 'Mach-O.*${{ matrix.architecture }}' <<<"$binary_info"
           fi
           version="$("$ALIASMODE_FIREFOX_BINARY_PATH" --version 2>&1)"
-          [[ "$version" =~ 159\.0 ]]
+          [[ "$version" =~ 163\.0 ]]
           printf 'Firefox native binary: %s\n' "$binary_info"
           printf 'Firefox version: %s\n' "$version"
       - name: Prove source setup supplies Cloud browser runtimes
