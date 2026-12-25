@@ -25,9 +25,9 @@ const OWN_RELEASE = "aliasmode.1";
 const PINS = {
   windows: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "7e16003b54400eff32611a8e58080369aeb1194fccd345d6687cab24426dc7d0",
+    size: 219001911,
+    executableSha256: "cf3f2a2123a2ec65333ddcdb2cfc9cb5ce4eff7f72925011f3069392a550019a",
   },
   macosArm64: {
     version: "160.0.8195.83",
