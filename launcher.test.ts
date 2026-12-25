@@ -2982,6 +2982,9 @@ test("buildArgs omits --headless when headful, and adds it only when headless", 
   const argsHeadful = headful.buildArgs(profile, 9333, "/data", []);
   expect(argsHeadful.some((a) => a.startsWith("--headless"))).toBe(false); // raw chromium: any --headless = headless ON
   expect(headful.buildArgs(profile, 9333, "/data", [], undefined, true)).toContain("--headless=new");
+  const own = { ...profile, chromiumRuntime: "aliasmode" as const, screenWidth: 1920, screenHeight: 1200 };
+  expect(headful.buildArgs(own, 9333, "/data", [], undefined, true)).toContain("--screen-info={1920x1200}");
+  expect(headful.buildArgs(own, 9333, "/data", []).some((a) => a.startsWith("--screen-info"))).toBe(false);
 
   const headless = new Launcher({ store, binaryPath: "/fake", headless: true, spawn: f.spawn, fetch: f.fetchFn, ensureCookies: async () => ({ injected: true }) });
   const argsHeadless = headless.buildArgs(profile, 9333, "/data", []);

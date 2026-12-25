@@ -1637,6 +1637,8 @@ export class Launcher {
     // headless ON. So headful = omit the flag entirely; headless = pass it.
     // Headful matches AdsPower (real windows) and avoids the headless signal.
     if (headless) args.push("--headless=new");
+    // Without it a headless display has 800x600, and pop-ups and fullscreen pages get no larger.
+    if (headless && profile.chromiumRuntime) args.push(`--screen-info={${profile.screenWidth}x${profile.screenHeight}}`);
     if (restoreLastSession) args.push("--restore-last-session");
     // Only AliasMode's own builds keep running after the last window closes with a usable browser
     // context. On macOS the process stays without it, but reading cookies then fails.
