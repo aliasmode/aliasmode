@@ -1,12 +1,12 @@
 name: fpro
 on: { push: { branches: [tmp/fpro] } }
 permissions: { contents: read }
-env: { TAG: gates-candidate-chromium-160-28 }
+env: { TAG: gates-candidate-chromium-160-30 }
 jobs:
   win:
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { seeds: ["4242 777 31337", "101 202 303", "404 505 606"] } }
+    strategy: { fail-fast: false, matrix: { lane: [stock, ours, fonts] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,14 +21,13 @@ jobs:
           export MSYS_NO_PATHCONV=1; icacls "$(cygpath -w "$T/c")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1; icacls "$(cygpath -w "$T/e")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q | tail -1
       - shell: bash
         run: |
-          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
-          P="--fingerprint=4242 --fingerprint-platform=windows"; H="--fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"; OFF="2,curves=0,gradients=0,webgl=0,fonts=0,emoji=0,text=0"
-          r() { n=$1; w=$2; shift 2; timeout 120 node fpro/hands.mjs "$O/$w-$n.json" $w "$@" 2>&1 | tail -1; }
-          only() { o=2; for k in curves gradients webgl fonts emoji text; do case " $* " in *" $k "*) ;; *) o=$o,$k=0;; esac; done; echo --fingerprint-noise=$o; }
-          D2="--fingerprint-noise=2,fonts=0,webgl=0"; TG="--text-gamma=1.95 --text-contrast=0.62"; C="--fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2"; s1=$(echo "${{ matrix.seeds }}" | cut -d" " -f1)
-          seed() { echo "--fingerprint=$1 --fingerprint-platform=windows $C"; }
-          lane1() { for s in ${{ matrix.seeds }}; do r host-$s op "$E" $(seed $s) $H $D2; done; r stock op "$ST"; }
-          lane2() { for s in ${{ matrix.seeds }}; do r host-$s fp "$E" $(seed $s) $H $D2; done; r stock fp "$ST"; }
-          lane3() { r claim-$s1 op "$E" $(seed $s1) $D2; r claim-$s1 fp "$E" $(seed $s1) $D2; r tg-$s1 op "$E" $(seed $s1) $H $D2 $TG; r tg-$s1 fp "$E" $(seed $s1) $H $D2 $TG; }
-          lane1 > l1.txt & lane2 > l2.txt & lane3 > l3.txt & wait; cat l1.txt l2.txt l3.txt
-          for v in stock host-$s1 claim-$s1 tg-$s1; do python fpro/rawdump.py "$O/fp-$v.json" $v; done; true
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; n=0
+          v() { n=$((n+1)); name=$1; cdp=$2; exe=$3; shift 3; timeout 150 node fpro/idx.mjs "$O/$(printf %02d $n)-$name.json" "$exe" "$cdp" "$@" 2>&1 | tail -1; sleep 45; }
+          TOUCH='[["Emulation.setTouchEmulationEnabled",{"enabled":true,"maxTouchPoints":10}]]'; CORES='[["Emulation.setHardwareConcurrencyOverride",{"hardwareConcurrency":2}]]'
+          H="--fingerprint-platform=windows --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"
+          case ${{ matrix.lane }} in
+            stock) v base '[]' "$ST"; v touch "$TOUCH" "$ST"; v base-again '[]' "$ST"; v scale125 '[]' "$ST" --force-device-scale-factor=1.25; v cores2 "$CORES" "$ST"; v touch-again "$TOUCH" "$ST"; v dark '[]' "$ST" --force-dark-mode ;;
+            ours) v 4242 '[]' "$E" --fingerprint=4242 $H; v 4242-touch "$TOUCH" "$E" --fingerprint=4242 $H; v 31337 '[]' "$E" --fingerprint=31337 $H; v 31337-touch "$TOUCH" "$E" --fingerprint=31337 $H; v 4242-again '[]' "$E" --fingerprint=4242 $H; v 4242-screen '[]' "$E" --fingerprint=4242 $H --fingerprint-screen-width=2560 --fingerprint-screen-height=1440 --fingerprint-device-memory=8 ;;
+            fonts) pip install -q fonttools; v base '[]' "$ST"; python fpro/font.py "Fira Code"; v free-font '[]' "$ST"; python fpro/font.py "Open Sans"; python fpro/font.py "Lato"; python fpro/font.py "Roboto"; v four-free-fonts '[]' "$ST"; python fpro/font.py "Century Gothic"; v office-font '[]' "$ST"; v office-again '[]' "$ST" ;;
+          esac
+          python fpro/letters.py "$O"; true
