@@ -1,0 +1,1 @@
+(async () => { const t = performance.now(), get = () => speechSynthesis.getVoices(); get(); while (!get().length && performance.now() - t < 8000) await new Promise((r) => setTimeout(r, 50)); await new Promise((r) => setTimeout(r, 400)); return { lang: navigator.languages, voices: get().map((v) => [v.name, v.lang, v.localService, v.default].join("|")) }; })()
