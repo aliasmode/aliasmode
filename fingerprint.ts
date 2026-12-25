@@ -233,7 +233,7 @@ export function editedProfileHardware(profile: Profile, cores: number | undefine
  * the menu bar on a Mac, GNOME's dock and top bar on Linux (the engine's own desktops, its
  * furniture.json). No window manager puts a window on them.
  */
-const DESKTOP_BARS: Record<string, { left: number; top: number }> = { macos: { left: 79, top: 33 }, linux: { left: 72, top: 32 } };
+const DESKTOP_BARS: Record<string, { left: number; top: number }> = { macos: { left: 79, top: 44 }, linux: { left: 66, top: 32 } };
 
 /** A window's place on its screen and its size, as pages measure them. */
 export interface WindowPlace {
