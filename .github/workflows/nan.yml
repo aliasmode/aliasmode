@@ -21,6 +21,7 @@ jobs:
           AI="--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none --disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend"
           one() { n=$1; e=$2; q=$3; shift 3; PROBE=./$q.js node scripts/osp/p.mjs "$e" --use-mock-keychain --ignore-gpu-blocklist "$@" > "$O/$n-$q.json" 2> "$O/$n-$q.err" & p=$!; for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; wc -c "$O/$n-$q.json"; taskkill //F //IM chrome.exe > /dev/null 2>&1; }
           for q in caps caps2 relaxed nan2 hlsl; do one stock "$ST" $q; for s in windows macos linux; do one $s "$X" $q --fingerprint=4242 --fingerprint-platform=$s $AI; done; one host "$X" $q --fingerprint=4242 --fingerprint-platform=windows --fingerprint-gpu-host $AI; done
+          true
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - shell: bash
