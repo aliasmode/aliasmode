@@ -6,7 +6,7 @@ jobs:
   win:
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { lane: [stock, ours, fonts] } }
+    strategy: { fail-fast: false, matrix: { lane: [stock, ours, cores] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,9 +25,10 @@ jobs:
           v() { n=$((n+1)); name=$1; cdp=$2; exe=$3; shift 3; timeout 150 node fpro/idx.mjs "$O/$(printf %02d $n)-$name.json" "$exe" "$cdp" "$@" 2>&1 | tail -1; sleep 45; }
           TOUCH='[["Emulation.setTouchEmulationEnabled",{"enabled":true,"maxTouchPoints":10}]]'; CORES='[["Emulation.setHardwareConcurrencyOverride",{"hardwareConcurrency":2}]]'
           H="--fingerprint-platform=windows --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-gpu-host --disable-features=AllowSwiftShaderFallback"
+          on() { python fpro/screen.py 900 & S=$!; sleep 3; }; off() { kill $S; taskkill //F //IM python.exe > /dev/null 2>&1; sleep 3; }
           case ${{ matrix.lane }} in
-            stock) v base '[]' "$ST"; v touch "$TOUCH" "$ST"; v base-again '[]' "$ST"; v scale125 '[]' "$ST" --force-device-scale-factor=1.25; v cores2 "$CORES" "$ST"; v touch-again "$TOUCH" "$ST"; v dark '[]' "$ST" --force-dark-mode ;;
-            ours) v 4242 '[]' "$E" --fingerprint=4242 $H; v 4242-touch "$TOUCH" "$E" --fingerprint=4242 $H; v 31337 '[]' "$E" --fingerprint=31337 $H; v 31337-touch "$TOUCH" "$E" --fingerprint=31337 $H; v 4242-again '[]' "$E" --fingerprint=4242 $H; v 4242-screen '[]' "$E" --fingerprint=4242 $H --fingerprint-screen-width=2560 --fingerprint-screen-height=1440 --fingerprint-device-memory=8 ;;
-            fonts) pip install -q fonttools; v base '[]' "$ST"; python fpro/font.py "Fira Code"; v free-font '[]' "$ST"; python fpro/font.py "Open Sans"; python fpro/font.py "Lato"; python fpro/font.py "Roboto"; v four-free-fonts '[]' "$ST"; python fpro/font.py "Century Gothic"; v office-font '[]' "$ST"; v office-again '[]' "$ST" ;;
+            stock) v base '[]' "$ST"; on; v screen '[]' "$ST"; off; v base-again '[]' "$ST"; on; v screen-again '[]' "$ST"; off ;;
+            ours) v 4242 '[]' "$E" --fingerprint=4242 $H; on; v 4242-screen '[]' "$E" --fingerprint=4242 $H; v 31337-screen '[]' "$E" --fingerprint=31337 $H; off; v 31337 '[]' "$E" --fingerprint=31337 $H; on; v 8919-screen '[]' "$E" --fingerprint=8919 $H; off ;;
+            cores) v 4242 '[]' "$E" --fingerprint=4242 $H; v 4242-cores2 '[]' "$E" --fingerprint=4242 $H --fingerprint-hardware-concurrency=2; v 31337-cores2 '[]' "$E" --fingerprint=31337 $H --fingerprint-hardware-concurrency=2; v 4242-cores8 "[[\"Emulation.setHardwareConcurrencyOverride\",{\"hardwareConcurrency\":8}]]" "$E" --fingerprint=4242 $H; v 4242-cores6 "[[\"Emulation.setHardwareConcurrencyOverride\",{\"hardwareConcurrency\":6}]]" "$E" --fingerprint=4242 $H; v 4242-again '[]' "$E" --fingerprint=4242 $H ;;
           esac
           python fpro/letters.py "$O"; true
