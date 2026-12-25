@@ -1,0 +1,48 @@
+name: Google headers of three versions (throwaway)
+on:
+  push:
+    branches: [tmp/google-headers-all]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-latest]
+        channel: [stable, "160", beta]
+        exclude: [{os: ubuntu-latest, channel: "160"}]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CH: ${{ matrix.channel }}
+      WIN160: https://dl.google.com/release2/chrome/adw332sppdjebm6drwvm3klcy6uq_160.0.8195.19/160.0.8195.19_chrome_installer_uncompressed.exe
+      MAC160: https://dl.google.com/release2/chrome/fsmodjiawnlhvvnmxaoep4lbnu_160.0.8195.19/com-google-chrome-beta_160.0.8195.19_all_aceenyco33y35md2sem3nmmd3r7q.crx3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chrome (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:CH -eq '160') { curl.exe -fsSL -o "$env:RUNNER_TEMP\s.exe" $env:WIN160; Start-Process "$env:RUNNER_TEMP\s.exe" -Wait -ArgumentList '--system-level --do-not-launch-chrome' }
+          else { $m = if ($env:CH -eq 'beta') { 'beta/googlechromebetastandaloneenterprise64.msi' } else { 'googlechromestandaloneenterprise64.msi' }; curl.exe -fsSL -o "$env:RUNNER_TEMP\c.msi" "https://dl.google.com/dl/chrome/install/$m"; Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\c.msi`" /qn /norestart" }
+          $d = if ($env:CH -eq 'beta') { 'C:\Program Files\Google\Chrome Beta\Application' } else { 'C:\Program Files\Google\Chrome\Application' }
+          (Get-Item "$d\chrome.exe").VersionInfo.ProductVersion; Get-ChildItem $d -Recurse -Filter '*compan*' | ForEach-Object { "$($_.FullName) $($_.Length)" }
+          "EXE=$d\chrome.exe" >> $env:GITHUB_ENV
+      - name: Chrome (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          case "$CH" in 160) curl -fsSLo c.crx3 "$MAC160"; python3 -I -c 'import shutil, zipfile; z = zipfile.ZipFile("c.crx3"); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open("c.dmg", "wb"))';; beta) curl -fsSLo c.dmg https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg;; *) curl -fsSLo c.dmg https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg;; esac
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/m" c.dmg >/dev/null; A=$(basename "$(ls -d m/Google\ Chrome*.app | head -1)" .app); cp -R "m/$A.app" .; hdiutil detach "$PWD/m" >/dev/null || true
+          find "$A.app" -iname '*compan*' -exec ls -l {} \;; echo "EXE=$PWD/$A.app/Contents/MacOS/$A" >> "$GITHUB_ENV"
+      - name: Chrome (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"; curl -fsSLo c.deb "https://dl.google.com/linux/direct/google-chrome-${CH}_current_amd64.deb"; dpkg-deb -x c.deb x; find x -iname '*compan*' -exec ls -l {} \;
+          echo "EXE=$(ls -d "$PWD"/x/opt/google/chrome*)/chrome" >> "$GITHUB_ENV"
+      - name: Headers
+        shell: bash
+        run: |
+          date -u +%FT%TZ; if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node allh.mjs "$EXE" > r.json; else node allh.mjs "$EXE" > r.json; fi; date -u +%FT%TZ
+          node -e 'const d=JSON.parse(require("fs").readFileSync("r.json"));for(const u of ["/start","/fetch"])console.log("ROW",process.env.RUNNER_OS,process.env.CH,u,JSON.stringify((d[u]??[]).filter(([k])=>/^x-|^user-agent/i.test(k))),(d[u]??[]).map(([k])=>k).join(","));if(d.error)console.log("ROW error",JSON.stringify(d))'
