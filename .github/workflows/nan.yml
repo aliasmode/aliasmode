@@ -3,7 +3,31 @@ on: { push: { branches: [tmp/nan] } }
 permissions: { contents: read }
 env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
 jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: bash
+        run: |
+          set +e; T=$RUNNER_TEMP; O=$T/out; mkdir "$O" "$T/b" "$T/s"
+          curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip & gh release download gates-candidate-chromium-160-mac-7 -R aliasmode/aliasmode-chromium -p '*macos-arm64.zip' -D "$T/b" & (python3 -m venv "$T/v"; "$T/v/bin/pip" install -q playwright==1.66.1 pytest==9.2.0 pillow) & git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" & wait
+          ditto -x -k "$T/cft.zip" "$T/s"; ditto -x -k "$T"/b/*.zip "$T/b"; xattr -cr "$T/b" "$T/s"; export STOCK=$(find "$T/s" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1) X=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1); ls -l "$STOCK" "$X"
+          git -C "$T/cr" checkout -q ffe465f0e96d412fd2a7c4bc163a19fd43779f1a; export CR=$T/cr
+          bun scripts/osp/bgraw.mjs "$STOCK" --use-mock-keychain > "$O/raw-stock.txt" 2>&1; for s in windows macos linux; do bun scripts/osp/bgraw.mjs "$X" --use-mock-keychain --fingerprint=42 --fingerprint-platform=$s --window-size=900,600 --window-position=40,40 --force-device-scale-factor=1 > "$O/raw-$s.txt" 2>&1; done
+          HEADED=1 "$T/v/bin/python" scripts/osp/pipw.py "$X" > "$O/pip.txt" 2>&1; HEADED=1 "$T/v/bin/python" scripts/osp/popnow.py "$X" > "$O/now.txt" 2>&1; wc -l "$O"/*.txt
+          cd "$CR/tests"; PYTHONPATH="$CR/python" "$T/v/bin/python" -m pytest -q --tb=short -rf -p no:cacheprovider --modes=bare --binary "$X" test_memory.py test_call_codecs.py > "$O/new.txt" 2>&1; tail -1 "$O/new.txt"
+          true
+      - shell: bash
+        run: bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/nan.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "nan-macos-15", path: "${{ runner.temp }}/nan.enc" }
   win:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
