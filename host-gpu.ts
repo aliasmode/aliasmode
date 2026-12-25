@@ -4,7 +4,6 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { intelMacGraphicsVendor } from "./firefox-config.ts";
 
 export type GpuVendor = "nvidia" | "intel" | "amd" | "apple" | "qualcomm";
 
@@ -63,6 +62,25 @@ export async function spawnText(command: string[]): Promise<string> {
   if (child.signalCode) throw new Error("GPU detection timed out");
   if (code !== 0) throw new Error(`GPU detection exited with code ${code}`);
   return text;
+}
+
+/**
+ * The GPU vendor of an Intel Mac, from `system_profiler SPDisplaysDataType -json`. A Mac with
+ * both draws WebGL on its integrated Intel GPU unless a page asks for high performance.
+ */
+export function intelMacGraphicsVendor(report: string): "intel" | "amd" | undefined {
+  let cards: unknown;
+  try {
+    cards = (JSON.parse(report) as { SPDisplaysDataType?: unknown }).SPDisplaysDataType;
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(cards)) return undefined;
+  const names = cards.map((card) => ["spdisplays_vendor", "sppci_vendor", "sppci_model", "_name"]
+    .map((key) => String(card?.[key] ?? "")).join(" ").toLowerCase());
+  if (names.some((name) => name.includes("intel"))) return "intel";
+  if (names.some((name) => /amd|radeon|vendor_ati|\bati\b/.test(name))) return "amd";
+  return undefined;
 }
 
 /** Detect this computer's GPU. Undefined when it has none that a GPU family covers; rejects when it could not be read. */

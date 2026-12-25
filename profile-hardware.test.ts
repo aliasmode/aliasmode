@@ -126,7 +126,7 @@ test("the profile edit view shows the stored graphics card and cores", async () 
     gpu: firefox.firefox!.config["webGl:renderer"],
     cores: firefox.firefox!.config["navigator.hardwareConcurrency"],
   });
-  expect((await view(mac.id)).hardware.gpu).toBe("Apple M1, or similar");
+  expect((await view(mac.id)).hardware.gpu).toBe("ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar");
   // Nothing is stored for a profile from before this field, so the dialog keeps "Automatic".
   expect((await view(legacy.id)).hardware).toBeUndefined();
   store.close();

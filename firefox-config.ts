@@ -33,13 +33,8 @@ interface GraphicsIdentity {
   keys: Record<string, JsonValue>;
 }
 
-export type MacGraphicsVendor = "intel" | "amd";
-const INTEL_MAC_VENDORS: Record<MacGraphicsVendor, string> = { intel: "Intel Inc.", amd: "ATI Technologies Inc." };
-/**
- * Logical processors of Intel Macs per card class: Intel graphics only (MacBook Air, 13-inch
- * MacBook Pro, Mac mini) or an AMD card (15- and 16-inch MacBook Pro, 27-inch iMac).
- */
-const INTEL_MAC_THREADS: Record<MacGraphicsVendor, number[]> = { intel: [4, 8], amd: [8, 12, 16] };
+/** Logical processors of Intel Macs. */
+const INTEL_MAC_THREADS = [4, 8, 12, 16];
 
 /**
  * Logical processors of computers per graphics class that stock Firefox reports. Its
@@ -61,12 +56,11 @@ const GRAPHICS_THREADS: Array<[RegExp, number[]]> = [
 
 /**
  * Keep the processor count to one a computer with the profile's graphics card has. A macOS profile
- * on an Intel Mac reports a count of its card's class of Mac; one with Apple graphics keeps its own.
+ * keeps its own, and on an Intel Mac it reports a count of those Macs.
  */
 function fitThreads(config: Record<string, JsonValue>, os: PersonaOs, intelMac: boolean, fraction: (key: string) => number): void {
-  if (!storesGraphics(config)) return;
   const threads = os === "macos"
-    ? intelMac ? INTEL_MAC_THREADS[config["webGl:vendor"] === INTEL_MAC_VENDORS.amd ? "amd" : "intel"] : undefined
+    ? intelMac ? INTEL_MAC_THREADS : undefined
     : GRAPHICS_THREADS.find(([pattern]) => pattern.test(String(config["webGl:renderer"])))?.[1];
   if (threads && !threads.includes(Number(config["navigator.hardwareConcurrency"]))) {
     config["navigator.hardwareConcurrency"] = threads[Math.floor(fraction(os === "macos" ? "intelMac:threads" : "threads") * threads.length)]!;
@@ -108,6 +102,14 @@ export function firefoxCardName(adapter: string): string | undefined {
   return number >= 1000 && number < 5000 ? "Intel(R) HD Graphics" : INTEL_NUMBERED;
 }
 
+const METAL_VENDOR = "Google Inc. (Apple)", METAL_RENDERER = "ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or similar";
+/** getParameter values by the number of the constant: the names, then the limits that Metal changed. */
+const METAL_PARAMETERS: Record<number, JsonValue> = {
+  7937: METAL_RENDERER, 37445: METAL_VENDOR, 37446: METAL_RENDERER,
+  33000: 2147483647, 33001: 2147483647, 33901: [1, 511], 34045: 15, 35374: 32, 35375: 32, 35376: 16384, 35377: 69632, 35379: 69632, 35380: 16,
+  35659: 120, 35661: 32, 35978: 128, 36203: 4294967294, 36348: 30, 37137: 0, 37154: 120, 37157: 120,
+};
+
 /** Graphics keys with the card's name replaced where they show it: the renderer and both parameter lists. */
 function renamedCard<T>(keys: T, from: string, to: string): T {
   return JSON.parse(JSON.stringify(keys).replaceAll(from, to)) as T;
@@ -118,13 +120,13 @@ function renamedCard<T>(keys: T, from: string, to: string): T {
  * common they are. Each has the vendor, the renderer and the matching WebGL limits.
  * Software renderers are left out: they are no device identity. So are names without
  * ", or similar", recorded with an old or changed Firefox. On macOS only Apple's:
- * stock Firefox names every Apple Silicon GPU "Apple M1, or similar" (SanitizeRenderer.cpp),
+ * stock Firefox names every Apple Silicon GPU by its first one (SanitizeRenderer.cpp),
  * and the set's Intel, AMD and Direct3D rows are no current Mac. Its 8192 texture limits are
  * the ones stock Firefox reports and enforces on every Mac (GLContext.cpp, bug 1544446).
- * An Intel Mac shows its own Intel or AMD card instead (intelMac). The set was recorded before
- * Firefox 154, which gives most Windows cards of the old Radeon class another one (firefoxCardName).
+ * The set was recorded before Firefox 154, which gives most Windows cards of the old Radeon class
+ * another one (firefoxCardName), and before 160, which draws with Metal on Macs (metalGraphics).
  */
-const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac", GraphicsIdentity[]>> => {
+const graphicsIdentities = await (async (): Promise<Record<PersonaOs, GraphicsIdentity[]>> => {
   const database = Database.deserialize(new Uint8Array(await Bun.file(webglDataPath).arrayBuffer()));
   const rows = database
     .prepare("SELECT renderer, data, win, mac, lin FROM webgl_fingerprints ORDER BY vendor, renderer, data")
@@ -138,14 +140,35 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
   });
   return {
     windows: renamedCard(forSystem("win"), RADEON_OLD, RADEON),
-    macos: forSystem("mac", isAppleGraphics),
+    macos: forSystem("mac", (keys) => keys["webGl:vendor"] === "Apple").map((option) => ({ ...option, keys: metalGraphics(option.keys) })),
     linux: forSystem("lin"),
-    intelMac: forSystem("mac", (keys) => isIntelMacGraphics(keys)),
   };
 })();
 
+/**
+ * Apple graphics recorded on Apple's OpenGL, as Firefox shows them since version 160: it draws WebGL
+ * with ANGLE over Metal there. Read from stock Firefox 163.0b7 on an Apple M1; an M4 Max has the same
+ * limits. The extensions that every system has are added at launch (currentWebGl).
+ */
+function metalGraphics(recorded: Record<string, JsonValue>): Record<string, JsonValue> {
+  const keys = structuredClone(recorded);
+  Object.assign(keys, { "webGl:vendor": METAL_VENDOR, "webGl:renderer": METAL_RENDERER });
+  for (const context of ["webGl", "webGl2"]) {
+    const parameters = keys[`${context}:parameters`] as Record<string, JsonValue>;
+    // A null is a value that this kind of context does not have.
+    for (const [name, value] of Object.entries(METAL_PARAMETERS)) if (parameters[name] !== null) parameters[name] = value;
+    keys[`${context}:supportedExtensions`] = [
+      ...keys[`${context}:supportedExtensions`] as string[], "EXT_texture_compression_bptc", "WEBGL_compressed_texture_astc",
+    ];
+    // LOW_INT, MEDIUM_INT and HIGH_INT of both kinds of shader.
+    const precisions = keys[`${context}:shaderPrecisionFormats`] as Record<string, JsonValue>;
+    for (const name of Object.keys(precisions)) if (/,(36339|36340|36341)$/.test(name)) precisions[name] = { rangeMin: 31, rangeMax: 30, precision: 0 };
+  }
+  return keys;
+}
+
 const GPU_VENDOR_CARDS: Record<string, RegExp> = {
-  nvidia: /NVIDIA|GeForce/, intel: /Intel/, amd: /\bAMD\b|\bATI\b|Radeon/, apple: /^Apple/, qualcomm: /Qualcomm|Adreno/,
+  nvidia: /NVIDIA|GeForce/, intel: /Intel/, amd: /\bAMD\b|\bATI\b|Radeon/, apple: /Apple/, qualcomm: /Qualcomm|Adreno/,
 };
 
 /**
@@ -169,12 +192,6 @@ export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?
   return pickGraphics(family.length ? family : graphicsIdentities[platformOs], seed);
 }
 
-/** The card of a macOS profile on an Intel Mac: one of that Mac's GPU vendor when it is known. */
-function intelMacGraphicsIdentity(seed: number, vendor?: MacGraphicsVendor): Record<string, JsonValue> {
-  const options = graphicsIdentities.intelMac.filter((option) => isIntelMacGraphics(option.keys, vendor));
-  return pickGraphics(options.length ? options : graphicsIdentities.intelMac, seed);
-}
-
 function pickGraphics(options: GraphicsIdentity[], seed: number): Record<string, JsonValue> {
   const total = options.reduce((sum, option) => sum + option.weight, 0);
   let remaining = seedFraction(seed) * total;
@@ -190,10 +207,9 @@ const NEVER_SHOWN_EXTENSIONS = new Set(["WEBGL_multi_draw", "WEBGL_clip_cull_dis
 const MAX_UNIFORM_BLOCK_SIZE = "35376";
 
 /**
- * Bring a stored graphics identity to what stock Firefox 159 shows on that card. The data set was
+ * Bring a stored graphics identity to what stock Firefox 163 shows on that card. The data set was
  * recorded with Firefox 146 and older, and stored profiles keep its values. Since then Firefox:
- * - shows EXT_depth_clamp, EXT_polygon_offset_clamp, EXT_clip_control and EXT_texture_mirror_clamp_to_edge
- *   with Direct3D 11 and with the OpenGL drivers of Linux. OpenGL 4.1 of macOS has only the first.
+ * - shows EXT_depth_clamp, EXT_polygon_offset_clamp, EXT_clip_control and EXT_texture_mirror_clamp_to_edge.
  * - shows EXT_texture_norm16 on WebGL2.
  * - makes WebGL1 on the same OpenGL profile as WebGL2, so both show the same line and point sizes.
  * - caps the uniform block size at 64 KiB.
@@ -211,7 +227,7 @@ function currentWebGl(config: Record<string, JsonValue>, os: PersonaOs): void {
       if (config[key] !== undefined) config[key] = renamedCard(config[key]!, RADEON_OLD, RADEON);
     }
   }
-  const added = os === "macos" ? [] : ["EXT_depth_clamp", "EXT_polygon_offset_clamp", "EXT_clip_control", "EXT_texture_mirror_clamp_to_edge"];
+  const added = ["EXT_depth_clamp", "EXT_polygon_offset_clamp", "EXT_clip_control", "EXT_texture_mirror_clamp_to_edge"];
   for (const [context, own] of [["webGl", []], ["webGl2", ["EXT_texture_norm16"]]] as const) {
     const list = config[`${context}:supportedExtensions`];
     if (!isStrings(list)) continue;
@@ -231,55 +247,19 @@ function currentWebGl(config: Record<string, JsonValue>, os: PersonaOs): void {
   config["webGl2:parameters"] = second;
 }
 
-function isAppleGraphics(config: Record<string, JsonValue>): boolean {
-  return config["webGl:vendor"] === "Apple" && String(config["webGl:renderer"]).startsWith("Apple");
-}
-
 const storesGraphics = (config: Record<string, JsonValue>) => config["webGl:vendor"] !== undefined || config["webGl:renderer"] !== undefined;
 
-/**
- * The card for a macOS profile saved with another kind (a Windows Direct3D one, say): Apple's,
- * and on an Intel Mac an Intel or AMD one of that Mac's vendor, because pages draw on the real GPU.
- */
-function replacedGraphics(
-  profile: Profile, config: Record<string, JsonValue>, intelMac?: { vendor?: MacGraphicsVendor },
-): Record<string, JsonValue> | undefined {
-  if (!storesGraphics(config) || firefoxPersonaOs(profile, config) !== "macos") return undefined;
-  if (intelMac) {
-    return isIntelMacGraphics(config, intelMac.vendor) ? undefined : intelMacGraphicsIdentity(profile.fingerprintSeed, intelMac.vendor);
-  }
-  return isAppleGraphics(config) ? undefined : graphicsIdentity("macos", profile.fingerprintSeed);
+/** Apple's card of today for a macOS profile saved with another: Apple's under OpenGL (metalGraphics), or a Windows one, say. */
+function replacedGraphics(profile: Profile, config: Record<string, JsonValue>): Record<string, JsonValue> | undefined {
+  if (!storesGraphics(config) || firefoxPersonaOs(profile, config) !== "macos" || config["webGl:renderer"] === METAL_RENDERER) return undefined;
+  return graphicsIdentity("macos", profile.fingerprintSeed);
 }
 
 /** The graphics card a launch of this profile shows, when the profile stores one (firefoxLaunchConfig). */
-export function firefoxGraphicsRenderer(profile: Profile, intelMac?: { vendor?: MacGraphicsVendor }): JsonValue | undefined {
+export function firefoxGraphicsRenderer(profile: Profile): JsonValue | undefined {
   const config = profile.firefox?.config ?? {};
-  const renderer = (replacedGraphics(profile, config, intelMac) ?? config)["webGl:renderer"];
+  const renderer = (replacedGraphics(profile, config) ?? config)["webGl:renderer"];
   return renderer !== undefined && firefoxPersonaOs(profile, config) === "windows" ? renamedCard(renderer, RADEON_OLD, RADEON) : renderer;
-}
-
-function isIntelMacGraphics(config: Record<string, JsonValue>, vendor?: MacGraphicsVendor): boolean {
-  const vendors = vendor ? [INTEL_MAC_VENDORS[vendor]] : Object.values(INTEL_MAC_VENDORS);
-  return vendors.includes(String(config["webGl:vendor"]));
-}
-
-/**
- * The GPU vendor of an Intel Mac, from `system_profiler SPDisplaysDataType -json`. A Mac with
- * both draws WebGL on its integrated Intel GPU unless a page asks for high performance.
- */
-export function intelMacGraphicsVendor(report: string): MacGraphicsVendor | undefined {
-  let cards: unknown;
-  try {
-    cards = (JSON.parse(report) as { SPDisplaysDataType?: unknown }).SPDisplaysDataType;
-  } catch {
-    return undefined;
-  }
-  if (!Array.isArray(cards)) return undefined;
-  const names = cards.map((card) => ["spdisplays_vendor", "sppci_vendor", "sppci_model", "_name"]
-    .map((key) => String(card?.[key] ?? "")).join(" ").toLowerCase());
-  if (names.some((name) => name.includes("intel"))) return "intel";
-  if (names.some((name) => /amd|radeon|vendor_ati|\bati\b/.test(name))) return "amd";
-  return undefined;
 }
 
 export const FIREFOX_RUNTIME_VERSION = "159.0-beta.43";
@@ -402,7 +382,7 @@ export function hostPersonaOs(platform: string): PersonaOs {
  * The config one launch sends to the engine. Seeds, voices, media devices, the window label and
  * the window are derived here and never stored, so saved Local and Cloud profiles keep their
  * exact shape. A value the profile stores itself is kept, unless no real desktop of its system
- * shows it (fitDesktopPersona, a macOS card that is not Apple's). The window always comes from the
+ * shows it (fitDesktopPersona, replacedGraphics). The window always comes from the
  * profile's seed (setFirefoxWindow): older versions stored one size for all profiles. On a display
  * smaller than the profile's screen it fits `hostAvail`, the display's available area, and the screen
  * keeps its size: a window smaller than its screen is normal. On a computer that draws in software
@@ -410,7 +390,7 @@ export function hostPersonaOs(platform: string): PersonaOs {
  * without noise, as stock Firefox there does; its text bucket comes with the launch (real-variation.ts).
  */
 export function firefoxLaunchConfig(
-  profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac?: { vendor?: MacGraphicsVendor },
+  profile: Profile, windowLabel?: { text: string; badge?: string }, fontsDir?: string, webRtcIp?: string, intelMac = false,
   hostAvail?: { width: number; height: number }, hostCores = availableParallelism(), geolocation?: ProfileGeolocation,
   closedLoopbackPorts?: string, hostOs: PersonaOs = hostPersonaOs(process.platform), softwareHost = false,
 ): Record<string, JsonValue> {
@@ -431,13 +411,14 @@ export function firefoxLaunchConfig(
   // Without these, profiles on one computer read back the same canvas and WebGL pixels.
   config["aliasmode:canvasSeed"] ??= seed("aliasmode:canvasSeed");
   const os = firefoxPersonaOs(profile, config);
-  const graphics = replacedGraphics(profile, config, intelMac);
+  // On a Mac a macOS profile shows that Mac's own card, as stock Firefox does: one for all of Apple Silicon.
+  const graphics = os === "macos" && hostOs === "macos" ? {} : replacedGraphics(profile, config);
   if (graphics) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     Object.assign(config, graphics);
   }
   currentWebGl(config, os);
-  fitThreads(config, os, !!intelMac, (key) => seedFraction(seed(key)));
+  fitThreads(config, os, intelMac, (key) => seedFraction(seed(key)));
   // A count the user set wins, even one no real desktop of this card shows.
   if (profile.hardware) config["navigator.hardwareConcurrency"] = profile.hardware.cores;
   // Pages that run workers in parallel measure this computer's count, so more is a tell. Chromium 155 caps it the same way.
@@ -653,9 +634,9 @@ export const SITE_CACHE_CAP_BYTES = 35 * 1024 * 1024;
 export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Platform, hostArch?: string): Record<string, JsonValue> {
   const os = firefoxPersonaOs(profile);
   const appleSilicon = hostPlatform === "darwin" && hostArch === "arm64";
-  // A profile without a stored card shows this computer's; on an Intel Mac a macOS one shows an Intel or AMD card.
-  const renderer = firefoxGraphicsRenderer(profile, hostPlatform === "darwin" && hostArch === "x64" ? {} : undefined);
-  const appleGraphics = renderer === undefined ? appleSilicon : String(renderer).startsWith("Apple");
+  // A profile without a stored card shows this computer's, and so does every macOS one on a Mac.
+  const renderer = firefoxGraphicsRenderer(profile);
+  const appleGraphics = hostPlatform === "darwin" ? appleSilicon : renderer !== undefined;
   const webGpu = os === "windows" || (os === "macos" && appleGraphics);
   const host = hostPlatform === "win32" ? "windows" : hostPlatform === "darwin" ? "macos" : hostPlatform === "linux" ? "linux" : undefined;
   // The processor whose rounding pages can compute (canvas, audio, Opus, the sign of NaN): 1 Intel, 2 AMD,
