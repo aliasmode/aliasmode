@@ -4,7 +4,8 @@ permissions: { contents: read, actions: read }
 env: { TAG: gates-candidate-chromium-160-mac-4, V: 160.0.8195.83, CR: cc271aa91a4ddbf7f95a4b1bf16f05578ea7da6a }
 jobs:
   mac:
-    runs-on: macos-15
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
     steps:
@@ -27,15 +28,11 @@ jobs:
           echo "ST=$ST" >> "$GITHUB_ENV"; echo "E=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1)" >> "$GITHUB_ENV"; sw_vers
       - shell: bash
         run: |
-          set -e; T=$RUNNER_TEMP; python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q playwright==1.66.1 & mkdir "$T/cft"; curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; ditto -x -k "$T/cft.zip" "$T/cft"; wait
+          set -e; T=$RUNNER_TEMP; python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q playwright==1.66.1 pytest & mkdir "$T/cft"; curl -sSfL --retry 4 -o "$T/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; ditto -x -k "$T/cft.zip" "$T/cft"; wait
           echo "CFT=$(find "$T/cft" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1)" >> "$GITHUB_ENV"
       - shell: bash
         run: |
           set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; T=$RUNNER_TEMP; O=$T/out; Q="$T/venv/bin/python scripts/osp/texq.py"
-          $Q "$CFT" cft83 > "$O/cft83.txt" 2>&1
-          $Q "$E" ours > "$O/ours.txt" 2>&1
-          $Q "$E" ours-macos --fingerprint=42 --fingerprint-platform=macos --fingerprint-noise=2,fonts=0,emoji=0 > "$O/ours-macos.txt" 2>&1
-          $Q "$E" ours-windows --fingerprint=42 --fingerprint-platform=windows > "$O/ours-windows.txt" 2>&1
           git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" && git -C "$T/cr" checkout -q "$CR"
           M="$T/venv/bin/python scripts/osp/macq.py $T/cr/tests"
           $M "$ST" stock media,webgl > "$O/m-stock.txt" 2>&1
@@ -45,4 +42,4 @@ jobs:
           $M "$E" linux42 media,webgl --fingerprint=42 --fingerprint-platform=linux > "$O/m-linux42.txt" 2>&1
           wc -c "$O"/*; bun scripts/gates/lab.mjs seal "$O" "$T/check.enc"
       - uses: actions/upload-artifact@v4
-        with: { name: "check", path: "${{ runner.temp }}/check.enc" }
+        with: { name: "check-${{ matrix.os }}", path: "${{ runner.temp }}/check.enc" }
