@@ -53,7 +53,7 @@ jobs:
           done; rm -rf "$T/packs"
       - name: Look
         shell: bash
-        env: { PROBES: "audguard,boldtwice,icestat", LATE: "0" }
+        env: { PROBES: "audguard,boldtwice,icestat", LATE: "90000" }
         run: |
           mkdir -p look; x=(); [ "$RUNNER_OS" = Linux ] && x=(xvfb-run -a -s "-screen 0 1920x1080x24")
           for who in stock windows macos linux; do
