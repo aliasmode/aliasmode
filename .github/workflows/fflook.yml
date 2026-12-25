@@ -6,7 +6,7 @@ permissions: { contents: read }
 env: { FIREFOX_VERSION: 159.0.1 }
 jobs:
   stock:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -14,7 +14,7 @@ jobs:
         with: { bun-version: 1.2.21 }
       - run: bun install --frozen-lockfile
       - shell: bash
-        env: { PROBES: "emoin", LATE: "60000" }
+        env: { PROBES: "relaxed,nan2" }
         run: |
           set -e; T=$RUNNER_TEMP; mkdir "$T/stock"; curl -fsSL -o "$T/ff.dmg" "https://ftp.mozilla.org/pub/firefox/releases/$FIREFOX_VERSION/mac/en-US/Firefox%20$FIREFOX_VERSION.dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1; cp -R "$T/ffmnt/Firefox.app" "$T/stock/"; hdiutil detach "$T/ffmnt"
