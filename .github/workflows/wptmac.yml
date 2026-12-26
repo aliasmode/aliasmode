@@ -1,0 +1,32 @@
+name: web-platform tests on a Mac
+on: { push: { branches: [tmp/wptmac] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, WPT: 6a30b4b87db0ce41d4d3a42e947081e6acba870d, TAG: gates-candidate-chromium-160-mac-7, ZIP: aliasmode-chromium-160.0.8195.83-macos-arm64.zip, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", PYTHONDONTWRITEBYTECODE: 1 }
+jobs:
+  run:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tests and the browsers
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p $RUNNER_TEMP/w $RUNNER_TEMP/b
+          (cd $RUNNER_TEMP/b; curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/$V/mac-arm64/chrome-mac-arm64.zip"; ditto -xk s.zip stock; gh release download "$TAG" -R aliasmode/aliasmode-chromium -p "$ZIP" -O o.zip; ditto -xk o.zip ours; rm s.zip o.zip; ls stock ours; xattr -cr stock ours) &
+          cd $RUNNER_TEMP/w; git init -q .; git remote add origin https://github.com/web-platform-tests/wpt.git; git fetch -q --depth 1 origin $WPT; git checkout -q FETCH_HEAD
+          cat "$GITHUB_WORKSPACE/scripts/wptrun/report.js" >> resources/testharnessreport.js; wait
+      - name: Run
+        run: |
+          set +e; cd $RUNNER_TEMP/w; python3 -m venv $RUNNER_TEMP/v; ($RUNNER_TEMP/v/bin/python wpt --skip-venv-setup --venv $RUNNER_TEMP/v serve --config "$GITHUB_WORKSPACE/scripts/wptrun/serve.json" > $RUNNER_TEMP/serve.log 2>&1 &)
+          for i in $(seq 60); do sleep 2; curl -s -o /dev/null -H 'Host: web-platform.test:8000' http://127.0.0.1:8000/resources/testharness.js && break; done; tail -3 $RUNNER_TEMP/serve.log
+          cd "$GITHUB_WORKSPACE/scripts/wptrun"; S=$(find $RUNNER_TEMP/b/stock -type f -path '*Contents/MacOS/Google Chrome for Testing' | head -1); O=$(find $RUNNER_TEMP/b/ours -type f -path '*.app/Contents/MacOS/*' -maxdepth 6 | head -1); echo "$S | $O"; "$S" --version; "$O" --version
+          C="--window-size=1200,900 --window-position=20,20 --use-mock-keychain --screen-info={1920x1080}"; export WORKERS=2 SHORT=25 LONG=25 LIMIT=500
+          sed -i '' 's#http://127.0.0.1:8000/common/blank.html#https://web-platform.test:8443/common/blank.html#' h264p.mjs; H="--ignore-certificate-errors --autoplay-policy=no-user-gesture-required"
+          node h264p.mjs "$S" $H '--host-resolver-rules=MAP *.test 127.0.0.1' > offer-stock.json; for p in macos windows; do node h264p.mjs "$O" $H '--host-resolver-rules=MAP *.test 127.0.0.1' --fingerprint=42 --fingerprint-platform=$p --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 > offer-$p.json; done; head -c 1500 offer-stock.json; echo
+          node run.mjs "$S" codec.json stock.json $C > stock.txt 2>&1; tail -n 2 stock.txt
+          for p in macos windows; do node run.mjs "$O" codec.json ours-$p.json $C --fingerprint=42 --fingerprint-platform=$p --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 > ours-$p.txt 2>&1; tail -n 2 ours-$p.txt; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: wptmac, path: "scripts/wptrun/*.json" }
