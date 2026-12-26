@@ -1,0 +1,23 @@
+name: Substitute fonts of a Mac by language (test only)
+on:
+  push: { branches: [tmp/casc] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { runner: [macos-15-intel] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set +e; mkdir out; clang -O1 -fobjc-arc -framework Foundation -framework CoreText -o casc scripts/casc/casc.m || exit 1
+          lang() { defaults write -g AppleLanguages -array "$@"; killall cfprefsd; sleep 2; }
+          run() { ./casc scripts/casc/chars.txt "$2" > "out/$1.$(echo "$2" | tr ':,' '--')" 2> "out/$1.$(echo "$2" | tr ':,' '--').err"; }
+          lang en-US; run en implicit
+          for l in zh-TW zh-CN zh-HK ja ko de-DE ar ur hi-IN; do run en volatile:$l; done
+          lang zh-Hant-TW; run zh-TW implicit; lang zh-Hans-CN; run zh-CN implicit; lang zh-Hant-HK; run zh-HK implicit; lang ja-JP; run ja implicit; lang ko-KR; run ko implicit; lang de-DE; run de-DE implicit; lang ar-SA; run ar implicit; lang ur-PK; run ur implicit; lang hi-IN; run hi-IN implicit
+          cat out/*.err > out/times.txt; python3 scripts/casc/cmp2.py out | tee out/summary.txt; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "casc-${{ matrix.runner }}", path: out, retention-days: 7 }
