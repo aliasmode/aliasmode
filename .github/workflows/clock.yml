@@ -1,0 +1,26 @@
+name: webgpu clock
+on: { push: { branches: ["tmp/webgpu-clock-win"] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -qq; sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 > /dev/null; fi
+          git clone -q -c core.autocrlf=false --filter=blob:none https://github.com/gfx-rs/wgpu "$RUNNER_TEMP/wgpu"
+          cd "$RUNNER_TEMP/wgpu"; git checkout -q 14774b5c54df42bf629d142a6cc1ed0bf0c83ceb
+          git apply --ignore-whitespace "$GITHUB_WORKSPACE/look/wgpu.patch"; git status --short
+          CARGO_PROFILE_DEV_DEBUG=0 cargo build -p cts_runner 2>&1 | tail -15
+      - run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            d=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/dxcompiler.dll | sort -V | tail -1); echo "$d"; cp "$(dirname "$d")"/dx*.dll "$RUNNER_TEMP/wgpu/target/debug/"
+          fi
+          exe="$RUNNER_TEMP/wgpu/target/debug/cts_runner"; [ -f "$exe.exe" ] && exe="$exe.exe"
+          python3 look/clock.py "$exe" out.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "clock-${{ matrix.os }}", path: out.json }
