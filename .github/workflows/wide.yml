@@ -41,7 +41,7 @@ jobs:
       - name: Screen of 1920x1080
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; $true
+        run: if (Get-Command Set-DisplayResolution -ErrorAction Ignore) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }; exit 0
       - name: Look
         shell: bash
         run: |
