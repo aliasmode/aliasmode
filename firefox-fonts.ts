@@ -12,6 +12,7 @@ import { basename, dirname, join } from "node:path";
 import { renameWhenUnlocked } from "./browser-install.ts";
 import { sha256File, windowsSystemTool } from "./browser-install.ts";
 import { trackRuntimeDownload } from "./runtime-download.ts";
+import { systemProxyFetch } from "./system-proxy.ts";
 
 export type FontPackOs = "windows" | "macos" | "linux";
 
@@ -138,7 +139,7 @@ async function receive(url: string, partial: string, have: number, deps: Firefox
   let timer = setTimeout(() => controller.abort(), stallMs);
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), stallMs); };
   try {
-    const response = await (deps.fetch ?? fetch)(url, {
+    const response = await (deps.fetch ?? systemProxyFetch)(url, {
       headers: have > 0 ? { range: `bytes=${have}-` } : {},
       signal: controller.signal,
     });
