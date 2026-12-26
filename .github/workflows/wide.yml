@@ -1,0 +1,57 @@
+name: wide values
+on: { push: { branches: [tmp/os-values] } }
+permissions: { contents: read, actions: read }
+env: { V: 160.0.8195.83 }
+jobs:
+  wide:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { runner: windows-latest, tag: gates-candidate-chromium-160-32, file: windows-x64, cft: win64/chrome-win64 }
+          - { runner: macos-15, tag: gates-candidate-chromium-160-mac-7, file: macos-arm64, cft: mac-arm64/chrome-mac-arm64 }
+          - { runner: macos-15-intel, tag: gates-candidate-chromium-160-mac-8, file: macos-x64, cft: mac-x64/chrome-mac-x64 }
+    runs-on: ${{ matrix.os.runner }}
+    timeout-minutes: 40
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Browsers and fonts
+        shell: bash
+        run: |
+          set -e; T=${RUNNER_TEMP//\\//}; mkdir -p "$T/b" "$T/c" "$T/out" "$T/win/fonts" "$T/mac/fonts"
+          curl -sSfL --retry 4 -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.os.tag }}/aliasmode-chromium-$V-${{ matrix.os.file }}.zip" & a=$!
+          curl -sSfL --retry 4 -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/${{ matrix.os.cft }}.zip" & c=$!
+          gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs" & d=$!
+          wait $a; wait $c; wait $d
+          x() { if [ "$RUNNER_OS" = Windows ]; then 7z x "$1" "-o$2" -y | tail -1; else ditto -x -k "$1" "$2"; fi; }
+          x "$T/b.zip" "$T/b"; x "$T/c.zip" "$T/c"; x "$T/packs/aliasmode-fonts-windows-3.zip" "$T/win/fonts"; x "$T/packs/aliasmode-fonts-macos-3.zip" "$T/mac/fonts"; rm -r "$T/packs"
+          if [ "$RUNNER_OS" = Windows ]; then
+            for f in b c; do icacls "$(cygpath -w "$T/$f")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; done
+            E=$(find "$T/b" -name chrome.exe | head -1); S=$(find "$T/c" -name chrome.exe | head -1)
+          else xattr -cr "$T/b" "$T/c"; E=$(find "$T/b" -path '*Contents/MacOS/Chromium' | head -1); S=$(find "$T/c" -path '*Contents/MacOS/Google Chrome for Testing' | head -1); fi
+          test -f "$E"; test -f "$S"; echo "E=$E" >> "$GITHUB_ENV"; echo "S=$S" >> "$GITHUB_ENV"
+      - name: Screen of 1920x1080
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; $true
+      - name: Look
+        shell: bash
+        run: |
+          set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no SANDBOX=1 ONCE=1; T=${RUNNER_TEMP//\\//}; O=$T/out; K=; [ "$RUNNER_OS" = macOS ] && K=--use-mock-keychain
+          one() { # name exe flags
+            local n=$1 e=$2; shift 2; PROBE=./osb.js node scripts/osp/p.mjs "$e" $K "$@" > "$O/$n.json" 2> "$O/$n.err" & p=$!
+            for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; echo "$n $(wc -c < "$O/$n.json") $(tail -c 200 "$O/$n.err" | tr '\n' ' ')"
+          }
+          P="--fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080"
+          one stock "$S" --disable-field-trial-config
+          one windows "$E" $P --fingerprint-platform=windows $([ "$RUNNER_OS" = Windows ] || echo "--aliasmode-windows-fonts=$T/win/fonts --fingerprint-os-release=11")
+          one macos "$E" $P --fingerprint-platform=macos $([ "$RUNNER_OS" = macOS ] || echo "--aliasmode-mac-fonts=$T/mac/fonts")
+          one linux "$E" $P --fingerprint-platform=linux
+          bun scripts/gates/lab.mjs seal "$O" wide.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: "wide-${{ matrix.os.file }}", path: wide.enc }
