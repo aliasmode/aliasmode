@@ -1,0 +1,40 @@
+name: ANGLE's Metal shaders, compiled
+on: { push: { branches: [tmp/metallib] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, ANGLE: "afee95e898397e701e37e8755c95e57811238477" }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set -u; mkdir -p out; cd out
+          curl -sSfL --retry 4 -o src.metal "https://raw.githubusercontent.com/google/angle/$ANGLE/src/libANGLE/renderer/metal/shaders/mtl_internal_shaders_autogen.metal"; shasum -a 256 src.metal; wc -c src.metal
+          ls -d /Applications/Xcode*.app; xcodebuild -version; xcrun metal --version || (sudo xcodebuild -downloadComponent MetalToolchain; xcrun metal --version)
+          xcrun metal -c src.metal -o mtl_internal_shaders_autogen.air --std=macos-metal2.1 -mmacosx-version-min=10.14
+          xcrun metallib mtl_internal_shaders_autogen.air -o mtl_internal_shaders_autogen.metallib; ls -l; shasum -a 256 *.metallib
+          (curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/$V/mac-arm64/chrome-mac-arm64.zip"; ditto -xk s.zip stock; rm s.zip)
+          find stock -size +5M -type f | head; grep -rlc MTLB stock | head; G="$(find stock -path '*Versions/*' -type f -name 'Google Chrome for Testing Framework' | head -1)"; ls -l "$G"; cat > find.py <<'P'
+          import sys,struct,hashlib
+          b=open(sys.argv[1],'rb').read(); i=0; n=0
+          while True:
+              i=b.find(b'MTLB',i)
+              if i<0: break
+              size=struct.unpack_from('<Q',b,i+16)[0]
+              print('MTLB at',i,'header',b[i:i+24].hex(),'size',size)
+              if 1000<size<4000000:
+                  d=b[i:i+size]; n+=1; open(f'stock-{n}.metallib','wb').write(d); print(' sha256',hashlib.sha256(d).hexdigest())
+              i+=4
+          P
+          python3 -I find.py "$G"; ls -l *.metallib; rm -r stock || true
+          cat > names.swift <<'P'
+          import Foundation; import Metal
+          let d = MTLCreateSystemDefaultDevice()!
+          for p in CommandLine.arguments.dropFirst() { let t = Date(); let l = try! d.makeLibrary(URL: URL(fileURLWithPath: p)); print(p, l.functionNames.count, Int(Date().timeIntervalSince(t) * 1000), "ms"); try! l.functionNames.sorted().joined(separator: "\n").write(toFile: p + ".names", atomically: true, encoding: .utf8) }
+          let s = try! String(contentsOfFile: "src.metal", encoding: .utf8); let t = Date(); let l = try! d.makeLibrary(source: s, options: nil); print("from source", l.functionNames.count, Int(Date().timeIntervalSince(t) * 1000), "ms")
+          P
+          swiftc -O names.swift -o names && ./names *.metallib; for f in stock-*.metallib.names; do diff "$f" mtl_internal_shaders_autogen.metallib.names > /dev/null && echo "$f: the same functions"; done; rm -f names
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "metallib-${{ matrix.os }}", path: "out/*.metallib*" }
