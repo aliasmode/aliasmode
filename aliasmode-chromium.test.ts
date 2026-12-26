@@ -65,10 +65,10 @@ test("installs AliasMode's own 160 build once, beside any earlier runtime", asyn
   expect(executable).toBe(aliasmodeChromiumExecutable(root, "win32"));
   expect(release.downloads).toEqual([WINDOWS_155.url]);
   expect(WINDOWS_155.url).toBe(
-    "https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-47/aliasmode-chromium-160.0.8195.83-windows-x64.zip",
+    "https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-48/aliasmode-chromium-160.0.8195.83-windows-x64.zip",
   );
   expect([WINDOWS_155.archiveSha256, WINDOWS_155.executableSha256]).toEqual([
-    "9accf2031b3489bfbb066f42130d1685ffd31785c1bd3771d39eb4f60a3ffe42",
+    "afd31b26533babca342deb57d771475c8f3405a431388978f54a3fbb3c29e319",
     "9e9175e95d54cea6d07a9770d6a4a0fe78ac09331617b926bf9a257881b30635",
   ]);
   expect(executable).toBe(join(root, "chromium-160.0.8195.83-aliasmode.1", "chrome.exe"));
@@ -177,7 +177,7 @@ test("a download in progress reports the bytes of its part against the pinned ar
     },
   }, "win32");
   await running;
-  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 219039031 }]);
+  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 219036571 }]);
   finish();
   await installed;
   expect(runtimeDownloads()).toEqual([]);
@@ -222,9 +222,9 @@ test("Windows, Linux and macOS pin AliasMode's own 160.0.8195.83 build", () => {
   expect(aliasmodeChromiumExecutable("/runtimes", "linux")).toBe(join("/runtimes", "chromium-160.0.8195.83-aliasmode.1", "chrome"));
   const mac = aliasmodeChromiumArchive("darwin", "arm64");
   expect(mac.url)
-    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-9/aliasmode-chromium-160.0.8195.83-macos-arm64.zip");
+    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-11/aliasmode-chromium-160.0.8195.83-macos-arm64.zip");
   expect([mac.archiveSha256, mac.executableSha256]).toEqual([
-    "23bff96a88ae2797b007d04bd285191bfac57eab13017b1a048c653b39c08d9c",
+    "660ebc4b4c9b764f828cb98f2f9e8665e1b1351ee8cf82f6f436a274d08460da",
     "5ba8f34b9c08c6f78a9d46f1003fb08b0ef52bf2433b33fde8a2861b2167ed6e",
   ]);
   expect(supportsChromium155Host("darwin", "arm64")).toBe(true);
