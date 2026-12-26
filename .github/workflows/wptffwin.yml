@@ -1,0 +1,66 @@
+name: web-platform tests, our Firefox beside stock on Windows
+on: { push: { branches: [tmp/wptffwin] } }
+permissions: { contents: read }
+env: { V: 163.0b7, WPT: 6a30b4b87db0ce41d4d3a42e947081e6acba870d, TAG: gates-candidate-firefox-163-4, ZIP: aliasmode-163.0b7-beta.43-win.x86_64.zip, SHARDS: 14, MOST: 100000, PYTHONDONTWRITEBYTECODE: 1 }
+jobs:
+  settings:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: test/xclaims, path: app }
+      - uses: actions/checkout@v4
+        with: { path: kit }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - shell: bash
+        run: |
+          (cd app; bun install --frozen-lockfile > /dev/null 2>&1; ls package.json); cd kit/scripts/wptrun; bun build --compile dump.ts --outfile standin.exe | tail -1
+          bun envof.ts "$GITHUB_WORKSPACE/app" "$(cygpath -w "$PWD/standin.exe")" windows ours.env.json; ls -l ours.env.json
+      - uses: actions/upload-artifact@v4
+        with: { name: settings, path: kit/scripts/wptrun/ours.env.json }
+  run:
+    needs: settings
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] } }
+    runs-on: windows-2025
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: settings, path: scripts/wptrun }
+      - name: The tests and the browsers
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP"); mkdir -p $T/w $T/b
+          (cd $T/b; curl -sSfL --retry 4 -o s.exe "https://ftp.mozilla.org/pub/firefox/releases/$V/win64/en-US/Firefox%20Setup%20$V.exe"; 7z x -y -ostock s.exe > /dev/null; rm -f stock/core/updater.exe; gh release download "$TAG" -R aliasmode/aliasmode-firefox -p "$ZIP" -O o.zip; 7z x -y -oours o.zip > /dev/null; rm s.exe o.zip; ls stock ours | head -30) &
+          cd $T/w; git init -q .; git config core.autocrlf false; git config core.longpaths true; git remote add origin https://github.com/web-platform-tests/wpt.git; git fetch -q --depth 1 origin $WPT; git checkout -q FETCH_HEAD
+          cat "$GITHUB_WORKSPACE/scripts/wptrun/report.js" >> resources/testharnessreport.js; wait
+      - name: Run
+        shell: bash
+        run: |
+          set +e; T=$(cygpath -u "$RUNNER_TEMP"); cd $T/w; (python wpt --skip-venv-setup --venv "$(python -c 'import sys; print(sys.prefix)')" serve --config "$(cygpath -w "$GITHUB_WORKSPACE/scripts/wptrun/serve.json")" > $T/serve.log 2>&1 &)
+          for i in $(seq 60); do sleep 2; curl -s -o /dev/null -H 'Host: web-platform.test:8000' http://127.0.0.1:8000/resources/testharness.js && break; done; tail -3 $T/serve.log
+          cd "$GITHUB_WORKSPACE/scripts/wptrun"; echo '{}' > stock.env.json; rm -f stock.json ours.json; npm init -y > /dev/null; npm install --no-audit --no-fund ws@8 2>&1 | tail -1
+          export SIZE="$(node -e 'const e=JSON.parse(require("fs").readFileSync("ours.env.json")); const c=JSON.parse(Object.keys(e).filter(k=>k.startsWith("CAMOU_CONFIG_")).sort((a,b)=>a.split("_")[2]-b.split("_")[2]).map(k=>e[k]).join("")); console.log("--width",c["window.outerWidth"],"--height",c["window.outerHeight"])')"; echo "window $SIZE"
+          N=$(node -p 'Math.min(+process.env.MOST, JSON.parse(require("fs").readFileSync("list.json")).length)'); S=$(( (N + SHARDS - 1) / SHARDS )); [ $MOST = 300 ] && S=300; A=$((S * ${{ matrix.shard }})); export WORKERS=2 LIMIT=700
+          OURS=$(find $T/b/ours -maxdepth 2 -type f -name aliasmode.exe | head -1); STOCK=$T/b/stock/core/firefox.exe; ls -l "$OURS" "$STOCK"
+          # The WebSocket client of Node stops after about 570 pages: a new process for each 300 pages.
+          for ((f=A; f<A+S; f+=300)); do
+            export FROM=$f TO=$((f + 300 < A + S ? f + 300 : A + S))
+            (FFARGS="$SIZE" timeout -k 5 800 node runffw.mjs "$STOCK" list.json stock-$f.json stock.env.json >> stock.txt 2>&1; echo done > stock.done) &
+            timeout -k 5 800 node runffw.mjs "$OURS" list.json ours-$f.json ours.env.json >> ours.txt 2>&1
+            for i in $(seq 260); do [ -f stock.done ] && break; sleep 3; done; rm -f stock.done; echo "$f: $(tail -n 1 stock.txt) | $(tail -n 1 ours.txt)"
+          done
+          node -e 'const fs=require("fs"); for (const w of ["stock","ours"]) { const o={}; for (const f of fs.readdirSync(".")) if (f.startsWith(w+"-") && f.endsWith(".json")) Object.assign(o, JSON.parse(fs.readFileSync(f))); fs.writeFileSync(w+".json", JSON.stringify(o)); console.log(w, Object.keys(o).length); }'; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: "wptff-${{ matrix.shard }}"
+          path: |
+            scripts/wptrun/stock.json
+            scripts/wptrun/ours.json
+            scripts/wptrun/stock.txt
+            scripts/wptrun/ours.txt
