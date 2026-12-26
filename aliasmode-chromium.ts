@@ -23,8 +23,8 @@ const OWN_RELEASE = "aliasmode.1";
 const PINS = {
   windows: {
     version: "160.0.8195.83",
-    archiveSha256: "9d03934228c4618061f83bab9fb3bae10a904a3b918992ccf51c6716c282855c",
-    size: 219030810,
+    archiveSha256: "5d09ce747c548d732f265c8d3a2340546bec39ce764374da761f009e1ac0b8ec",
+    size: 219035704,
     executableSha256: "de20dfe433ad9412d9efb59a46ffa58511e77449e8124411ac56da76955cd86d",
   },
   macosArm64: {
@@ -53,7 +53,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-36", "macos-arm64": "gates-candidate-chromium-160-mac-7", "macos-x64": "gates-candidate-chromium-160-mac-8"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-41", "macos-arm64": "gates-candidate-chromium-160-mac-7", "macos-x64": "gates-candidate-chromium-160-mac-8"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }
