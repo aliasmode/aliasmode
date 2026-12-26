@@ -1,0 +1,27 @@
+// extlook.ts <app> <out folder> <systems>: what the browser says about an assigned extension in a profile of each system
+import { spawn } from "node:child_process"; import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from "node:fs"; import { tmpdir } from "node:os"; import { join, resolve } from "node:path"; import { pathToFileURL } from "node:url";
+const [app, out, systems] = [resolve(process.argv[2]!), resolve(process.argv[3]!), process.argv[4]!.split(",")]; const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)), PORT = 50493, EXT = "ddkjiahejlhfcafbddmgiahcphecmpfh", MAC = process.platform === "darwin";
+const root = mkdtempSync(join(process.env.UPG_TMP ?? tmpdir(), "extl-")), data = join(root, "data"), home = join(root, "home"); for (const d of [join(data, "runtimes"), home, out]) mkdirSync(d, { recursive: true });
+const load = async (f: string) => (await import(pathToFileURL(join(app, f)).href)) as any; const pw = await load("node_modules/playwright-core/index.mjs");
+if (process.env.CHROMIUM) symlinkSync(resolve(process.env.CHROMIUM), join(data, "runtimes", (await load("aliasmode-chromium.ts")).ALIASMODE_CHROMIUM_RUNTIME_DIR));
+if (process.env.FONTS) { mkdirSync(join(data, "runtimes", "firefox-fonts"), { recursive: true }); for (const f of require("node:fs").readdirSync(process.env.FONTS)) symlinkSync(join(resolve(process.env.FONTS), f), join(data, "runtimes", "firefox-fonts", f)); }
+const env: any = { ...process.env, ALIASMODE_DATA_DIR: data }; if (process.platform !== "win32") Object.assign(env, { HOME: home, ALIASMODE_HOST_SCREEN: "1920x1080" }); let log = "";
+const srv = spawn(process.execPath, ["cli.ts", "serve", "--port", String(PORT), ...(process.platform === "linux" ? ["--no-sandbox"] : [])], { cwd: app, env }); srv.stdout.on("data", (d) => (log += d)); srv.stderr.on("data", (d) => (log += d));
+const api = async (m: string, p: string, b?: any) => { const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: m, headers: b ? { "content-type": "application/json" } : {}, body: b ? JSON.stringify(b) : undefined, signal: AbortSignal.timeout(300000) }); return (await r.json()) as any; };
+for (let i = 0; i < 120; i++) { if ((await api("GET", "/api/v1/status").catch(() => null))?.code === 0) break; await sleep(500); }
+const got = await api("POST", "/ui/api/extensions/web-store", { source: `https://chromewebstore.google.com/detail/ublock-origin-lite/${EXT}` }); console.log("extension", got.ok, got.installed?.id);
+for (const os of systems) {
+  const { id } = await api("POST", "/ui/api/profiles", { name: os, engine: "chromium", chromiumRuntime: "aliasmode", platformOs: os }); await api("POST", "/ui/api/profiles/extensions", { ids: [id], extensionId: EXT, op: "add" });
+  for (const round of [1, 2]) {
+    const r = await api("GET", `/api/v1/browser/start?user_id=${id}`); if (r.code !== 0) { console.log(os, "start failed", JSON.stringify(r).slice(0, 300)); continue; }
+    const b = await pw.chromium.connectOverCDP(r.data.ws.puppeteer), c = await b.newBrowserCDPSession(); const seen: string[] = [];
+    for (const t of [500, 2000, 5000]) { await sleep(t); const l = (await c.send("Target.getTargets")).targetInfos; seen.push(`after ${t}: ` + l.map((x: any) => `${x.type} ${x.url.slice(0, 70)}`).join(" ; ")); }
+    const p = await b.contexts()[0].newPage(); await p.goto("chrome://extensions/", { waitUntil: "load" }).catch((e: any) => console.log(String(e).slice(0, 200))); await sleep(1500);
+    const info = await p.evaluate("new Promise(r=>chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true},l=>r(l.map(x=>({id:x.id,name:x.name,version:x.version,state:x.state,disable:x.disableReasons,man:x.manifestErrors,run:x.runtimeErrors.map(e=>e.message+' '+e.source+':'+(e.stackTrace?.[0]?.lineNumber??'')),warn:x.installWarnings,loc:x.location,path:x.prettifiedPath??x.path,views:x.views,ctl:x.controlledInfo,dev:x.userScriptsAccess})))))").catch((e: any) => String(e).slice(0, 400));
+    await p.screenshot({ path: join(out, `${os}-${round}-extensions.png`) }).catch(() => {});
+    const d = await b.contexts()[0].newPage(); const nav = await d.goto(`chrome-extension://${EXT}/dashboard.html`, { waitUntil: "load", timeout: 20000 }).then(() => "opened", (e: any) => String(e).slice(0, 200)); const plat = await d.evaluate("new Promise(r=>{try{chrome.runtime.getPlatformInfo(x=>r(JSON.stringify(x)))}catch(e){r(String(e))}})").catch((e: any) => String(e).slice(0, 200)); await sleep(1500);
+    const sw = await b.contexts()[0].newPage(); await sw.goto("chrome://serviceworker-internals/").catch(() => {}); await sleep(1200); const swt = await sw.evaluate("document.body.innerText").catch((e: any) => String(e)); const l2 = (await c.send("Target.getTargets")).targetInfos.map((x: any) => `${x.type} ${x.url.slice(0, 70)}`);
+    writeFileSync(join(out, `${os}-${round}.json`), JSON.stringify({ seen, info, nav, plat, swt: String(swt).slice(0, 6000), l2 }, null, 1)); const e = Array.isArray(info) ? info.find((x: any) => x.id === EXT) : info; console.log(os, round, "dashboard", nav, plat, "| state", e?.state, JSON.stringify(e?.disable), JSON.stringify(e?.run)?.slice(0, 600), "| worker target", l2.some((x: string) => x.startsWith("service_worker") && x.includes(EXT)));
+    await b.close().catch(() => {}); await api("GET", `/api/v1/browser/stop?user_id=${id}`); await sleep(1500);
+  } }
+writeFileSync(join(out, "app.log"), log); srv.kill("SIGTERM"); await sleep(1500); srv.kill("SIGKILL"); process.exit(0);
