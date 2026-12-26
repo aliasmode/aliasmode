@@ -1,0 +1,27 @@
+name: Answers of a page (temporary)
+on: { push: { branches: [tmp/fpe] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: 1, os: windows-latest, set: "t601-mac:none t601-mac:px t601-mac:lim t601-mac:ext" }
+          - { n: 2, os: windows-latest, set: "t601-mac:pic t601-mac:all t601-mac:none t601-mac" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: bash scripts/fph/tr3.sh ${{ matrix.set }}
+      - run: bun scripts/gates/lab.mjs seal result fpx-${{ matrix.n }}.enc
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "fpx-${{ matrix.n }}", path: "fpx-${{ matrix.n }}.enc", retention-days: 5 }
