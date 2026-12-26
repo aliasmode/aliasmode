@@ -1307,6 +1307,26 @@ test("a restart retires a proxied survivor launched with the old WebRTC persona 
   store.close();
 });
 
+test("an HTTP proxy without a login uses the relay; a browser opened before that rule keeps its direct proxy", async () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  store.upsertProfile({ ...profile, proxy: { type: "http", host: "proxy.example", port: "8080", user: "", pass: "" } });
+  const f = fleet();
+  const spawnedArgs: string[][] = [];
+  const launcherA = newLauncher(store, f, spawnedArgs);
+  await launcherA.start("k1d0cd11");
+  expect(spawnedArgs[0]!.some((arg) => /^--proxy-server=http:\/\/127\.0\.0\.1:/.test(arg))).toBe(true);
+  (launcherA as any).closeRelay("k1d0cd11");
+  store.recordLaunch({ ...store.getLaunch("k1d0cd11")!, relayPort: undefined });
+
+  const launcherB = newLauncher(store, f, []);
+  await launcherB.start("k1d0cd11");
+  expect((launcherB as any).relays.has("k1d0cd11")).toBe(false);
+  expect(store.getLaunch("k1d0cd11")?.relayPort).toBeUndefined();
+  await launcherB.stop("k1d0cd11");
+  store.close();
+});
+
 test("after a restart, a surviving SOCKS5 browser rebinds its relay before reuse", async () => {
   const store = seeded();
   const profile = store.getProfile("k1d0cd11")!;
@@ -6009,6 +6029,7 @@ test("every proxied Chromium launch takes the proxy exit's timezone, and no answ
     const opened = await launcher.start(chromium155.id);
     const stored = store.getProfile(chromium155.id)!.timezone;
     // The launch identity was recorded with the saved timezone, so a restarted app reattaches.
+    (launcher as any).closeRelay(chromium155.id);
     const restarted = newLauncher(store, f, spawnedArgs, undefined, undefined, options);
     expect(await restarted.start(chromium155.id)).toEqual({ ...opened, nativeSessionRestored: false, reattached: true });
     expect(spawnedArgs).toHaveLength(1);

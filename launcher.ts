@@ -91,19 +91,17 @@ import {
 
 // Chromium ignores inline user:pass@ on --proxy-server. Rather than an MV3 extension answering
 // onAuthRequired (whose service worker can't answer reliably during a page-load burst), the browser
-// uses a loopback HTTP relay for authenticated HTTP and every SOCKS5 proxy. The relay injects HTTP
-// auth or performs SOCKS5 itself, so behavior does not depend on the packaged kernel's native SOCKS
-// patch level and proxy credentials never appear in the browser command line.
+// uses a loopback HTTP relay for every HTTP and SOCKS5 proxy. The relay injects HTTP auth or performs
+// SOCKS5 itself, so behavior does not depend on the packaged kernel's native SOCKS patch level and
+// proxy credentials never appear in the browser command line. It also reaches the proxy through this
+// computer's proxy software when a direct connection fails, as the proxy check does.
 /** Proxied profiles keep WebRTC on the proxy; direct ones stay on the default route (a system VPN). */
 function webRtcPolicy(profile: Profile): string {
   return profile.proxy ? "disable_non_proxied_udp" : "default_public_interface_only";
 }
 
 function needsProxyRelay(profile: Profile): boolean {
-  return !!profile.proxy && (
-    profile.proxy.type === "socks5"
-    || (profile.proxy.type === "http" && !!profile.proxy.user)
-  );
+  return profile.proxy?.type === "socks5" || profile.proxy?.type === "http";
 }
 
 const SEARCH_PROVIDER_BOOTSTRAP_REVISION = 2;
@@ -3687,6 +3685,8 @@ export class Launcher {
     if (!needsProxyRelay(profile)) return false;
     if (this.relays.has(profile.id)) return false;
     if (!launch.relayPort) {
+      // Older managers gave an HTTP proxy without a login to the browser itself.
+      if (profile.proxy!.type === "http" && !profile.proxy!.user) return false;
       throw new Error(`proxied survivor ${profile.id} predates the required relay; close it and reopen with the current manager`);
     }
     let relay: ProxyRelay;
