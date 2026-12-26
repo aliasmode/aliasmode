@@ -1679,7 +1679,8 @@ export class Launcher {
       // "none" or with the processor path on, Chrome downloads the model.
       args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
         + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
-      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
+      // A site can ask whether its own Windows app is installed, and every profile of the computer gave the same answer.
+      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend", "FilterInstalledAppsWinMatching"];
       // Stock Chrome without a working card no longer falls back to SwiftShader for pages: it has no WebGL
       // on Linux and in a Mac's virtual machine, and Microsoft's Basic Render Driver on Windows. The engine
       // keeps that fallback for a claimed card, so a profile that shows the computer's own card turns it off.
