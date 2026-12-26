@@ -1,0 +1,36 @@
+name: Video hardware of a Mac
+on: { push: { branches: [tmp/vt] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The browsers
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p $RUNNER_TEMP/b; cd $RUNNER_TEMP/b
+          (curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/$V/mac-arm64/chrome-mac-arm64.zip"; ditto -xk s.zip stock) &
+          (gh release download gates-candidate-chromium-160-mac-7 -R aliasmode/aliasmode-chromium -p '*macos-arm64.zip' -O o.zip; ditto -xk o.zip ours) &
+          (gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p '*macos-arm64.zip' -O p.zip; ditto -xk p.zip public) &
+          (B=https://commondatastorage.googleapis.com/chromium-browser-snapshots/Mac_Arm; curl -sSfL --retry 4 -o c.zip "$B/$(curl -sSf $B/LAST_CHANGE)/chrome-mac.zip"; ditto -xk c.zip plain) &
+          wait; rm -f *.zip; xattr -cr stock ours public plain; ls
+      - name: Look
+        run: |
+          set +e; f() { find $RUNNER_TEMP/b/$1 -type f -path '*.app/Contents/MacOS/*' -maxdepth 6 | head -1; }
+          S="$(f stock)"; O="$(f ours)"; P="$(f public)"; C="$(f plain)"; for x in "$S" "$O" "$P" "$C"; do "$x" --version; codesign -dv "$x" 2>&1 | grep -E 'Identifier|Signature|flags|TeamId'; done
+          cd scripts/vt; F="--fingerprint=42 --fingerprint-platform=macos --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2"
+          H="--headless=new --window-size=1200,900 --screen-info={1920x1080}"
+          node vt.mjs "stock" "$S"
+          node vt.mjs "stock, headless" "$S" $H
+          SAMPLE=24000 node vt.mjs "ours 160, macOS profile" "$O" $F
+          SAMPLE=24000 node vt.mjs "ours 160, headless" "$O" $F $H
+          node vt.mjs "ours 160, headless, own card" "$O" $F $H --fingerprint-gpu-host
+          node vt.mjs "ours 160, headless, no sandbox of the graphics process" "$O" $F $H --disable-gpu-sandbox
+          node vt.mjs "public 159, headless" "$P" $F $H
+          node vt.mjs "stock again, headless" "$S" $H; true
