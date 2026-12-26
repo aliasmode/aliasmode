@@ -1,0 +1,41 @@
+name: Every system opens (temporary)
+on:
+  push:
+    branches: [test/beta83-open3]
+permissions: { contents: read }
+jobs:
+  open3:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: bun install --frozen-lockfile
+      - name: Serve the font packs of the next release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          sleep 3
+      - name: Every font pack installs with this system's own unzip tool
+        env: { ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733" }
+        run: bun -e 'const m = await import("./firefox-fonts.ts"); for (const pack of Object.values(m.FIREFOX_FONT_PACKS)) console.log(await m.ensureFirefoxFontPack(process.argv[1], pack))' "$RUNNER_TEMP/all-font-packs"
+      - name: Screen of 1920x1080
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; $true
+      - name: Open a profile of each system in each engine
+        env: { ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733" }
+        run: |
+          set +e; mkdir -p result; bun tmp-update/open3.ts . result/result.json 2>&1 | tee result/log.txt; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "open3-${{ matrix.os }}", path: result }
