@@ -16,7 +16,7 @@
 
 import net from "node:net";
 import { openSocks5Tunnel } from "./geoip.ts";
-import { detectSystemProxy, isLoopbackHost, matchesBypass, type SystemProxy } from "./system-proxy.ts";
+import { detectSystemProxy, isLoopbackHost, matchesBypass, recheckSystemProxy, type SystemProxy } from "./system-proxy.ts";
 import type { ProxySpec } from "./types.ts";
 
 export interface UpstreamProxy {
@@ -155,6 +155,7 @@ async function dialUpstream(
     return socket;
   } catch (error) {
     chained.delete(key); // try direct first again next time
+    recheckSystemProxy();
     throw error;
   }
 }

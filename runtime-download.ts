@@ -6,6 +6,7 @@
  */
 import { existsSync, rmSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { systemProxyFetch } from "./system-proxy.ts";
 
 export interface ResumableDownloadDeps {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -34,7 +35,7 @@ async function receive(
   let timer = setTimeout(() => controller.abort(), stallMs);
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), stallMs); };
   try {
-    const response = await (deps.fetch ?? fetch)(url, {
+    const response = await (deps.fetch ?? systemProxyFetch)(url, {
       headers: have > 0 ? { range: `bytes=${have}-` } : {},
       signal: controller.signal,
     });
