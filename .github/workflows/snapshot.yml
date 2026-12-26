@@ -1,0 +1,19 @@
+name: start snapshot
+on: { push: { branches: [tmp/mac-snapshot] } }
+permissions: { contents: read }
+jobs:
+  snapshot:
+    strategy: { fail-fast: false, matrix: { include: [ { arch: x86_64, os: macos-15-intel } ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - env: { A: "${{ matrix.arch }}" }
+        run: |
+          set -e; T=$RUNNER_TEMP; R=https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-8
+          curl -sSfL -o "$T/tool.zip" "$R/snapshot-tool-macos-$([ $A = arm64 ] && echo arm64 || echo x64).zip"
+          mkdir "$T/tool"; ditto -x -k "$T/tool.zip" "$T/tool"; cd "$T/tool"; xattr -cr .; chmod +x v8_context_snapshot_generator
+          ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=v8_context_snapshot.$A.bin
+          ./v8_context_snapshot_generator --snapshot_blob=snapshot_blob.bin --output_file=second.bin; cmp second.bin v8_context_snapshot.$A.bin && echo "same bytes twice"
+          shasum -a 256 *.bin; ls -la
+      - uses: actions/upload-artifact@v4
+        with: { name: "snapshot-${{ matrix.arch }}", path: "${{ runner.temp }}/tool/v8_context_snapshot.${{ matrix.arch }}.bin" }
