@@ -879,6 +879,7 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
   // Firefox plays protected video and encodes H.264 on Windows and macOS. On Linux both wait for a setting.
   if (!linux && host === "linux") Object.assign(prefs, { "media.eme.enabled": true, "media.gmp.encoder.enabled": true });
+  if (linux && host !== "linux") prefs["media.eme.enabled"] = false;
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
