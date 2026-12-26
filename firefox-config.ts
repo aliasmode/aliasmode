@@ -849,6 +849,8 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
     "accessibility.mouse_focuses_formcontrol": mac ? 2 : 1, ...(mac ? { "dom.w3c_touch_events.enabled": 0 } : { "gfx.color_management.hdr": false }),
     "general.autoScroll": os !== "linux", "full-screen-api.transition-duration.enter": fade, "full-screen-api.transition-duration.leave": fade,
     "editor.word_select.delete_space_after_doubleclick_selection": mac, "widget.non-native-theme.use-theme-accent": os !== "windows",
+    // Math.pow is the C library's: 1 computes it as Linux does, 2 as a Mac with an Apple chip. WINDOWS_BEHAVIOR has the one of Windows.
+    ...(os === "windows" ? {} : { "javascript.options.pow_library": mac ? 2 : 1 }),
   };
 }
 
