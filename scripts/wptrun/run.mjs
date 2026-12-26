@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 const [exe, listFile, outFile, ...flags] = process.argv.slice(2);
 const WORKERS = +(process.env.WORKERS ?? 4);
-const SHORT = +(process.env.SHORT ?? 12) * 1000, LONG = +(process.env.LONG ?? 40) * 1000;
+const SHORT = +(process.env.SHORT ?? 11) * 1000, LONG = +(process.env.LONG ?? 16) * 1000;
 let list = JSON.parse(readFileSync(listFile, 'utf8'));
 list = list.slice(+(process.env.FROM ?? 0), +(process.env.TO ?? list.length));
 const HTTP = 'http://web-platform.test:8000', HTTPS = 'https://web-platform.test:8443', H2 = 'https://web-platform.test:9000';
