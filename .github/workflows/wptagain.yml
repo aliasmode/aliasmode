@@ -1,0 +1,31 @@
+name: web-platform tests again
+on: { push: { branches: [tmp/wptagain] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, WPT: 6a30b4b87db0ce41d4d3a42e947081e6acba870d, TAG: gates-candidate-chromium-160-38, ZIP: aliasmode-chromium-160.0.8195.83-windows-x64.zip, KN: 5, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", PYTHONDONTWRITEBYTECODE: 1, PYTHONIOENCODING: utf8 }
+jobs:
+  run:
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4], way: [as-the-first-run, warp] } }
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tests and the browsers
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP"); mkdir -p $T/w $T/b
+          (cd $T/b; curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/$V/win64/chrome-win64.zip"; 7z x -y -ostock s.zip > /dev/null; gh release download "$TAG" -R aliasmode/aliasmode-chromium -p "$ZIP" -O o.zip; 7z x -y -oours o.zip > /dev/null
+           for d in stock ours; do icacls "$(cygpath -w "$T/b/$d")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; done; rm s.zip o.zip) &
+          cd $T/w; git init -q .; git config core.autocrlf false; git config core.longpaths true; git remote add origin https://github.com/web-platform-tests/wpt.git; git fetch -q --depth 1 origin $WPT; git checkout -q FETCH_HEAD
+          cat "$GITHUB_WORKSPACE/scripts/wptrun/report.js" >> resources/testharnessreport.js; wait
+      - name: Run
+        shell: bash
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP"); set +e; cd $T/w; (python wpt --skip-venv-setup --venv "$(python -c 'import sys; print(sys.prefix)')" serve --config "$(cygpath -w "$GITHUB_WORKSPACE/scripts/wptrun/serve.json")" > $T/serve.log 2>&1 &)
+          for i in $(seq 60); do sleep 2; curl -s -o /dev/null -H 'Host: web-platform.test:8000' http://127.0.0.1:8000/resources/testharness.js && break; done; tail -3 $T/serve.log
+          cd "$GITHUB_WORKSPACE/scripts/wptrun"; export K=${{ matrix.shard }} WORKERS=2 ST="$(cygpath -m $T/b/stock/chrome-win64/chrome.exe)" OU="$(cygpath -m "$(find $T/b/ours -name chrome.exe | head -1)")"
+          export SF="--enable-unsafe-swiftshader --screen-info={1920x1080}" P="--fingerprint=42 --fingerprint-platform=windows --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 --screen-info={1920x1080}"
+          if [ "${{ matrix.way }}" = warp ]; then SF="$SF --use-angle=d3d11-warp"; P="$P --use-angle=d3d11-warp"; fi
+          python again.py chromium todo.json 4; true
