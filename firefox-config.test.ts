@@ -5,6 +5,7 @@ import {
 } from "./firefox-config.ts";
 import { launchWindow } from "./fingerprint.ts";
 import macVoiceLists from "./firefox-data/mac-voices.json";
+import { firefoxVoices } from "./firefox-media.ts";
 import { encodePortableProfile, decodePortableProfile } from "./portable-profile.ts";
 import { isSoftwareRenderer } from "./software-host.ts";
 import type { FirefoxProfileConfig, JsonValue, Profile } from "./types.ts";
@@ -52,7 +53,7 @@ function expectEngineTypes(config: Record<string, JsonValue>) {
   }
 }
 
-/** Voices depend on the computer's OS (a persona of the computer's own OS sends none), so these tests run as a Linux computer. */
+/** The voices of a Linux persona depend on the computer's OS, those of a macOS persona on the version of a Mac, so these tests run as a Linux computer. */
 const onLinux = (p: Profile) => firefoxLaunchConfig(p, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "linux");
 
 test("each Firefox launch gets canvas and text seeds, voices and media devices from its profile seed, never stored, and no audio seed", () => {
@@ -60,10 +61,11 @@ test("each Firefox launch gets canvas and text seeds, voices and media devices f
   const saved = structuredClone(one.firefox);
   const first = onLinux(one);
   expectEngineTypes(first);
-  // A Windows persona on a Linux computer gets a Windows voice list.
   expect((first.voices as JsonValue[]).length).toBeGreaterThan(0);
   expect(first["voices:blockIfNotDefined"]).toBe(true);
   expect(first["mediaDevices:enabled"]).toBe(true);
+  // Not the rate and channels of this computer's sound device, which all its profiles would show.
+  expect(first).toMatchObject({ "AudioContext:sampleRate": 48000, "AudioContext:maxChannelCount": 2 });
   // 156 ignores the canvas and font seeds; privacy control without its Sec-GPC header is a tell. Stock
   // Firefox renders audio the same on every OS, and an audio seed only added noise to exact signals.
   for (const key of ["canvas:seed", "fonts:spacing_seed", "navigator.globalPrivacyControl", "aliasmode:windowLabel", "aliasmode:windowBadge", "audio:seed"]) {
@@ -96,13 +98,22 @@ test.each([
     .toEqual(platform === "MacIntel" ? [expect.stringMatching(/^urn:moz-tts:osx:com\.apple\.voice\.(super-)?compact\.en-US\.Samantha$/)] : []);
 });
 
-test.each([["Win32", "windows"], ["MacIntel", "macos"], ["Linux x86_64", "linux"]] as const)(
-  "a %s persona on a %s computer sends no voice list, so the engine shows the computer's own voices", (platform, host) => {
-    const config = firefoxLaunchConfig(profile(11, { "navigator.platform": platform }), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host);
-    expectEngineTypes(config);
-    for (const key of ["voices", "voices:blockIfNotDefined", "voices:speechd"]) expect(config).not.toHaveProperty(key);
-    expect(hostPersonaOs(host === "windows" ? "win32" : host === "macos" ? "darwin" : "linux")).toBe(host);
-  });
+test("a profile of the computer's own OS lists a stock system's voices, not those installed there; a Linux one shows them", () => {
+  const launch = (platform: string, host: "windows" | "macos" | "linux") =>
+    firefoxLaunchConfig(profile(11, { "navigator.platform": platform }), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host);
+  for (const [platform, host] of [["Win32", "windows"], ["MacIntel", "macos"]] as const) {
+    expectEngineTypes(launch(platform, host));
+    expect(launch(platform, host).voices).toEqual(launch(platform, "linux").voices!);
+    expect(launch(platform, host)["voices:blockIfNotDefined"]).toBe(true);
+  }
+  for (const key of ["voices", "voices:blockIfNotDefined", "voices:speechd"]) expect(launch("Linux x86_64", "linux")).not.toHaveProperty(key);
+  // On a Mac the list is that of its own macOS version.
+  for (const [macos, stock] of [[15, "15.7.9"], [26, "26.6.2"]] as const) for (let seed = 1; seed <= 12; seed++) {
+    const names = (firefoxVoices("macos", "en-US", seed, macos) as Array<{ name: string }>).map((voice) => voice.name).sort();
+    expect(names).toEqual(macVoiceLists.find((list) => list.macos === stock)!.voices.map(([name]) => name!).sort());
+  }
+  expect((["win32", "darwin", "linux"] as const).map(hostPersonaOs)).toEqual(["windows", "macos", "linux"]);
+});
 
 test("a Linux persona on another OS sends the speech-dispatcher voice grid of a stock Ubuntu, one release per seed", () => {
   const launch = (seed: number, host: "windows" | "macos") => firefoxLaunchConfig(profile(seed, { "navigator.platform": "Linux x86_64" }),
@@ -204,11 +215,11 @@ test("WebGPU shows where stock Firefox 156 has it, with an adapter only for a pr
   }
 });
 
-test("a profile of another OS gets that OS's stock fonts and Windows colours; a profile of this computer's OS keeps its own", () => {
+test("a profile of another OS gets that OS's stock fonts; one of this computer's OS keeps the computer's", () => {
   const windows = profile(5);
   const macos = { ...profile(5, { "navigator.platform": "MacIntel" }), platformOs: "macos" as const };
   const linux = profile(5, { "navigator.platform": "Linux x86_64" });
-  const crossOs = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^(font\.|ui\.)/.test(key));
+  const crossOs = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^font\./.test(key));
   const onLinux = firefoxStartupPrefs(windows, "linux", "x64");
   expect(onLinux).toMatchObject({
     "font.name-list.serif.x-western": "Times New Roman", "font.name-list.sans-serif.x-western": "Arial",
@@ -218,13 +229,9 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
     "font.name-list.sans-serif.x-devanagari": "Nirmala UI", "font.default.x-devanagari": "sans-serif", "font.name-list.serif.x-math": "Cambria Math, Times New Roman",
     "font.size.monospace.x-western": 13, "font.minimum-size.th": 10, "gfx.font_loader.delay": 0, "browser.tabs.inTitlebar": 1,
     "media.eme.enabled": true, "media.gmp.encoder.enabled": true,
-    // Windows 11's colours, for light pages and for dark ones.
-    "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
-    "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
-    "ui.-moz-dialog": "#ffffff", "ui.-moz-dialog.dark": "#23222b", "ui.-moz-dialogtext": "#000000",
   });
   const windowsOnMac = firefoxStartupPrefs(windows, "darwin", "arm64");
-  expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
+  expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "font.weight-override.Impact": 400 });
   expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
   for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "linux", "x64")]) expect(prefs).not.toHaveProperty(["media.eme.enabled"]);
   // Firefox on Linux plays no protected video until the user allows it.
@@ -249,17 +256,49 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   expect(macOnWindows).toHaveProperty([colouredEdges], 0);
   for (const prefs of [onLinux, windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
     expect(prefs).not.toHaveProperty([colouredEdges]);
-  expect(macOnWindows).toMatchObject({
-    "ui.highlight": "rgba(103, 176, 255, 0.498)", "ui.highlight.dark": "#3f638b", "ui.accentcolor": "#007aff", "ui.-moz-dialog": "#ececec",
-  });
-  // Every system names the same colours, each for light and dark pages.
-  const colours = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^ui\.(accent|highlight|selecteditem|-moz)/.test(key)).sort();
-  expect(colours(macOnWindows)).toEqual(colours(onLinux));
-  expect(colours(firefoxStartupPrefs(linux, "win32", "x64"))).toEqual(colours(onLinux));
-  expect(colours(onLinux).filter((key) => !key.endsWith(".dark")).map((key) => `${key}.dark`)).toEqual(colours(onLinux).filter((key) => key.endsWith(".dark")));
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }
+});
+
+test("no profile shows the colours, text size, scroll bars and monitor that the user of the computer chose", () => {
+  const windows = profile(5);
+  const macos = profile(5, { "navigator.platform": "MacIntel" });
+  const linux = profile(5, { "navigator.platform": "Linux x86_64" });
+  const hosts = ["win32", "darwin", "linux"] as const;
+  const settings = (persona: Profile, platform: NodeJS.Platform) => Object.fromEntries(Object.entries(firefoxStartupPrefs(persona, platform, "x64"))
+    .filter(([key]) => /^(ui\.(accent|highlight|selecteditem|-moz|textScale)|widget\..*use-system-size|gfx\.color_management\.(display|force))/.test(key)));
+  const colours = (persona: Profile, platform: NodeJS.Platform) => Object.fromEntries(Object.entries(settings(persona, platform)).filter(([key]) => /^ui\.(?!textScale)/.test(key)));
+  // The colours are those of the profile's system on every computer, also on one of the same system.
+  for (const [persona, expected] of [
+    [windows, {
+      "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
+      "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
+      "ui.-moz-dialog": "#ffffff", "ui.-moz-dialog.dark": "#23222b", "ui.-moz-dialogtext": "#000000",
+    }],
+    [macos, { "ui.highlight": "rgba(103, 176, 255, 0.498)", "ui.highlight.dark": "#3f638b", "ui.accentcolor": "#007aff", "ui.-moz-dialog": "#ececec" }],
+    [linux, { "ui.highlight": "#3584e4", "ui.accentcolor": "#3584e4" }],
+  ] as const) for (const platform of hosts) {
+    expect(colours(persona, platform)).toMatchObject(expected);
+    // Every system names the same colours, each for light and dark pages.
+    const names = Object.keys(colours(persona, platform)).sort();
+    expect(names).toEqual(Object.keys(colours(windows, "linux")).sort());
+    expect(names.filter((name) => name.endsWith(".dark"))).toEqual(names.filter((name) => !name.endsWith(".dark")).map((name) => `${name}.dark`));
+  }
+  // Windows 10 has another blue; a profile of another system does not follow the computer's release.
+  expect(firefoxStartupPrefs(windows, "win32", "x64", 10)).toMatchObject({ "ui.highlight": "#0078d7", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.accentcolor": "#0060df" });
+  expect(firefoxStartupPrefs(linux, "win32", "x64", 10)).toMatchObject({ "ui.highlight": "#3584e4" });
+  // Text size and scroll bars are settings of Windows; the file is that of a Windows monitor without a colour profile.
+  const others = (persona: Profile, platform: NodeJS.Platform) => Object.fromEntries(Object.entries(settings(persona, platform)).filter(([key]) => !(key in colours(persona, platform))));
+  const ofWindows = { "ui.textScaleFactor": 100, "widget.non-native-theme.win.scrollbar.use-system-size": false };
+  expect(others(windows, "win32")).toEqual({ ...ofWindows, "gfx.color_management.display_profile": expect.stringMatching(/\\color\\sRGB Color Space Profile\.icm$/) as never });
+  for (const persona of [macos, linux]) expect(others(persona, "win32")).toEqual({ ...ofWindows, "gfx.color_management.force_srgb": true });
+  for (const persona of [windows, macos, linux]) {
+    expect(others(persona, "linux")).toEqual({ "gfx.color_management.force_srgb": true });
+    expect(others(persona, "darwin")).toEqual({});
+  }
+  // Without a computer named (a check without a launch) nothing is set.
+  expect(Object.keys(firefoxStartupPrefs(windows)).filter((key) => key.startsWith("ui."))).toEqual([]);
 });
 
 test("a profile of another OS computes and behaves as that OS; one of this computer's OS keeps the computer's own", () => {

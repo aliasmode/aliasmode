@@ -1,7 +1,7 @@
 /**
- * Speech voices and media devices for an AliasMode Firefox profile. Without its own list the
- * engine shows this computer's voices (the launch sends none for a persona of this computer's OS),
- * and a desktop with no media devices is a headless tell.
+ * Speech voices and media devices for an AliasMode Firefox profile. Without a list of its own a profile
+ * would show the voices installed on this computer (a Russian Windows has Russian ones), the same in all
+ * its profiles, and a desktop with no media devices is a headless tell.
  * The model of the media devices comes from the Camoufox launcher (firefox-data/, MIT, see LICENSE
  * there): the sound cards, headsets, displays and cameras common on each system. The voices are
  * those that stock Windows, macOS and Ubuntu register themselves.
@@ -134,16 +134,17 @@ function macDefaultVoice(voices: Array<{ lang: string; voiceUri: string }>, loca
  * A Linux desktop's voices are speech-dispatcher's: every espeak-ng language, alone and with each
  * variant, as the languages x variants grid the engine expands (`voices:speechd`). The grids were
  * measured on stock Ubuntu 24.04 and 26.04 installs; a profile gets one release by its seed. Only a
- * Linux persona on another OS needs it: on a Linux computer the engine shows the real voices.
+ * Linux persona on another OS needs it: every Linux computer has the same grid, and there its voices speak.
  */
 export function firefoxSpeechdGrid(seed: number): JsonValue {
   const releases = Object.values(speechdLists as Record<string, { speechd: JsonValue }>);
   return releases[Math.floor(draws(seed)() * releases.length)]!.speechd;
 }
 
-/** The voices of a Mac in this display language: the stock list of one macOS version. */
-function macVoiceList(locale: string, random: () => number): Voice[] {
-  const stock = pick(random, MAC_VOICE_LISTS, (list) => list.weight);
+/** The voices of a Mac in this display language: the stock list of one macOS version, on a Mac that of its own. */
+function macVoiceList(locale: string, random: () => number, macos?: number): Voice[] {
+  const own = MAC_VOICE_LISTS.filter((list) => Number.parseInt(list.macos) === macos);
+  const stock = pick(random, own.length ? own : MAC_VOICE_LISTS, (list) => list.weight);
   const voices = stock.voices.map(([name, lang, id]) => ({ name, lang, voiceUri: `urn:moz-tts:osx:${id}`, isDefault: false, isLocalService: true }));
   const first = voices[macDefaultVoice(voices, locale, stock.localeFirst ? "ES" : "MX")]!;
   first.isDefault = true;
@@ -155,9 +156,9 @@ function macVoiceList(locale: string, random: () => number): Voice[] {
   return voices;
 }
 
-/** The speech voices of a desktop with this system and display language. */
-export function firefoxVoices(os: "windows" | "macos", locale: string, seed: number): JsonValue[] {
-  return (os === "macos" ? macVoiceList : windowsVoiceList)(locale, draws(seed)) as unknown as JsonValue[];
+/** The speech voices of a desktop with this system and display language. `macos` is the version of this Mac, for its own profiles. */
+export function firefoxVoices(os: "windows" | "macos", locale: string, seed: number, macos?: number): JsonValue[] {
+  return (os === "macos" ? macVoiceList(locale, draws(seed), macos) : windowsVoiceList(locale, draws(seed))) as unknown as JsonValue[];
 }
 
 // Share of machines with no microphone (a tower with a line-out only) and with a built-in camera.
