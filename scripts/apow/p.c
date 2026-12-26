@@ -19,4 +19,6 @@ int main(int c, char** v) {
         default: x = (a >> 11) * 0x1p-53; y = 7.3; }
       double z = pow(x, y); uint64_t q = u(z); g = (g ^ q) * 1099511628211ull; if (f && i < 60000) { double t[3] = {x, y, z}; fwrite(t, 8, 3, f); } }
     printf("kind %d %016llx\n", k, (unsigned long long)g); h = (h ^ g) * 1099511628211ull; }
-  printf("all %016llx\n", (unsigned long long)h); if (f) fclose(f); return 0; }
+  printf("all %016llx\n", (unsigned long long)h); if (f) fclose(f);
+  if (c > 2 && (f = fopen(v[2], "wb"))) { for (int i = 0; i < 3000; i++) { volatile double t = (i + 1) * 0.000317; double z = pow(t + 0.0001, 7.3); fwrite(&z, 8, 1, f); } fclose(f); }
+  return 0; }

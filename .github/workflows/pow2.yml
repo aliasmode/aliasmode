@@ -1,0 +1,42 @@
+name: Power function per system (test only)
+on: { push: { branches: [tmp/apple-pow] } }
+permissions: { contents: read }
+jobs:
+  unix:
+    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-15-intel, ubuntu-24.04-arm, ubuntu-latest] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - run: |
+          set +e; mkdir -p out; uname -a
+          cc -O2 -fno-builtin -ffp-contract=off -o p scripts/apow/p.c -lm && ./p out/pow.bin out/powers.bin | tee out/pow.txt; true
+      - run: bun install --frozen-lockfile > /dev/null && bun scripts/gates/lab.mjs seal out pow-${{ matrix.runner }}.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: "pow-${{ matrix.runner }}", path: "pow-${{ matrix.runner }}.enc" }
+  windows:
+    strategy: { fail-fast: false, matrix: { include: [{ runner: windows-latest, arch: x64 }, { runner: windows-11-arm, arch: arm64 }] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - shell: cmd
+        run: |
+          mkdir out
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.arch }}
+          cl /nologo /O2 /MT /Oi- /fp:precise scripts\apow\p.c /Fe:p.exe
+          p.exe out\pow.bin out\powers.bin > out\pow.txt
+          type out\pow.txt
+          dumpbin /disasm:nobytes p.exe > out\p.asm
+      - shell: bash
+        run: |
+          grep -n "fmadd\|vfmadd" out/p.asm | wc -l; gzip -9 out/p.asm; ls -la out
+          bun install --frozen-lockfile > /dev/null; bun scripts/gates/lab.mjs seal out pow-${{ matrix.runner }}.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: "pow-${{ matrix.runner }}", path: "pow-${{ matrix.runner }}.enc" }
