@@ -185,7 +185,7 @@ export async function installFirefoxRelease(root: string, tag: string): Promise<
   if (!existsSync(exe)) {
     const kind = WIN ? "win.x86_64" : process.platform === "darwin" ? `mac.${process.arch === "arm64" ? "arm64" : "x86_64"}` : "lin.x86_64";
     const asset = `aliasmode-${FIREFOX_RUNTIME_VERSION}-${kind}.zip`;
-    const base = `https://github.com/aliasmode/aliasmode-firefox/releases/download/aliasmode-runtime-${FIREFOX_RUNTIME_VERSION}-${tag}`;
+    const base = firefoxReleaseArchiveUrl(build).split("/").slice(0, -1).join("/");
     const sums = await (await fetch(`${base}/SHA256SUMS`)).text();
     const expected = sums.split("\n").find((line) => line.trim().endsWith(asset))?.split(/\s+/)[0];
     if (!expected) throw new Error(`${asset} is not in ${tag}'s SHA256SUMS`);

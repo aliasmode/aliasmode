@@ -31,7 +31,9 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
+          d="${RUNNER_TEMP//\\//}/packs-served"
+          again() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 15; done; return 1; }
+          again gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; again gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
           if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
           else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
           sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
@@ -50,6 +52,18 @@ jobs:
           for os in ${{ matrix.others }} $own; do
             bun scripts/engine-audit/auditx.ts --site site --out "$T/out/$os" --runtimes "$T/rt" --only aliasmode-chromium-$os,aliasmode-firefox-$os --skip-check > "$T/out/$os.log" 2>&1
             echo "$os $? $(ls "$T/out/$os/lab" | tr '\n' ' ')"
+          done
+          true
+      - name: Real Chrome of the same build
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; n=${{ matrix.os == 'windows' && 'win64/chrome-win64' || matrix.os == 'macos' && 'mac-arm64/chrome-mac-arm64' || 'mac-x64/chrome-mac-x64' }}
+          curl -fsSL --retry 4 -o "$T/cft.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/$n.zip"; mkdir -p "$T/cft"
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y "-o$(cygpath -w "$T/cft")" "$(cygpath -w "$T/cft.zip")" > /dev/null; exe=$(ls "$T"/cft/*/chrome.exe); icacls "$(cygpath -w "$(dirname "$exe")")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null
+          else ditto -x -k "$T/cft.zip" "$T/cft"; exe=$(ls "$T"/cft/*/*.app/Contents/MacOS/* | head -1); fi
+          for probe in osb aud160 mw; do
+            PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --use-mock-keychain --disable-field-trial-config > "$T/out/stock-$probe.json" 2> "$T/out/stock-$probe.err"
+            echo "stock $probe $(wc -c < "$T/out/stock-$probe.json")"
           done
           true
       - name: The wide probes in every claim
