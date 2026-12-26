@@ -1,0 +1,27 @@
+name: Call addresses on an IPv6 line
+on: { push: { branches: [tmp/v6] } }
+permissions: { contents: read }
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eu; W=$RUNNER_TEMP/w; mkdir -p "$W" out; cd "$W"
+          curl -sSfL --retry 4 -o c.zip https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/linux64/chrome-linux64.zip & curl -sSfL --retry 4 -o f.tar.xz https://ftp.mozilla.org/pub/firefox/releases/163.0b7/linux-x86_64/en-US/firefox-163.0b7.tar.xz & wait
+          unzip -q c.zip; tar xf f.tar.xz; sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0; sudo apt-get install -qqy xvfb libgtk-3-0t64 libasound2t64 > /dev/null
+          C=$W/chrome-linux64/chrome; F=$W/firefox/firefox; S=$GITHUB_WORKSPACE/scripts/v6; (python3 $S/stun.py > $W/stun.log 2>&1 &)
+          (Xvfb :9 -screen 0 1920x1080x24 > /dev/null 2>&1 &); echo "2a02:1810:4d05:9600::1 stun.v6line.net" | sudo tee -a /etc/hosts; echo "192.168.77.1 stun.v6line.net" | sudo tee -a /etc/hosts
+          net() { # <name> <v6 0|1> <v4 0|1>
+            sudo ip netns add $1; sudo ip link add o$1 type veth peer name i$1; sudo ip link set i$1 netns $1; sudo ip link set o$1 up; sudo ip netns exec $1 ip link set lo up; sudo ip netns exec $1 ip link set i$1 up
+            if [ $2 = 1 ]; then sudo ip addr add 2a02:1810:4d05:9600::1/64 dev o$1 nodad; sudo ip netns exec $1 ip addr add 2a02:1810:4d05:9600:1c2d:3eff:fe4f:5a6b/64 dev i$1 nodad; sudo ip netns exec $1 ip -6 route add default via 2a02:1810:4d05:9600::1; fi
+            if [ $3 = 1 ]; then sudo ip addr add 192.168.77.1/24 dev o$1; sudo ip netns exec $1 ip addr add 192.168.77.20/24 dev i$1; sudo ip netns exec $1 ip route add default via 192.168.77.1; fi; sleep 2; }
+          gone() { sudo ip netns del $1; sudo ip link del o$1 2>/dev/null || true; }
+          run() { sudo ip netns exec $1 sudo -u runner env DISPLAY=:9 HOME=$HOME PATH=$PATH node $S/v6.mjs $GITHUB_WORKSPACE/out/$2.json $3 $4 $5 $6 || true; }
+          for n in "six 1 0" "both 1 1" "four 0 1"; do set -- $n; net $1 $2 $3; for b in "chrome $C --no-sandbox" "firefox $F"; do set -- $1 $2 $3 $b
+            run $1 $1-$4-name $4 $5 stun:stun.v6line.net:3478 "${6:-}"; if [ $2 = 1 ]; then run $1 $1-$4-six $4 $5 'stun:[2a02:1810:4d05:9600::1]:3478' "${6:-}"; fi; done; gone $1; done
+          cat $W/stun.log | sort | uniq -c; ls -l $GITHUB_WORKSPACE/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: v6, path: out }
