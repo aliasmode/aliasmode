@@ -42,7 +42,7 @@ import { ensureDuckDuckGoDefault } from "../../search-provider.ts";
 import { ProfileStore } from "../../store.ts";
 import type { Profile } from "../../types.ts";
 
-const SEED = 123456789;
+const SEED = Number(process.env.AUDIT_SEED ?? 123456789);
 const TIMEZONE = "America/Chicago";
 const LOCALE = "en-US";
 // Outside the app's own range (9333-9999), so a real AliasMode on the same computer keeps its ports.
