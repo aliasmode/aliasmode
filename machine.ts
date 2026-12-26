@@ -15,6 +15,8 @@ import { hostPlatformOs, platformFromUA } from "./fingerprint.ts";
 import type { Profile } from "./types.ts";
 
 type Weighted<T> = Array<[value: T, weight: number]>;
+/** GPUs that share their WebGL values. A family without `arch` or `table` belongs to both processors, or to both GPU tables. */
+type Family = { id: string; os: string; arch?: string; table?: number; weight: number };
 
 /** This computer: a profile never shows more threads or memory (GiB) than it has. */
 export interface HostMachine {
@@ -45,11 +47,13 @@ export function drawnMachine(profile: Profile, host = thisComputer()): { cores?:
   const second = profile.identity?.gpuCatalogue === 2;
   const table = second ? "gpu_identity_v2" : "gpu_identity";
   const gpus = tables.gpus[table] as unknown as Record<string, Weighted<[cores: number, memory: number]>>;
-  const families = tables.families as unknown as Record<string, Weighted<string>>;
+  const arch = host.arch === "arm64" ? "arm" : "x86";
+  const families = (tables.families as Family[]).filter((family) =>
+    family.os === os && (family.arch ?? arch) === arch && [undefined, second ? 2 : 1].includes(family.table));
   // The version numbers in the root are the engine's own constants (compose.h kRoot*Epoch).
   const root = createHash("sha256").update(["apostate/fp/v1", 3, 2, "152.0.7977.83", os, profile.fingerprintSeed].join("\0")).digest();
   const stored = profile.identity?.gpu?.anchor;
-  const family = stored && gpus[stored] ? stored : draw(root, "anchor", families[os] ?? families[`${os}-${host.arch === "arm64" ? "arm" : "x86"}`] ?? []);
+  const family = stored && gpus[stored] ? stored : draw(root, "anchor", families.map(({ id, weight }) => [id, weight]));
   const gpu = family ? draw(root, table, gpus[family]!) : undefined;
   if (!gpu) return {};
   const fits = (list: number[][], most: number) => (list as Weighted<number>).filter(([value]) => value <= most);
