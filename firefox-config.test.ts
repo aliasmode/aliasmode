@@ -388,6 +388,12 @@ test("a Firefox profile's processor count fits its graphics card class, at launc
   expect(firefoxLaunchConfig({ ...big, hardware: { cores: 16 } }, undefined, undefined, undefined, undefined, undefined, 12)["navigator.hardwareConcurrency"]).toBe(12);
   expect(firefoxLaunchConfig(big, undefined, undefined, undefined, undefined, undefined, 24)["navigator.hardwareConcurrency"]).toBe(24);
   expect(big.firefox!.config["navigator.hardwareConcurrency"]).toBe(24);
+  // A new profile never has the 2 processors that a checker takes for hidden ones. Seed 11 has a GTX 480, whose class goes down to 2.
+  for (let i = 0; i < 12; i++) {
+    const generated = createFirefoxProfileConfig(1920, 1080, "windows", 11).config;
+    expect(generated["webGl:renderer"]).toMatch(/GTX 480/);
+    expect(Number(generated["navigator.hardwareConcurrency"])).toBeGreaterThanOrEqual(4);
+  }
   // Generated profiles already have a fitting count, the one their launch shows.
   for (let seed = 1; seed <= 60; seed++) {
     const generated = createFirefoxProfileConfig(1920, 1080, "windows", seed).config;

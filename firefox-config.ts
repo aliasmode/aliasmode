@@ -328,6 +328,8 @@ export function createFirefoxProfileConfig(
     // The same count a launch would pick for this card (firefoxLaunchConfig).
     fitThreads(config, platformOs, false, (key) => seedFraction(deterministicSeed(`${seed}:${key}`)));
   }
+  // Fingerprint Pro takes a Firefox with 2 processors for one that hides them. Every class of card has computers with 4.
+  if (Number(config["navigator.hardwareConcurrency"]) < 4) config["navigator.hardwareConcurrency"] = 4;
   return normalizeFirefoxProfileConfig({
     version: 1,
     runtimeVersion: FIREFOX_RUNTIME_VERSION,
