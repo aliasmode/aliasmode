@@ -1,0 +1,911 @@
+diff --git a/deno_webgpu/lib.rs b/deno_webgpu/lib.rs
+index c020fa1..d92b98c 100644
+--- a/deno_webgpu/lib.rs
++++ b/deno_webgpu/lib.rs
+@@ -202,6 +202,11 @@ impl GPU {
+         if strict_compliance {
+           flags |= wgpu_types::InstanceFlags::STRICT_WEBGPU_COMPLIANCE;
+         }
++        flags |= wgpu_types::InstanceFlags::AUTOMATIC_TIMESTAMP_NORMALIZATION;
++        if let Ok(age) = std::env::var("AGE") {
++          let ages: Vec<i64> = age.split(',').map(|v| v.parse().unwrap()).collect();
++          wgpu_core::set_computer_age(ages[0], ages[1]);
++        }
+         state.put(wgpu_core::instance::Instance::new(
+           "webgpu",
+           wgpu_types::InstanceDescriptor {
+diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
+index 64544cc..79f252d 100644
+--- a/wgpu-core/src/command/bundle.rs
++++ b/wgpu-core/src/command/bundle.rs
+@@ -119,6 +119,7 @@ use crate::{
+         check_color_attachment_count, validate_color_attachment_bytes_per_sample,
+         WorkgroupSizeCheck,
+     },
++    vertex_placement::DrawPlacement,
+     Label, LabelHelpers,
+ };
+ 
+@@ -1515,9 +1516,12 @@ impl RenderBundle {
+         indirect_draw_validation_resources: &mut crate::indirect_validation::DrawResources,
+         indirect_draw_validation_batcher: &mut crate::indirect_validation::DrawBatcher,
+         snatch_guard: &SnatchGuard,
++        placement: &mut DrawPlacement,
+     ) -> Result<(), ExecutionError> {
+         let mut offsets = self.base.dynamic_offsets.as_slice();
+         let mut pipeline_layout = None::<Arc<PipelineLayout>>;
++        let mut current_pipeline = None::<&RenderPipeline>;
++        let mut vertex = super::VertexState::default();
+         if !self.discard_hal_labels {
+             if let Some(ref label) = self.base.label {
+                 unsafe { raw.begin_debug_marker(label) };
+@@ -1563,6 +1567,9 @@ impl RenderBundle {
+                             .expect("PipelineLayout should be valid when executing bundle")
+                             .clone(),
+                     );
++                    current_pipeline = Some(pipeline);
++                    vertex.update_limits(&pipeline.vertex_steps);
++                    placement.forget();
+                 }
+                 Cmd::SetIndexBuffer {
+                     buffer,
+@@ -1585,10 +1592,15 @@ impl RenderBundle {
+                     offset,
+                     size,
+                 } => {
+-                    let buffer = buffer.as_ref().unwrap().try_raw(snatch_guard)?;
++                    let buffer = buffer.as_ref().unwrap();
+                     let size = size.expect(
+                         "Vertex buffer binding size should already be resolved when executing bundle",
+                     );
++                    vertex.set_buffer(*slot as usize, buffer.clone(), *offset..*offset + size);
++                    if let Some(pipeline) = current_pipeline {
++                        vertex.update_limits(&pipeline.vertex_steps);
++                    }
++                    let buffer = buffer.try_raw(snatch_guard)?;
+                     // SAFETY: The binding size was checked against the buffer size
+                     // in `set_vertex_buffer` and again in `VertexState::flush`.
+                     let bb = hal::BufferBinding::new_unchecked(buffer, *offset, size);
+@@ -1606,6 +1618,9 @@ impl RenderBundle {
+                     first_vertex,
+                     first_instance,
+                 } => {
++                    let count = *vertex_count as u64 * *instance_count as u64;
++                    let available = vertex.limits.vertex_limit;
++                    placement.flush(current_pipeline.unwrap(), Some(count), available, raw);
+                     unsafe {
+                         raw.draw(
+                             *first_vertex,
+@@ -1622,6 +1637,9 @@ impl RenderBundle {
+                     base_vertex,
+                     first_instance,
+                 } => {
++                    let count = *index_count as u64 * *instance_count as u64;
++                    let available = vertex.limits.vertex_limit;
++                    placement.flush(current_pipeline.unwrap(), Some(count), available, raw);
+                     unsafe {
+                         raw.draw_indexed(
+                             *first_index,
+@@ -1668,6 +1686,7 @@ impl RenderBundle {
+                     } else {
+                         (buffer.try_raw(snatch_guard)?, *offset)
+                     };
++                    placement.flush(current_pipeline.unwrap(), None, 0, raw);
+                     match family {
+                         DrawCommandFamily::Draw => unsafe { raw.draw_indirect(buffer, offset, 1) },
+                         DrawCommandFamily::DrawIndexed => unsafe {
+diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
+index 8dc3dbc..ae96a8e 100644
+--- a/wgpu-core/src/command/render.rs
++++ b/wgpu-core/src/command/render.rs
+@@ -47,6 +47,7 @@ use crate::{
+     snatch::SnatchGuard,
+     track::{ResourceUsageCompatibilityError, Tracker, UsageScope},
+     validation::{self, WorkgroupSizeCheck},
++    vertex_placement::DrawPlacement,
+     Label,
+ };
+ 
+@@ -660,6 +661,7 @@ struct State<'scope, 'snatch_guard, 'cmd_enc> {
+     vertex: VertexState,
+ 
+     info: RenderPassInfo,
++    placement: DrawPlacement,
+ 
+     pass: pass::PassState<'scope, 'snatch_guard, 'cmd_enc>,
+ 
+@@ -720,12 +722,19 @@ impl<'scope, 'snatch_guard, 'cmd_enc> State<'scope, 'snatch_guard, 'cmd_enc> {
+         }
+     }
+ 
+-    fn flush_immediates(&mut self) {
++    /// `count` is the number of vertices of all instances, if it is known.
++    fn flush_immediates(&mut self, count: Option<u64>) {
+         let pipeline = self.pipeline.as_ref().unwrap();
+         let layout = pipeline.layout().unwrap();
+         self.pass
+             .immediate_state
+             .flush_immediates(layout, self.pass.base.raw_encoder);
++        self.placement.flush(
++            pipeline,
++            count,
++            self.vertex.limits.vertex_limit,
++            self.pass.base.raw_encoder,
++        );
+     }
+ 
+     /// Flush binding state in preparation for a draw call.
+@@ -2335,6 +2344,7 @@ pub(super) fn encode_render_pass(
+             index: IndexState::default(),
+             vertex: VertexState::default(),
+ 
++            placement: DrawPlacement::new(info.extent.width as f32, info.extent.height as f32),
+             info,
+ 
+             pass: pass::PassState {
+@@ -2790,6 +2800,7 @@ fn set_pipeline(
+             .raw_encoder
+             .set_render_pipeline(pipeline.raw()?);
+     }
++    state.placement.forget();
+ 
+     if pipeline.flags.contains(PipelineFlags::STENCIL_REFERENCE) {
+         unsafe {
+@@ -3042,6 +3053,7 @@ fn set_viewport(
+             .raw_encoder
+             .set_viewport(&r, depth_min..depth_max);
+     }
++    state.placement.set_viewport(rect.w, rect.h);
+     Ok(())
+ }
+ 
+@@ -3077,7 +3089,7 @@ fn draw(
+     state.is_ready(DrawCommandFamily::Draw)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(Some(vertex_count as u64 * instance_count as u64));
+ 
+     state
+         .vertex
+@@ -3114,7 +3126,7 @@ fn draw_indexed(
+     state.is_ready(DrawCommandFamily::DrawIndexed)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(Some(index_count as u64 * instance_count as u64));
+ 
+     let last_index = first_index as u64 + index_count as u64;
+     let index_limit = state.index.limit;
+@@ -3155,7 +3167,7 @@ fn draw_mesh_tasks(
+     state.is_ready(DrawCommandFamily::DrawMeshTasks)?;
+ 
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(None);
+     validate_mesh_draw_multiview(state.pass.base.device, state.info.multiview_mask)?;
+ 
+     let limits = &state.pass.base.device.limits;
+@@ -3211,7 +3223,7 @@ fn multi_draw_indirect(
+     state.is_ready(family)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(None);
+ 
+     if family == DrawCommandFamily::DrawMeshTasks {
+         validate_mesh_draw_multiview(state.pass.base.device, state.info.multiview_mask)?;
+@@ -3408,7 +3420,7 @@ fn multi_draw_indirect_count(
+     state.is_ready(family)?;
+     state.flush_vertex_buffers()?;
+     state.flush_bindings()?;
+-    state.flush_immediates();
++    state.flush_immediates(None);
+ 
+     if family == DrawCommandFamily::DrawMeshTasks {
+         validate_mesh_draw_multiview(state.pass.base.device, state.info.multiview_mask)?;
+@@ -3582,6 +3594,7 @@ fn execute_bundle(
+             state.pass.base.indirect_draw_validation_resources,
+             indirect_draw_validation_batcher,
+             state.pass.base.snatch_guard,
++            &mut state.placement,
+         )
+     }
+     .map_err(|e| match e {
+diff --git a/wgpu-core/src/device/resource.rs b/wgpu-core/src/device/resource.rs
+index 65e58ed..60a5924 100644
+--- a/wgpu-core/src/device/resource.rs
++++ b/wgpu-core/src/device/resource.rs
+@@ -59,6 +59,7 @@ use crate::{
+     timestamp_normalization::TIMESTAMP_NORMALIZATION_BUFFER_USES,
+     track::{BindGroupStates, DeviceTracker, TrackerIndexAllocators, UsageScope, UsageScopePool},
+     validation::{self, check_color_attachment_count},
++    vertex_placement,
+     weak_vec::WeakVec,
+     FastHashMap, LabelHelpers,
+ };
+@@ -4446,7 +4447,11 @@ impl Device {
+                 | hal::PipelineLayoutFlags::NUM_WORK_GROUPS
+                 | additional_flags,
+             bind_group_layouts: &raw_bind_group_layouts,
+-            immediate_size: desc.immediate_size,
++            immediate_size: if vertex_placement::is_active(self.features) {
++                vertex_placement::IMMEDIATE_SIZE
++            } else {
++                desc.immediate_size
++            },
+         };
+ 
+         let raw = unsafe { self.raw().create_pipeline_layout(&hal_desc) }
+diff --git a/wgpu-core/src/device/stage_compiler.rs b/wgpu-core/src/device/stage_compiler.rs
+index e7eac2a..e04ed9d 100644
+--- a/wgpu-core/src/device/stage_compiler.rs
++++ b/wgpu-core/src/device/stage_compiler.rs
+@@ -10,11 +10,11 @@ use core::mem::ManuallyDrop;
+ 
+ use crate::{
+     binding_model::PipelineLayout,
+-    device::Device,
++    device::{create_validator, Device},
+     hal_label,
+     pipeline::{self, CreatePipelineError, ShaderModuleState},
+     resource::ParentDevice as _,
+-    validation,
++    validation, vertex_placement,
+ };
+ 
+ /// State for validating and compiling a pipeline's programmable stages.
+@@ -185,6 +185,21 @@ impl<'d> StageCompiler<'d> {
+                     .map_err(stage_err)?;
+                 self.validated |= stage_bit;
+ 
++                // AliasMode: the vertex shaders the GPU gets place geometry for this
++                // profile.
++                let (module, info) = vertex_placement::place_vertices(self.device.features, &module)
++                    .and_then(|placed| {
++                        let info = create_validator(
++                            self.device.features | wgt::Features::IMMEDIATES,
++                            self.device.downlevel.flags,
++                            naga::valid::ValidationFlags::empty(),
++                        )
++                        .validate(&placed)
++                        .ok()?;
++                        Some((Cow::Owned(placed), Cow::Owned(info)))
++                    })
++                    .unwrap_or((module, info));
++
+                 // `process_overrides` returns a fresh copy when the module has overrides
+                 // or more than one entry point; otherwise these `into_owned` calls clone
+                 // it. That's not ideal: `wgpu_hal` doesn't actually need the `Module` or
+diff --git a/wgpu-core/src/lib.rs b/wgpu-core/src/lib.rs
+index 031e233..674ef74 100644
+--- a/wgpu-core/src/lib.rs
++++ b/wgpu-core/src/lib.rs
+@@ -90,6 +90,7 @@ mod snatch;
+ pub mod storage;
+ mod timestamp_normalization;
+ mod track;
++pub mod vertex_placement;
+ mod weak_vec;
+ // This is public for users who pre-compile shaders while still wanting to
+ // preserve all run-time checks that `wgpu-core` does.
+@@ -98,6 +99,7 @@ mod weak_vec;
+ mod scratch;
+ pub mod validation;
+ 
++pub use timestamp_normalization::set_computer_age;
+ pub use validation::{map_storage_format_from_naga, map_storage_format_to_naga};
+ 
+ pub use hal::{api, MAX_BIND_GROUPS, MAX_COLOR_ATTACHMENTS, MAX_VERTEX_BUFFERS};
+diff --git a/wgpu-core/src/timestamp_normalization/mod.rs b/wgpu-core/src/timestamp_normalization/mod.rs
+index c35f9f1..7e60436 100644
+--- a/wgpu-core/src/timestamp_normalization/mod.rs
++++ b/wgpu-core/src/timestamp_normalization/mod.rs
+@@ -28,6 +28,7 @@
+ //! denominator. This gives us the normalized timestamp.
+ 
+ use core::num::NonZeroU64;
++use core::sync::atomic::{AtomicI64, Ordering};
+ 
+ use alloc::{boxed::Box, string::String, sync::Arc};
+ 
+@@ -45,6 +46,18 @@ use crate::{
+ pub const TIMESTAMP_NORMALIZATION_BUFFER_USES: wgt::BufferUses =
+     wgt::BufferUses::STORAGE_READ_WRITE;
+ 
++/// AliasMode: see [`set_computer_age`].
++static COMPUTER_AGE: [AtomicI64; 2] = [const { AtomicI64::new(0) }; 2];
++
++/// AliasMode: the clock of a GPU counts from the start of the computer, so the
++/// timestamps tell a page when that was: one moment for all profiles on it. This
++/// lets them count as if the computer had run for `shown` nanoseconds by now,
++/// which is `more` than it has. To be called before the first device exists.
++pub fn set_computer_age(shown: i64, more: i64) {
++    COMPUTER_AGE[0].store(shown, Ordering::Relaxed);
++    COMPUTER_AGE[1].store(more, Ordering::Relaxed);
++}
++
+ struct InternalState {
+     temporary_bind_group_layout: Box<dyn hal::DynBindGroupLayout>,
+     pipeline_layout: Box<dyn hal::DynPipelineLayout>,
+@@ -104,7 +117,8 @@ impl TimestampNormalizer {
+                 return Ok(Self { state: None });
+             }
+ 
+-            if timestamp_period == 1.0 {
++            let [shown, more] = [0, 1].map(|i| COMPUTER_AGE[i].load(Ordering::Relaxed));
++            if timestamp_period == 1.0 && shown == 0 {
+                 // If the period is 1, we don't need to do anything to them.
+                 return Ok(Self { state: None });
+             }
+@@ -203,11 +217,26 @@ impl TimestampNormalizer {
+                     TimestampNormalizerInitError::PipelineLayout(device.handle_hal_error(e))
+                 })?;
+ 
+-            let (multiplier, shift) = compute_timestamp_period(timestamp_period);
++            let (multiplier, shift) = if timestamp_period == 1.0 {
++                (1, 0)
++            } else {
++                compute_timestamp_period(timestamp_period)
++            };
+ 
+-            let mut constants = HashMap::with_capacity(2);
++            let mut constants = HashMap::with_capacity(7);
+             constants.insert(String::from("TIMESTAMP_PERIOD_MULTIPLY"), multiplier as f64);
+             constants.insert(String::from("TIMESTAMP_PERIOD_SHIFT"), shift as f64);
++            // A GPU whose clock has a period of 1 still counts in steps, of 32 ns or
++            // of 125/3 ns. A multiple of both leaves the timestamps on them.
++            for (name, nanoseconds) in [
++                ("MORE", more),
++                ("SHOWN", shown),
++                ("LITTLE", shown & 0x3fff_ffff),
++            ] {
++                let ticks = (nanoseconds as f64 / timestamp_period as f64) as i64 / 4000 * 4000;
++                constants.insert(alloc::format!("{name}_LOW"), ticks as u32 as f64);
++                constants.insert(alloc::format!("{name}_HIGH"), (ticks >> 32) as u32 as f64);
++            }
+ 
+             let pipeline_desc = hal::ComputePipelineDescriptor {
+                 label: hal_label(
+diff --git a/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl b/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl
+index 26dfed6..4862c63 100644
+--- a/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl
++++ b/wgpu-core/src/timestamp_normalization/timestamp_normalization.wgsl
+@@ -14,6 +14,38 @@
+ override TIMESTAMP_PERIOD_MULTIPLY: u32 = 1;
+ override TIMESTAMP_PERIOD_SHIFT: u32 = 0;
+ 
++// AliasMode: what the clock shows more than it counts, in its own steps: see
++// `set_computer_age` in the `mod.rs` file. All 0 leaves it as it is.
++override MORE_LOW: u32 = 0;
++override MORE_HIGH: u32 = 0;
++override SHOWN_LOW: u32 = 0;
++override SHOWN_HIGH: u32 = 0;
++override LITTLE_LOW: u32 = 0;
++override LITTLE_HIGH: u32 = 0;
++
++fn u64_add(a: Uint64, low: u32, high: u32) -> Uint64 {
++    let sum = a.low + low;
++    return Uint64(sum, a.high + high + u32(sum < low));
++}
++
++fn as_shown(stamp: Uint64) -> Uint64 {
++    // Nothing wrote this query, or the GPU could not.
++    if stamp.low == stamp.high && (stamp.low == 0 || stamp.low == 0xFFFFFFFF) {
++        return stamp;
++    }
++    // A clock that tells the time of day is set from the one of the computer. It
++    // stays within the second.
++    if stamp.high >= 0x10000000 {
++        return u64_add(stamp, LITTLE_LOW, LITTLE_HIGH);
++    }
++    let moved = u64_add(stamp, MORE_LOW, MORE_HIGH);
++    // Below 0: this clock began to count later than the computer.
++    if moved.high >= 0x80000000 {
++        return u64_add(stamp, SHOWN_LOW, SHOWN_HIGH);
++    }
++    return moved;
++}
++
+ @group(0) @binding(0)
+ var<storage, read_write> timestamps: array<Uint64>;
+ 
+@@ -32,7 +64,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
+ 
+     let index = id.x + im.timestamp_offset;
+ 
+-    let input_value = timestamps[index];
++    let input_value = as_shown(timestamps[index]);
+ 
+     let tmp1 = u64_mul_u32(input_value, TIMESTAMP_PERIOD_MULTIPLY);
+     let tmp2 = shift_right_96(tmp1, TIMESTAMP_PERIOD_SHIFT);
+diff --git a/wgpu-core/src/vertex_placement.rs b/wgpu-core/src/vertex_placement.rs
+new file mode 100644
+index 0000000..0bb5ecf
+--- /dev/null
++++ b/wgpu-core/src/vertex_placement.rs
+@@ -0,0 +1,484 @@
++//! AliasMode: where the vertices of a draw land, a fraction of a pixel from
++//! where its shader puts them, is the profile's own, so two profiles on one
++//! machine do not draw the same WebGPU image.
++//!
++//! The rule and its amounts are the ones WebGL has (`dom/canvas/WebGLShader.cpp`
++//! says what stays exact, and why), so one shape is the same picture in both.
++//! A vertex shader gets the size of the viewport, and the kind of the draw, in
++//! one word of immediate data. Pages have no immediate data of their own:
++//! Firefox does not offer [`wgt::Features::IMMEDIATES`].
++
++use alloc::{string::ToString as _, vec, vec::Vec};
++use core::sync::atomic::{AtomicU32, Ordering};
++
++use naga::{
++    AddressSpace, BinaryOperator, Binding, Block, BuiltIn, Expression, Function, FunctionArgument,
++    FunctionResult, GlobalVariable, Handle, Literal, LocalVariable, MathFunction, Module, Range,
++    RelationalFunction, Scalar, ShaderStage, Span, Statement, StructMember, SwizzleComponent, Type,
++    TypeInner, VectorSize,
++};
++
++use crate::pipeline::RenderPipeline;
++
++/// The bytes of immediate data that a pipeline layout has for the placement.
++pub(crate) const IMMEDIATE_SIZE: u32 = 4;
++
++/// The four amounts, as the bits of an `f32`, in pixels. All 0: nothing moves.
++static AMOUNTS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
++
++/// Sets how far vertices move, in pixels: `[move.x, move.y, more.x, more.y]`.
++/// To be called before the first device exists.
++pub fn set_vertex_placement(amounts: [f32; 4]) {
++    for (to, amount) in AMOUNTS.iter().zip(amounts) {
++        to.store(amount.to_bits(), Ordering::Relaxed);
++    }
++}
++
++fn amounts() -> [f32; 4] {
++    [0, 1, 2, 3].map(|i| f32::from_bits(AMOUNTS[i].load(Ordering::Relaxed)))
++}
++
++/// Whether the vertices of a device with `features` move.
++pub(crate) fn is_active(features: wgt::Features) -> bool {
++    amounts() != [0.0; 4] && !features.contains(wgt::Features::IMMEDIATES)
++}
++
++/// What the draws of a render pass tell its vertex shaders.
++pub(crate) struct DrawPlacement {
++    /// The size of the viewport: bits 0-14 the width, bits 16-30 the height.
++    viewport: u32,
++    /// The word the encoder has.
++    sent: Option<u32>,
++}
++
++impl DrawPlacement {
++    pub(crate) fn new(width: f32, height: f32) -> Self {
++        let mut this = Self {
++            viewport: 0,
++            sent: None,
++        };
++        this.set_viewport(width, height);
++        this
++    }
++
++    pub(crate) fn set_viewport(&mut self, width: f32, height: f32) {
++        let pixels = |size: f32| (size + 0.5).clamp(1.0, 32767.0) as u32;
++        self.viewport = pixels(height) << 16 | pixels(width);
++    }
++
++    /// To be called when the encoder got another pipeline.
++    pub(crate) fn forget(&mut self) {
++        self.sent = None;
++    }
++
++    /// To be called right before a draw with `pipeline`. `count` is the number of
++    /// vertices of all instances. An indirect draw has none. `available` is how
++    /// many vertices the vertex buffers hold, `u64::MAX` without a vertex buffer.
++    pub(crate) fn flush(
++        &mut self,
++        pipeline: &RenderPipeline,
++        count: Option<u64>,
++        available: u64,
++        raw_encoder: &mut dyn hal::DynCommandEncoder,
++    ) {
++        if !is_active(pipeline.device.features) {
++            return;
++        }
++        let plain = match pipeline.topology {
++            wgt::PrimitiveTopology::LineList | wgt::PrimitiveTopology::LineStrip => true,
++            wgt::PrimitiveTopology::PointList => false,
++            // One triangle out of a buffer with more is a part of a shape.
++            wgt::PrimitiveTopology::TriangleList | wgt::PrimitiveTopology::TriangleStrip => {
++                count == Some(3) && (available < 4 || available == u64::MAX)
++            }
++        };
++        let word = self.viewport | u32::from(plain) << 31;
++        if self.sent == Some(word) {
++            return;
++        }
++        let Some(layout) = pipeline.layout().ok().and_then(|layout| layout.raw().ok()) else {
++            return;
++        };
++        // SAFETY: every layout of the device has `IMMEDIATE_SIZE` bytes of immediate data.
++        unsafe { raw_encoder.set_immediates(layout, 0, &[word]) };
++        self.sent = Some(word);
++    }
++}
++
++/// Returns `module` with vertex shaders that move their vertices, or `None` if
++/// nothing moves on a device with `features` or it has no vertex shader.
++pub(crate) fn place_vertices(features: wgt::Features, module: &Module) -> Option<Module> {
++    let is_vertex = |ep: &naga::EntryPoint| ep.stage == ShaderStage::Vertex;
++    if !is_active(features) || !module.entry_points.iter().any(is_vertex) {
++        return None;
++    }
++
++    let mut module = module.clone();
++    let place = add_place_function(&mut module, amounts());
++    let types = &module.types;
++    for ep in module.entry_points.iter_mut() {
++        if ep.stage != ShaderStage::Vertex {
++            continue;
++        }
++        let function = &mut ep.function;
++        let Some(ref result) = function.result else {
++            continue;
++        };
++        let is_position =
++            |binding: &Option<Binding>| matches!(binding, Some(Binding::BuiltIn(BuiltIn::Position { .. })));
++        // The position is what the function returns, or a member of it.
++        let member = match types[result.ty].inner {
++            TypeInner::Struct { ref members, .. } => {
++                match members.iter().position(|member| is_position(&member.binding)) {
++                    Some(index) => Some(index as u32),
++                    None => continue,
++                }
++            }
++            _ if is_position(&result.binding) => None,
++            _ => continue,
++        };
++        let result_ty = result.ty;
++        let variable = member.map(|member| {
++            let variable = function.local_variables.append(
++                LocalVariable {
++                    name: Some("placed".to_string()),
++                    ty: result_ty,
++                    init: None,
++                },
++                Span::UNDEFINED,
++            );
++            let pointer = function
++                .expressions
++                .append(Expression::LocalVariable(variable), Span::UNDEFINED);
++            (pointer, member)
++        });
++        let body = core::mem::take(&mut function.body);
++        function.body = place_returns(body, function, place, variable);
++    }
++    Some(module)
++}
++
++/// Returns `block` with a position that `place` moved in every return. `variable`
++/// is the pointer to a variable of the type of the result, and the member of it
++/// that is the position. `None` if the result is the position.
++fn place_returns(
++    block: Block,
++    function: &mut Function,
++    place: Handle<Function>,
++    variable: Option<(Handle<Expression>, u32)>,
++) -> Block {
++    let mut out = Block::with_capacity(block.len());
++    for (statement, span) in block.span_into_iter() {
++        let statement = match statement {
++            Statement::Block(block) => {
++                Statement::Block(place_returns(block, function, place, variable))
++            }
++            Statement::If {
++                condition,
++                accept,
++                reject,
++            } => Statement::If {
++                condition,
++                accept: place_returns(accept, function, place, variable),
++                reject: place_returns(reject, function, place, variable),
++            },
++            Statement::Switch { selector, cases } => Statement::Switch {
++                selector,
++                cases: cases
++                    .into_iter()
++                    .map(|case| naga::SwitchCase {
++                        body: place_returns(case.body, function, place, variable),
++                        ..case
++                    })
++                    .collect(),
++            },
++            Statement::Loop {
++                body,
++                continuing,
++                break_if,
++            } => Statement::Loop {
++                body: place_returns(body, function, place, variable),
++                continuing,
++                break_if,
++            },
++            Statement::Return { value: Some(value) } => {
++                let expressions = &mut function.expressions;
++                let mut append = |expression| expressions.append(expression, span);
++                let one = |handle| Statement::Emit(Range::new_from_bounds(handle, handle));
++                let value = match variable {
++                    None => {
++                        let result = append(Expression::CallResult(place));
++                        out.push(
++                            Statement::Call {
++                                function: place,
++                                arguments: vec![value],
++                                result: Some(result),
++                            },
++                            span,
++                        );
++                        result
++                    }
++                    Some((pointer, index)) => {
++                        out.push(Statement::Store { pointer, value }, span);
++                        let position = append(Expression::AccessIndex {
++                            base: pointer,
++                            index,
++                        });
++                        let from = append(Expression::Load { pointer: position });
++                        out.push(
++                            Statement::Emit(Range::new_from_bounds(position, from)),
++                            span,
++                        );
++                        let result = append(Expression::CallResult(place));
++                        out.push(
++                            Statement::Call {
++                                function: place,
++                                arguments: vec![from],
++                                result: Some(result),
++                            },
++                            span,
++                        );
++                        out.push(
++                            Statement::Store {
++                                pointer: position,
++                                value: result,
++                            },
++                            span,
++                        );
++                        let all = append(Expression::Load { pointer });
++                        out.push(one(all), span);
++                        all
++                    }
++                };
++                Statement::Return { value: Some(value) }
++            }
++            other => other,
++        };
++        out.push(statement, span);
++    }
++    out
++}
++
++/// Adds the function that moves a position in clip space:
++///
++/// ```wgsl
++/// struct Placement { draw: u32 }
++/// var<immediate> placement: Placement;
++/// fn place(position: vec4<f32>) -> vec4<f32> {
++///     let size = vec2<f32>(vec2(placement.draw, placement.draw >> 16) & vec2(0x7fff));
++///     let at = position.xy;
++///     // By where in its pixel the vertex is, from the centre. Nothing on a whole pixel.
++///     let off = fract((at * 0.5 + 0.5) * size) - 0.5;
++///     let by_pixel = select(4 * move * off * off + 16 * more * off * (0.5 - abs(off)),
++///                           vec2(0), all(abs(off) > vec2(0.498)));
++///     // By where in the viewport the vertex is. Nothing at or past a corner.
++///     let by_viewport = select(move + vec2(more.x, -more.y) * at.x + more.yx * at.y,
++///                              vec2(0), all(abs(at) >= vec2(0.9999)));
++///     // Bit 31: lines, or one triangle. A vertex in perspective keeps `move`.
++///     let flat = select(by_pixel, by_viewport, placement.draw > 0x7fffffff);
++///     let moved = select(move, flat, position.w == 1);
++///     return vec4(at + moved * 2 / size * position.w, position.zw);
++/// }
++/// ```
++fn add_place_function(module: &mut Module, amounts: [f32; 4]) -> Handle<Function> {
++    let mut add_type = |name: Option<&str>, inner| {
++        module.types.insert(
++            Type {
++                name: name.map(|name| name.to_string()),
++                inner,
++            },
++            Span::UNDEFINED,
++        )
++    };
++    let vector = |size, scalar| TypeInner::Vector { size, scalar };
++    let u32_ty = add_type(None, TypeInner::Scalar(Scalar::U32));
++    let vec2u = add_type(None, vector(VectorSize::Bi, Scalar::U32));
++    let vec2f = add_type(None, vector(VectorSize::Bi, Scalar::F32));
++    let vec4f = add_type(None, vector(VectorSize::Quad, Scalar::F32));
++    let placement_ty = add_type(
++        Some("Placement"),
++        TypeInner::Struct {
++            members: vec![StructMember {
++                name: Some("draw".to_string()),
++                ty: u32_ty,
++                binding: None,
++                offset: 0,
++            }],
++            span: IMMEDIATE_SIZE,
++        },
++    );
++    let placement = module.global_variables.append(
++        GlobalVariable {
++            name: Some("placement".to_string()),
++            space: AddressSpace::Immediate,
++            binding: None,
++            ty: placement_ty,
++            init: None,
++            memory_decorations: Default::default(),
++        },
++        Span::UNDEFINED,
++    );
++
++    let mut function = Function {
++        name: Some("place".to_string()),
++        arguments: vec![FunctionArgument {
++            name: Some("position".to_string()),
++            ty: vec4f,
++            binding: None,
++        }],
++        result: Some(FunctionResult {
++            ty: vec4f,
++            binding: None,
++        }),
++        ..Default::default()
++    };
++    let mut add =
++        |expression| function.expressions.append(expression, Span::UNDEFINED);
++
++    // What a function has without a statement comes first.
++    let position = add(Expression::FunctionArgument(0));
++    let placement = add(Expression::GlobalVariable(placement));
++    let zero = add(Expression::ZeroValue(vec2f));
++    let float = |value: f32| Expression::Literal(Literal::F32(value));
++    let [move_x, move_y, more_x, more_y] = amounts;
++    let numbers: Vec<_> = [
++        0.5,
++        2.0,
++        0.498,
++        0.9999,
++        1.0,
++        move_x,
++        move_y,
++        4.0 * move_x,
++        4.0 * move_y,
++        16.0 * more_x,
++        16.0 * more_y,
++        more_x,
++        more_y,
++        -more_y,
++    ]
++    .into_iter()
++    .map(|value| add(float(value)))
++    .collect();
++    let bits = add(Expression::Literal(Literal::U32(16)));
++    let mask = add(Expression::Literal(Literal::U32(0x7fff)));
++    let flat_max = add(Expression::Literal(Literal::U32(0x7fff_ffff)));
++
++    let pair = |x, y| Expression::Compose {
++        ty: vec2f,
++        components: vec![x, y],
++    };
++    let both = |value| Expression::Splat {
++        size: VectorSize::Bi,
++        value,
++    };
++    let binary = |op, left, right| Expression::Binary { op, left, right };
++    let math = |fun, arg| Expression::Math {
++        fun,
++        arg,
++        arg1: None,
++        arg2: None,
++        arg3: None,
++    };
++    let select = |condition, accept, reject| Expression::Select {
++        condition,
++        accept,
++        reject,
++    };
++    let all = |argument| Expression::Relational {
++        fun: RelationalFunction::All,
++        argument,
++    };
++    let part = |base, index| Expression::AccessIndex { base, index };
++    use BinaryOperator as Op;
++    use SwizzleComponent as Sc;
++    let swizzle = |vector, x, y| Expression::Swizzle {
++        size: VectorSize::Bi,
++        vector,
++        pattern: [x, y, Sc::X, Sc::X],
++    };
++
++    let half = add(both(numbers[0]));
++    let first = half;
++    let two = add(both(numbers[1]));
++    let move_ = add(pair(numbers[5], numbers[6]));
++
++    let draw = add(part(placement, 0));
++    let draw = add(Expression::Load { pointer: draw });
++    let high = add(binary(Op::ShiftRight, draw, bits));
++    let size = add(Expression::Compose {
++        ty: vec2u,
++        components: vec![draw, high],
++    });
++    let mask = add(both(mask));
++    let size = add(binary(Op::And, size, mask));
++    let size = add(Expression::As {
++        expr: size,
++        target: Scalar::F32,
++    });
++
++    let at = add(swizzle(position, Sc::X, Sc::Y));
++    let z = add(part(position, 2));
++    let w = add(part(position, 3));
++
++    let pixels = add(binary(Op::Multiply, at, half));
++    let pixels = add(binary(Op::Add, pixels, half));
++    let pixels = add(binary(Op::Multiply, pixels, size));
++    let off = add(math(MathFunction::Fract, pixels));
++    let off = add(binary(Op::Subtract, off, half));
++    let reach = add(math(MathFunction::Abs, off));
++    let bend = add(pair(numbers[7], numbers[8]));
++    let bend = add(binary(Op::Multiply, bend, off));
++    let bend = add(binary(Op::Multiply, bend, off));
++    let lean = add(pair(numbers[9], numbers[10]));
++    let lean = add(binary(Op::Multiply, lean, off));
++    let rest = add(binary(Op::Subtract, half, reach));
++    let lean = add(binary(Op::Multiply, lean, rest));
++    let by_pixel = add(binary(Op::Add, bend, lean));
++    let whole = add(both(numbers[2]));
++    let whole = add(binary(Op::Greater, reach, whole));
++    let whole = add(all(whole));
++    let by_pixel = add(select(whole, zero, by_pixel));
++
++    let across = add(pair(numbers[11], numbers[13]));
++    let x = add(swizzle(position, Sc::X, Sc::X));
++    let across = add(binary(Op::Multiply, across, x));
++    let along = add(pair(numbers[12], numbers[11]));
++    let y = add(swizzle(position, Sc::Y, Sc::Y));
++    let along = add(binary(Op::Multiply, along, y));
++    let by_viewport = add(binary(Op::Add, across, along));
++    let by_viewport = add(binary(Op::Add, move_, by_viewport));
++    let far = add(math(MathFunction::Abs, at));
++    let corner = add(both(numbers[3]));
++    let corner = add(binary(Op::GreaterEqual, far, corner));
++    let corner = add(all(corner));
++    let by_viewport = add(select(corner, zero, by_viewport));
++
++    let plain = add(binary(Op::Greater, draw, flat_max));
++    let moved = add(select(plain, by_viewport, by_pixel));
++    let level = add(binary(Op::Equal, w, numbers[4]));
++    let moved = add(select(level, moved, move_));
++
++    let clip = add(binary(Op::Multiply, moved, two));
++    let clip = add(binary(Op::Divide, clip, size));
++    let depth = add(both(w));
++    let clip = add(binary(Op::Multiply, clip, depth));
++    let to = add(binary(Op::Add, at, clip));
++    let last = add(Expression::Compose {
++        ty: vec4f,
++        components: vec![to, z, w],
++    });
++
++    function.body.push(
++        Statement::Emit(Range::new_from_bounds(first, last)),
++        Span::UNDEFINED,
++    );
++    function
++        .body
++        .push(Statement::Return { value: Some(last) }, Span::UNDEFINED);
++    module.functions.append(function, Span::UNDEFINED)
++}
++
++#[cfg(test)]
++#[path = "/tmp/eng/wg/s/tests.rs"]
++mod tests;
