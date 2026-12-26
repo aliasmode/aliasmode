@@ -7,7 +7,7 @@ jobs:
   open3:
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest] }
+      matrix: { os: [windows-latest, macos-15, macos-15-intel] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
@@ -35,7 +35,7 @@ jobs:
       - name: Open a profile of each system in each engine
         env: { ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733" }
         run: |
-          set +e; mkdir -p result; bun tmp-update/open3.ts . result/result.json 2>&1 | tee result/log.txt; true
+          set +e; mkdir -p result; bun tmp-update/look.ts . result 2>&1 | tee result/log.txt; true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "open3-${{ matrix.os }}", path: result }
