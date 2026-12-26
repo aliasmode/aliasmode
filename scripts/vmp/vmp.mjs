@@ -14,13 +14,15 @@ try {
   await fetch(`http://127.0.0.1:${port}/json/new?chrome://components`, { method: 'PUT' }).catch(() => {});
   const parts = await attach(await open('chrome://components'));
   await sleep(4000);
-  const has = `navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{initDataTypes: ['cenc'], videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: 'SW_SECURE_CRYPTO'}]}]).then(() => true, () => false)`;
+  const has = `navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{initDataTypes: ['cenc'], videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: 'SW_SECURE_CRYPTO'}]}]).then(a => a.createMediaKeys()).then(() => true, () => false)`;
   const t0 = Date.now();
   while (!(out.widevine = await lab(has)) && Date.now() - t0 < 240000) {
     out.components = await parts(`(() => { const all = [...document.querySelectorAll('.component, [id*=component]')].map(e => e.innerText).filter(x => /Widevine/i.test(x)); document.querySelectorAll('button').forEach(b => { if (/widevine|oimompecagnajdejgnnjijobebaeigek/i.test(b.id + (b.closest('.component')?.innerText ?? ''))) b.click(); }); return all.slice(-1)[0]?.replace(/\\s+/g, ' ').slice(0, 200); })()`);
     await sleep(8000);
   }
   out.after = Math.round((Date.now() - t0) / 1000);
+  for (const x of await list()) if (x.type === 'page' && !x.url.startsWith(page)) await fetch(`http://127.0.0.1:${port}/json/close/${x.id}`);
+  await fetch(`http://127.0.0.1:${port}/json/activate/${(await open(page)).id}`); await sleep(1500); out.visible = await lab('document.visibilityState');
   out.log = [];
   for (const backend of ['https://proxy.widevine.com/proxy', 'https://proxy.uat.widevine.com/proxy']) {
     await lab(`document.getElementById('backendSelect').value = ${JSON.stringify(backend)}; document.getElementById('loadContentBtn').click(); 1`);
