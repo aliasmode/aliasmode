@@ -28,7 +28,8 @@ export interface FirefoxFontPack {
 // later engine can keep these pins: a pack changes only when its fonts change.
 // Revision 3 holds the font files of a current Windows 11 (25H2) and macOS 15. The macOS pack also has two
 // tables with what a real Mac answers, which both engines read: the names, styles and fallbacks of its fonts.
-// The Windows and the Linux pack hold Firefox's own emoji font, which Firefox for macOS does not come with.
+// The Windows pack now has Firefox's own emoji font, which Firefox for macOS does not come with. The Linux
+// pack had it before and stays at revision 2.
 const FONT_PACK_RELEASE = "aliasmode-runtime-163.0-beta.43-r1";
 const FONT_PACK_BASE = process.env.ALIASMODE_TEST_FONT_PACKS ?? `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
 
@@ -42,8 +43,8 @@ export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> =
     sha256: "fb06b1a39db14f09c94ffd04f3fc4dc4173b516e21433ad2cc3aedb8a72680e4",
   },
   linux: {
-    os: "linux", asset: "aliasmode-fonts-linux-3.zip", size: 29853574, files: 144,
-    sha256: "3e09889741999c753db6307be57f49d12f0fe6fe1fb8a2d0520292d1d3c82ce3",
+    os: "linux", asset: "aliasmode-fonts-linux-2.zip", size: 29123241, files: 143,
+    sha256: "09caec637ecba08ad267955db9903b0635d7c799b0c5a9157e274b6b812e1a62",
   },
 };
 

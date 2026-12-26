@@ -20,14 +20,12 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
 // on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
-// TODO-PIN-160: v160.0.8195.83-aliasmode.1 is not published yet. Fill in each target's two SHA-256 values and archive
-// size from the release's SHA256SUMS.txt, checked by download. Until then no 160 archive installs.
 const PINS = {
   windows: {
     version: "160.0.8195.83",
-    archiveSha256: "4a0c2e49dbb9daaf6aacbf0741f04ce0a2c4d0ddec2a30c32995ebdbf6e154d7",
-    size: 218982278,
-    executableSha256: "9d5f27a2c0b2b867aba3fe307214f46e0811c74b80ca8a00bce0539b22262335",
+    archiveSha256: "a62e7899d129ff809093c8a4d7a3743039d11ace47d7f9896a39c983f9fefd19",
+    size: 218988378,
+    executableSha256: "de20dfe433ad9412d9efb59a46ffa58511e77449e8124411ac56da76955cd86d",
   },
   macosArm64: {
     version: "160.0.8195.83",
@@ -37,15 +35,15 @@ const PINS = {
   },
   macosX64: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "18d68b723d8c68b5f4a9743527df06c3592d04291607bb5ecfaac5e8e8c9583b",
+    size: 177736254,
+    executableSha256: "8d6c21c88dd79906870fac439892e3a879fe9a1f0957fb1e078e8fc607a13302",
   },
   linux: {
     version: "160.0.8195.83",
-    archiveSha256: "82dc214417e0fdcf7f894ddd04c7901e28c6aefa40affdc50435fb605542d0a1",
-    size: 183264170,
-    executableSha256: "799191f905fa1f36002b05431fcf6324cdef7b3a202eb4290cffdbc784fd96b5",
+    archiveSha256: "155c9b8ec82a55849cc3a958df676739944bf45296139aebe683a42a55e731bd",
+    size: 183277011,
+    executableSha256: "2332372979d721145b6546eae99c5c2cc0e256cb885427a47498f911330aac4b",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
@@ -55,7 +53,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-31", "macos-arm64": "gates-candidate-chromium-160-mac-7"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-32", "macos-arm64": "gates-candidate-chromium-160-mac-7", "macos-x64": "gates-candidate-chromium-160-mac-8"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }

@@ -1,0 +1,76 @@
+name: Claims of another system (test only)
+# Both engines as profiles that claim another system than the runner's: the lab's probes and the wide probes.
+on:
+  push: { branches: [test/xclaims] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, runner: windows-latest, others: "macos linux" }
+          - { os: macos, runner: macos-15, others: "windows linux" }
+          - { os: macos-intel, runner: macos-15-intel, others: "windows linux" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GOOGLE_API_KEY: "no"
+      GOOGLE_DEFAULT_CLIENT_ID: "no"
+      GOOGLE_DEFAULT_CLIENT_SECRET: "no"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/gates/lab.mjs unpack site
+      - name: Serve the font packs of the next release
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+          echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
+      - name: Screen and time zone of the profile (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Set-TimeZone -Id "Central Standard Time"
+      - name: The lab in every claim
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; mkdir -p "$T/out" "$T/rt"
+          own=${{ matrix.os == 'windows' && 'windows' || 'macos' }}
+          for os in ${{ matrix.others }} $own; do
+            bun scripts/engine-audit/auditx.ts --site site --out "$T/out/$os" --runtimes "$T/rt" --only aliasmode-chromium-$os,aliasmode-firefox-$os --skip-check > "$T/out/$os.log" 2>&1
+            echo "$os $? $(ls "$T/out/$os/lab" | tr '\n' ' ')"
+          done
+          true
+      - name: The wide probes in every claim
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; own=${{ matrix.os == 'windows' && 'windows' || 'macos' }}
+          exe=$(find "$T/rt" -path '*chromium-160*' \( -name chrome.exe -o -path '*/Contents/MacOS/AliasMode Chromium' -o -path '*/Contents/MacOS/Chromium' \) -not -path '*Helper*' | head -1); echo "engine: $exe"
+          fonts() { ls -d "$T/rt/firefox-fonts/$1"-*/fonts | head -1; }
+          native() { if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$1"; else echo "$1"; fi; }
+          for os in windows macos linux; do
+            extra=(); case "$os-$own" in windows-macos) extra=("--aliasmode-windows-fonts=$(native "$(fonts windows)")" --fingerprint-os-release=11);; windows-windows) extra=(--fingerprint-os-release=11);; macos-windows) extra=("--aliasmode-mac-fonts=$(native "$(fonts macos)")");; esac
+            for probe in osb aud160 mw; do
+              PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 --use-mock-keychain --fingerprint-platform=$os "${extra[@]}" > "$T/out/$os-$probe.json" 2> "$T/out/$os-$probe.err"
+              echo "$os $probe $(wc -c < "$T/out/$os-$probe.json")"
+            done
+          done
+          true
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" "xclaims-${{ matrix.os }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "xclaims-${{ matrix.os }}", path: "xclaims-${{ matrix.os }}.enc", if-no-files-found: warn }

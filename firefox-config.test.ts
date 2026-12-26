@@ -227,6 +227,8 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
   expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
   for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "linux", "x64")]) expect(prefs).not.toHaveProperty(["media.eme.enabled"]);
+  // Firefox on Linux plays no protected video until the user allows it.
+  expect(firefoxStartupPrefs(linux, "win32", "x64")).toMatchObject({ "media.eme.enabled": false });
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
   // Each of the 29 language groups gets its five lists, so none of this computer's own is left. One that names no font of a
   // stock computer is empty: Firefox draws it in the default font of the OS. No fantasy family has a font on Windows.

@@ -6451,9 +6451,10 @@ test("Chromium 155 beta is refused on unsupported hosts before any download", as
 });
 
 test("on a computer that draws in software, AliasMode Chromium shows the host's renderer, no noise, and the profile's text bucket", async () => {
-  const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined) => {
+  const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined, ownCard = false) => {
     const store = new ProfileStore(":memory:");
     const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false);
+    if (ownCard) profile.identity = { ...profile.identity, gpu: { vendor: "nvidia", anchor: "host" } };
     store.upsertProfile(profile);
     const f = fleet();
     const spawned: Array<{ args: string[]; env?: Record<string, string> }> = [];
@@ -6509,6 +6510,12 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
+
+  // A profile that shows this computer's own card gets no software stand-in when the card fails, as stock.
+  const own = await launch(process.platform, hostPlatformOs(), false, true);
+  expect(own.args).toContain("--fingerprint-gpu-host");
+  expect(own.args).toContain(`--fingerprint-noise=${process.platform === "darwin" ? "2,fonts=0,emoji=0,webgl=0" : "2,fonts=0,webgl=0"}`);
+  expect(features(own.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
 });
 
 test("start() persists extensions.ui.developer_mode for local uploads and userScripts extensions without clobbering existing prefs", async () => {
