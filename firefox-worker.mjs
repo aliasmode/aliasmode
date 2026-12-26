@@ -326,6 +326,9 @@ async function launchOwner(input, driver) {
   // Firefox reads its font settings through fontconfig, from this file in every process.
   if (input.fontconfigFile) process.env.FONTCONFIG_FILE = input.fontconfigFile;
   if (input.timezone) process.env.TZ = input.timezone;
+  // Fontconfig chooses serif, sans-serif and monospace by the language of the computer: all profiles on a
+  // Japanese Linux had the same Japanese fonts. The profile's own language decides.
+  if (process.platform === "linux") process.env.FC_LANG = input.prefs?.["intl.locale.requested"] ?? "en-US";
   process.env.ALIASMODE_FIREFOX_SESSION_GENERATION = input.sessionGeneration ?? input.owner.generation;
   let runtime;
   try { runtime = await driver; } catch { throw typed("runtime_unavailable"); }

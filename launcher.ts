@@ -2480,7 +2480,11 @@ export class Launcher {
           spawnVerifiedBinary.path,
           args,
           profile.chromiumRuntime
-            ? { ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}) }
+            ? {
+              ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}),
+              // Fontconfig prefers fonts by the language of the computer, here the profile's (as firefox-worker.mjs does).
+              ...(this.hostPlatform === "linux" ? { FC_LANG: profile.locale || "en-US" } : {}),
+            }
             : undefined,
         );
       } catch {
