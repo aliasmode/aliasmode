@@ -1,0 +1,26 @@
+name: Start time and memory on Windows (temporary)
+on: { push: { branches: [tmp/speedwin] } }
+permissions: { contents: read }
+env: { GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The browsers
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd "$RUNNER_TEMP"; mkdir s o p
+          (curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip"; 7z x -bd -y -os s.zip > /dev/null) &
+          (gh release download gates-candidate-chromium-160-41 -R aliasmode/aliasmode-chromium -p 'aliasmode-chromium-*windows-x64.zip' -O o.zip; 7z x -bd -y -oo o.zip > /dev/null) &
+          (gh release download v159.0.8154.113-aliasmode.1 -R aliasmode/aliasmode-chromium -p 'aliasmode-chromium-*windows-x64.zip' -O p.zip; 7z x -bd -y -op p.zip > /dev/null) &
+          wait; for d in s o p; do icacls "$(cygpath -w "$RUNNER_TEMP/$d")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; done; ls s o p
+      - name: Look
+        run: |
+          set +e; f() { cygpath -w "$(find "$RUNNER_TEMP/$1" -name chrome.exe | head -1)"; }; S="$(f s)"; O="$(f o)"; P="$(f p)"
+          C="|--fingerprint=42|--fingerprint-platform=windows|--fingerprint-noise=2,fonts=0,webgl=0|--fingerprint-gpu-catalogue=2|--fingerprint-media-catalogue=2"; H="|--fingerprint=42|--fingerprint-platform=windows|--fingerprint-gpu-host|--disable-features=AllowSwiftShaderFallback"
+          node scripts/speedwin/win.mjs 5 "stock 160=$S" "ours 160, own card=$O$H" "stock 160, card path=$S|--ignore-gpu-blocklist|--use-angle=d3d11-warp" "ours 160, claimed card=$O$C" "public 159, own card=$P$H" "public 159, claimed card=$P$C"; true
