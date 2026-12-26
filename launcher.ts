@@ -42,7 +42,7 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
+  CHROMIUM_HOST_GPU_ARG, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
   platformFromUA, proxyServerFlag, WINDOWS_FONT_PACK_RELEASE,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
@@ -1682,10 +1682,10 @@ export class Launcher {
       args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
         + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
       const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
-      // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
-      // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
-      // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
-      if (softwareHost) features.push("AllowSwiftShaderFallback");
+      // Stock Chrome without a working card no longer falls back to SwiftShader for pages: it has no WebGL
+      // on Linux and in a Mac's virtual machine, and Microsoft's Basic Render Driver on Windows. The engine
+      // keeps that fallback for a claimed card, so a profile that shows the computer's own card turns it off.
+      if (args.includes(CHROMIUM_HOST_GPU_ARG)) features.push("AllowSwiftShaderFallback");
       // A Mac's scroll bars lie over the page and take no room; those of Windows and Linux are 15 px wide.
       if (this.hostPlatform === "darwin" && system !== "macos") features.push("OverlayScrollbar");
       for (const arg of forwardedArgs) if (arg.startsWith(disableFeatures)) features.push(arg.slice(disableFeatures.length));
