@@ -1,0 +1,54 @@
+name: web-platform tests, ours beside stock
+on:
+  push: { branches: [tmp/wptmedia] }
+  workflow_dispatch:
+    inputs:
+      runner: { default: windows-2025 }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, WPT: 6a30b4b87db0ce41d4d3a42e947081e6acba870d, TAG: gates-candidate-chromium-160-41, ZIP: aliasmode-chromium-160.0.8195.83-windows-x64.zip, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", PYTHONDONTWRITEBYTECODE: 1 }
+jobs:
+  run:
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2] } }
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tests
+        shell: bash
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP")
+          mkdir -p $T/w; cd $T/w; git init -q .; git config core.autocrlf false; git config core.longpaths true
+          git remote add origin https://github.com/web-platform-tests/wpt.git; git fetch -q --depth 1 origin $WPT; time git checkout -q FETCH_HEAD
+          cat "$GITHUB_WORKSPACE/scripts/wptrun/report.js" >> resources/testharnessreport.js
+      - name: The browsers
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP")
+          mkdir -p $T/b; cd $T/b
+          curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/$V/win64/chrome-win64.zip"; 7z x -y -ostock s.zip > /dev/null
+          gh release download "$TAG" -R aliasmode/aliasmode-chromium -p "$ZIP" -O o.zip; 7z x -y -oours o.zip > /dev/null
+          for d in stock ours; do icacls "$(cygpath -w "$T/b/$d")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; done; rm s.zip o.zip; ls ours stock
+      - name: Run
+        shell: bash
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP")
+          set +e; cd $T/w; (python wpt --skip-venv-setup --venv "$(python -c 'import sys; print(sys.prefix)')" serve --config "$(cygpath -w "$GITHUB_WORKSPACE/scripts/wptrun/serve.json")" > $T/serve.log 2>&1 &)
+          for i in $(seq 60); do sleep 2; curl -s -o /dev/null -H 'Host: web-platform.test:8000' http://127.0.0.1:8000/resources/testharness.js && break; done; tail -3 $T/serve.log
+          cd "$GITHUB_WORKSPACE/scripts/wptrun"; N=$(node -p 'JSON.parse(require("fs").readFileSync("list.json")).length'); S=$(( (N + 2) / 3 )); export FROM=$((S * ${{ matrix.shard }})) TO=$((S * ${{ matrix.shard }} + S)) WORKERS=2 LIMIT=2700
+          C="--window-size=1200,900 --window-position=20,20"
+          (node run.mjs $T/b/stock/chrome-win64/chrome.exe list.json stock.json $C --enable-unsafe-swiftshader '--screen-info={1920x1080}' > stock.txt 2>&1; echo done > stock.done) &
+          OURS=$(find $T/b/ours -name chrome.exe | head -1)
+          node run.mjs "$OURS" list.json ours.json $C --fingerprint=42 --fingerprint-platform=windows --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 > ours.txt 2>&1
+          for i in $(seq 200); do [ -f stock.done ] && break; sleep 3; done; tail -2 stock.txt ours.txt; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: "wpt-${{ matrix.shard }}"
+          path: |
+            scripts/wptrun/stock.json
+            scripts/wptrun/ours.json
+            scripts/wptrun/stock.txt
+            scripts/wptrun/ours.txt
