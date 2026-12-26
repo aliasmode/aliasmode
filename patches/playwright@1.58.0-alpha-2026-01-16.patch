@@ -1,0 +1,59 @@
+diff --git a/lib/mcp/browser/tab.js b/lib/mcp/browser/tab.js
+--- a/lib/mcp/browser/tab.js
++++ b/lib/mcp/browser/tab.js
+@@ -245,15 +245,9 @@ class Tab extends import_events.EventEmitter {
+       }
+     }));
+   }
++  // AliasMode: this ran a timer in the page, where the page's scripts could see it.
+   async waitForTimeout(time) {
+-    if (this._javaScriptBlocked()) {
+-      await new Promise((f) => setTimeout(f, time));
+-      return;
+-    }
+-    await (0, import_utils2.callOnPageNoTrace)(this.page, (page) => {
+-      return page.evaluate(() => new Promise((f) => setTimeout(f, 1e3))).catch(() => {
+-      });
+-    });
++    await new Promise((f) => setTimeout(f, time));
+   }
+ }
+ function messageToConsoleMessage(message) {
+diff --git a/lib/mcp/browser/tools/evaluate.js b/lib/mcp/browser/tools/evaluate.js
+--- a/lib/mcp/browser/tools/evaluate.js
++++ b/lib/mcp/browser/tools/evaluate.js
+@@ -34,7 +34,7 @@ const evaluate = (0, import_tool.defineTabTool)({
+   schema: {
+     name: "browser_evaluate",
+     title: "Evaluate JavaScript",
+-    description: "Evaluate JavaScript expression on page or element",
++    description: "Evaluate JavaScript expression on page or element. The page cannot see it run. Variables of the page's own scripts need mw: in front of the function (Chromium profiles)",
+     inputSchema: evaluateSchema,
+     type: "action"
+   },
+@@ -48,12 +48,23 @@ const evaluate = (0, import_tool.defineTabTool)({
+       response.addCode(`await page.evaluate(${(0, import_utils.escapeWithQuotes)(params.function)});`);
+     }
+     await tab.waitForCompletion(async () => {
+-      const receiver = locator?.locator ?? tab.page;
+-      const result = await receiver._evaluateFunction(params.function);
++      const result = await evaluateInWorld(tab.page, locator?.locator, params.function);
+       response.addResult(JSON.stringify(result, null, 2) || "undefined");
+     });
+   }
+ });
++// AliasMode: the function runs in Playwright's own world, which shares the page's document but not its
++// variables and functions, so the page's scripts cannot see it run. After mw: it runs in the page's world.
++async function evaluateInWorld(page, locator, source) {
++  const own = source.match(/^\s*mw:([^]*)$/);
++  if (own)
++    return await (locator ?? page)._evaluateFunction(own[1]);
++  const { toImpl } = page._connection;
++  if (!locator)
++    return await toImpl(page.mainFrame()).evaluateExpression(source, { isFunction: true, world: "utility" });
++  const element = toImpl(await locator.elementHandle());
++  return await (await element._adoptTo(await element._frame._utilityContext())).evaluateExpression(source, { isFunction: true });
++}
+ var evaluate_default = [
+   evaluate
+ ];

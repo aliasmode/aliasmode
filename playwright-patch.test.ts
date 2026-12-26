@@ -95,6 +95,13 @@ describe("Playwright CDP compatibility patch", () => {
       .toBe("patches/playwright-core@1.58.2.patch");
   });
 
+  test("the page tools run nothing in the page's own world", async () => {
+    const installed = (file: string) => Bun.file(new URL(`./node_modules/${file}`, import.meta.url)).text();
+    expect(await installed("playwright-core/lib/server/dom.js")).toContain('if (this._context.world === "main")\n      return;');
+    expect(await installed("playwright/lib/mcp/browser/tab.js")).not.toContain("page.evaluate(() => new Promise(");
+    expect(await installed("playwright/lib/mcp/browser/tools/evaluate.js")).toContain('world: "utility"');
+  });
+
   test("installs the external ws and hardened transport patch", async () => {
     const patch = await Bun.file(
       new URL("./patches/playwright-core@1.58.2.patch", import.meta.url),
@@ -345,6 +352,7 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
   const window = { width: 1248, height: 972, windowState: "normal" };
   let emulated: { width: number; height: number } | null = null;
   const sent: Array<[string, any]> = [];
+  const commands: string[] = [];
   const server = Bun.serve({
     port: 0,
     fetch: (request, srv) => srv.upgrade(request) ? undefined : new Response("no", { status: 400 }),
@@ -356,6 +364,7 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
           id: contextId, uniqueId: String(contextId), origin: "", name, auxData: { frameId: "tab", isDefault: !name, type: name ? "isolated" : "default" },
         } });
         if (/^Browser\.setWindowBounds$|DeviceMetricsOverride$/.test(method)) sent.push([method, params?.bounds ?? params ?? {}]);
+        if (method === "Input.dispatchKeyEvent") commands.push(...params.commands ?? []);
         if (method === "Emulation.setDeviceMetricsOverride") emulated = params;
         if (method === "Emulation.clearDeviceMetricsOverride") emulated = null;
         if (method === "Browser.setWindowBounds") {
@@ -363,7 +372,7 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
           window.width = Math.max(window.width, 508);
         }
         const answers: Record<string, () => object> = {
-          "Browser.getVersion": () => ({ product: "Chrome/159.0.0.0", userAgent: "Chrome/159.0.0.0" }),
+          "Browser.getVersion": () => ({ product: "Chrome/159.0.0.0", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/159.0.0.0" }),
           "Page.getFrameTree": () => ({ frameTree: { frame: { id: "tab", loaderId: "load", url: "https://example.com/", securityOrigin: "https://example.com", mimeType: "text/html" } } }),
           "Browser.getWindowForTarget": () => ({ windowId: 1, bounds: { left: 0, top: 0, ...window } }),
           "Runtime.evaluate": () => ({ result: { type: "object", objectId: "utility script" } }),
@@ -406,6 +415,10 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
     window.windowState = "minimized";
     await page.setViewportSize({ width: 1000, height: 650 });
     expect(sent.map(([method]) => method)).toEqual(["Emulation.setDeviceMetricsOverride"]);
+
+    // The browser of a Mac profile edits text by the shortcuts of this computer.
+    await page.keyboard.press("ControlOrMeta+a");
+    expect(commands).toEqual(process.platform === "darwin" ? ["selectAll"] : []);
     await browser.close();
   } finally {
     server.stop(true);

@@ -1,6 +1,6 @@
 {
   "name": "aliasmode",
-  "version": "0.1.0-beta.81",
+  "version": "0.1.0-beta.82",
   "description": "Local-first browser profile manager with optional cloud synchronization",
   "module": "cli.ts",
   "type": "module",
@@ -50,6 +50,7 @@
   },
   "patchedDependencies": {
     "playwright-core@1.58.2": "patches/playwright-core@1.58.2.patch",
+    "playwright@1.58.0-alpha-2026-01-16": "patches/playwright@1.58.0-alpha-2026-01-16.patch",
     "header-generator@2.1.88": "patches/header-generator@2.1.88.patch",
     "fingerprint-generator@2.1.88": "patches/fingerprint-generator@2.1.88.patch"
   }

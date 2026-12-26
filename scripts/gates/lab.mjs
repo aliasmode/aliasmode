@@ -27,7 +27,8 @@ function key() {
   if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error("GATES_LAB_KEY (64 hex characters) is not set");
   return Buffer.from(hex, "hex");
 }
-const walk = (path) => statSync(path).isDirectory() ? readdirSync(path).sort().flatMap((name) => walk(join(path, name))) : [path];
+// A browser's profile folder has links to files that do not exist, like SingletonLock.
+const walk = (path) => statSync(path).isDirectory() ? readdirSync(path).sort().map((name) => join(path, name)).filter((file) => existsSync(file)).flatMap((file) => walk(file)) : [path];
 function seal(root, paths, file) {
   const files = {};
   for (const path of paths.flatMap(walk)) files[relative(root, path).split(sep).join("/")] = readFileSync(path).toString("base64");

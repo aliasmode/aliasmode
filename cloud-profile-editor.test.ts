@@ -547,19 +547,28 @@ test("cookies added to a closed Cloud profile join its Cloud session with the ve
   await expect(open.addSessionCookies("cloud1", [{ name: "a", value: "b", domain: "x.com", path: "/" }])).rejects.toMatchObject({ status: 409 });
 });
 
-test("a new identity keeps a Cloud profile's schema version: identity only on V5, as on this computer", async () => {
+test("a new identity keeps a Cloud profile's schema version: identity only on V5 and V6, as on this computer", async () => {
   const legacy = payload();
   const v3 = { ...legacy, schemaVersion: 3, profile: { ...legacy.profile, chromiumRuntime: "aliasmode" } } as any;
   const v5 = { ...v3, schemaVersion: 5, profile: { ...v3.profile, identity: { gpu: { vendor: "intel", anchor: "host" } } } };
-  const identity = { gpu: { vendor: "nvidia", anchor: "host" }, mediaCatalogue: 2 };
-  for (const [stored, savedVersion, savedIdentity] of [[v3, 3, undefined], [v5, 5, identity]] as const) {
+  const v5Identity = { gpu: { vendor: "nvidia", anchor: "host" }, mediaCatalogue: 2 };
+  const identity = { ...v5Identity, gpuCatalogue: 2, osRelease: 11 };
+  const v6 = { ...v5, schemaVersion: 6, profile: { ...v5.profile, identity: { gpuCatalogue: 2 } } };
+  for (const [stored, savedVersion, savedIdentity] of [[v3, 3, undefined], [v5, 5, v5Identity], [v6, 6, identity]] as const) {
     const updates: any[] = [];
     const prepared: any[] = [];
     const editor = new CloudProfileEditor({
       getProfile: async () => ({ ...response(7), payload: stored }),
       updateProfile: async (_id: string, request: any) => { updates.push(request); },
     } as any, readOnlyStore());
-    const saved = await editor.newIdentity("cloud1", (profile) => ({ ...profile, fingerprintSeed: 98765, identity }), async (next) => { prepared.push(next); });
+    let judged: any;
+    const saved = await editor.newIdentity("cloud1", (profile, stored) => {
+      const next = { ...profile, fingerprintSeed: 98765, identity } as any;
+      judged = stored(next);
+      return next;
+    }, async (next) => { prepared.push(next); });
+    // The machine is picked for the identity that is saved, not for the one this app would like.
+    expect(judged.identity).toEqual(savedIdentity);
     expect(updates[0].payload.schemaVersion).toBe(savedVersion);
     expect(updates[0].payload.profile.identity).toEqual(savedIdentity);
     // This computer stores the same profile as Cloud.

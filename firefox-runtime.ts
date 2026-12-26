@@ -227,6 +227,95 @@ export function readReady(child: ChildProcess, timeoutMs?: number, signal?: Abor
   });
 }
 
+interface FirefoxWorker {
+  child: ChildProcess;
+  generation: string;
+  environment: string;
+  /** A file, not a pipe: the worker outlives this app on a restart, and a closed stderr pipe would fault it. */
+  stderrPath?: string;
+}
+
+function spawnFirefoxWorker(generation: string): FirefoxWorker {
+  const runtime = resolvePlaywrightRuntime();
+  const workerPath = runtime.kind === "source"
+    ? join(import.meta.dir, "firefox-worker.mjs")
+    : join(runtime.root, "firefox-worker.mjs");
+  const env = playwrightWorkerEnvironment();
+  let stderrPath: string | undefined;
+  let stderrFd: number | "ignore" = "ignore";
+  try {
+    stderrPath = join(tmpdir(), `aliasmode-firefox-owner-${randomBytes(8).toString("hex")}.log`);
+    stderrFd = openSync(stderrPath, "a");
+  } catch { stderrPath = undefined; }
+  try {
+    const child = spawn(runtime.nodeExecutable, [workerPath, `--aliasmode-firefox-owner=${generation}`], {
+      detached: true,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", stderrFd],
+      env,
+    });
+    child.stdin?.on("error", () => {});
+    return { child, generation, environment: JSON.stringify(env), stderrPath };
+  } finally {
+    if (typeof stderrFd === "number") try { closeSync(stderrFd); } catch {}
+  }
+}
+
+// Node needs about half a second to load Playwright, which is most of the time between a click on Open and
+// the Firefox window. So the app keeps one worker that has loaded it and waits for a profile.
+let spare: FirefoxWorker | undefined;
+let keepSpare = false;
+
+function prepareSpareWorker(): void {
+  if (!keepSpare || spare) return;
+  let worker: FirefoxWorker;
+  // Without a spare the next open starts its own worker, and reports what is wrong.
+  try { worker = spawnFirefoxWorker(randomBytes(16).toString("hex")); } catch { return; }
+  spare = worker;
+  const gone = () => {
+    if (spare !== worker) return;
+    spare = undefined;
+    if (worker.stderrPath) try { unlinkSync(worker.stderrPath); } catch {}
+  };
+  worker.child.once("error", gone);
+  worker.child.once("exit", gone);
+  worker.child.unref();
+  (worker.child.stdin as any)?.unref?.();
+  (worker.child.stdout as any)?.unref?.();
+}
+
+function takeSpareWorker(): FirefoxWorker | undefined {
+  const worker = spare;
+  if (!worker?.child.pid) return undefined;
+  // The browser gets the worker's environment, so a spare from before a change is of no use.
+  if (worker.environment !== JSON.stringify(playwrightWorkerEnvironment())) { stopSpareWorker(); return undefined; }
+  spare = undefined;
+  return worker;
+}
+
+function stopSpareWorker(): void {
+  const worker = spare;
+  spare = undefined;
+  if (!worker) return;
+  try { worker.child.kill(); } catch {}
+  if (worker.stderrPath) try { unlinkSync(worker.stderrPath); } catch {}
+}
+
+/**
+ * Keep a loaded worker for the next Firefox start while this process runs: from now on, or after the
+ * first start. Returns a function that ends this.
+ */
+export function keepFirefoxWorkerReady(now: boolean): () => void {
+  if (!keepSpare) process.once("exit", stopSpareWorker);
+  keepSpare = true;
+  if (now) prepareSpareWorker();
+  return () => {
+    keepSpare = false;
+    process.off("exit", stopSpareWorker);
+    stopSpareWorker();
+  };
+}
+
 export async function startFirefoxOwner(
   input: StartFirefoxOwnerInput,
   callbacks: FirefoxOwnerCallbacks = {},
@@ -244,35 +333,17 @@ export async function startFirefoxOwner(
   if (await sha256File(input.executablePath) !== input.executableSha256) {
     throw new FirefoxOwnerError("operation_failed", "Firefox executable changed before launch");
   }
-  const reservation = callbacks.reservation ?? await reserveFirefoxOwner();
+  let reservation = callbacks.reservation ?? await reserveFirefoxOwner();
   endpointUrl(reservation.endpoint);
   if (typeof reservation.token !== "string" || !reservation.token || typeof reservation.generation !== "string" || !reservation.generation) {
     throw new FirefoxOwnerError("invalid_request", "Firefox owner reservation is invalid");
   }
-  const runtime = resolvePlaywrightRuntime();
-  const workerPath = runtime.kind === "source"
-    ? join(import.meta.dir, "firefox-worker.mjs")
-    : join(runtime.root, "firefox-worker.mjs");
-  let child: ChildProcess;
-  // A file, not a pipe: the worker outlives this app on a restart, and a closed stderr pipe would fault it.
-  let stderrPath: string | undefined;
-  let stderrFd: number | "ignore" = "ignore";
-  try {
-    stderrPath = join(tmpdir(), `aliasmode-firefox-owner-${randomBytes(8).toString("hex")}.log`);
-    stderrFd = openSync(stderrPath, "a");
-  } catch { stderrPath = undefined; }
-  try {
-    child = spawn(runtime.nodeExecutable, [workerPath, `--aliasmode-firefox-owner=${reservation.generation}`], {
-      detached: true,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", stderrFd],
-      env: playwrightWorkerEnvironment(),
-    });
-  } catch {
-    throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start");
-  } finally {
-    if (typeof stderrFd === "number") try { closeSync(stderrFd); } catch {}
-  }
+  let worker: FirefoxWorker;
+  try { worker = takeSpareWorker() ?? spawnFirefoxWorker(reservation.generation); }
+  catch { throw new FirefoxOwnerError("runtime_unavailable", "Firefox owner could not start"); }
+  const { child, stderrPath } = worker;
+  // A worker is found by the generation on its command line, and a spare has its own.
+  reservation = { ...reservation, generation: worker.generation };
   child.once("exit", (code, signal) => {
     let stderrTail = "";
     if (stderrPath) {
@@ -300,8 +371,9 @@ export async function startFirefoxOwner(
     throw new FirefoxOwnerError("operation_failed", "Firefox owner reservation was not saved");
   }
   const ready = readReady(child, input.timeoutMs, callbacks.signal);
-  child.stdin.on("error", () => {});
-  child.stdin.end(JSON.stringify({ version: PLAYWRIGHT_PROTOCOL_VERSION, ...input, owner: reservation }));
+  // The line end ends the request. On Windows a browser that started while a spare waited can hold a copy
+  // of this pipe, and the worker would then never see the pipe close.
+  child.stdin.end(`${JSON.stringify({ version: PLAYWRIGHT_PROTOCOL_VERSION, ...input, owner: reservation })}\n`);
   let owner: FirefoxOwner;
   try {
     const result = await ready;
@@ -315,7 +387,7 @@ export async function startFirefoxOwner(
   } catch (error) {
     child.kill();
     throw error;
-  }
+  } finally { prepareSpareWorker(); }
   child.unref();
   (child.stdout as any)?.unref?.();
   return owner;

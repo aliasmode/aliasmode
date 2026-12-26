@@ -40,11 +40,11 @@ const STRING_FIELDS: Array<[string, string[]]> = [
 
 const PROXY_VALUE_ALIASES = [
   "proxy", "proxyurl", "proxyserver", "proxyaddress", "proxystring", "proxyconnectionstring",
-  "networkproxyserver", "parametersproxyserver", "browserproxyserver", "profileproxyserver",
+  "networkproxyserver", "parametersproxyserver", "browserproxyserver", "profileproxyserver", "proxyproxyurl",
 ];
 const PROXY_TYPE_ALIASES = [
   "proxytype", "proxyprotocol", "proxyscheme", "proxymode", "networkproxytype", "parametersproxytype",
-  "parametersproxymode", "browserproxytype", "profileproxytype",
+  "parametersproxymode", "browserproxytype", "profileproxytype", "proxyconnectiontype",
 ];
 const PROXY_HOST_ALIASES = [
   "proxyhost", "networkproxyhost", "parametersproxyhost", "browserproxyhost", "profileproxyhost",
@@ -54,11 +54,11 @@ const PROXY_PORT_ALIASES = [
 ];
 const PROXY_USER_ALIASES = [
   "proxyuser", "proxyusername", "proxylogin", "networkproxyusername", "parametersproxyuser",
-  "parametersproxyusername", "browserproxyusername", "profileproxyusername",
+  "parametersproxyusername", "browserproxyusername", "profileproxyusername", "proxyproxyusername",
 ];
 const PROXY_PASS_ALIASES = [
   "proxypass", "proxypassword", "networkproxypassword", "parametersproxypass", "parametersproxypassword",
-  "browserproxypassword", "profileproxypassword",
+  "browserproxypassword", "profileproxypassword", "proxyproxypassword",
 ];
 const COOKIE_ALIASES = ["cookie", "cookies", "cookiejson", "cookiesjson", "cookiedata", "cookiesdata", "sessioncookies", "browsercookies", "profilecookies"];
 const RESOLUTION_ALIASES = [
@@ -73,10 +73,10 @@ const TIMEZONE_ALIASES = [
 ];
 const OS_ALIASES = [
   "platformos", "ostype", "operatingsystem", "operatingsystemtype", "profileos", "navigatorplatform",
-  "fingerprintnavigatorplatform", "os",
+  "fingerprintnavigatorplatform", "simulatedoperatingsystem", "os",
 ];
 const TAG_ALIASES = ["tags", "tag", "labels", "profiletags"];
-const NOTE_ALIASES = ["notes", "note", "remark", "remarks"];
+const NOTE_ALIASES = ["notes", "note", "remark", "remarks", "profilenotes"];
 const EXTENSION_ALIASES = ["extensions", "extensionids", "browserextensions", "profileextensions"];
 
 function normalizedKey(value: string): string {

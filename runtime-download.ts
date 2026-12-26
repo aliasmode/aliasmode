@@ -6,6 +6,7 @@
  */
 import { existsSync, rmSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { systemProxyFetch } from "./system-proxy.ts";
 
 export interface ResumableDownloadDeps {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -34,7 +35,7 @@ async function receive(
   let timer = setTimeout(() => controller.abort(), stallMs);
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), stallMs); };
   try {
-    const response = await (deps.fetch ?? fetch)(url, {
+    const response = await (deps.fetch ?? systemProxyFetch)(url, {
       headers: have > 0 ? { range: `bytes=${have}-` } : {},
       signal: controller.signal,
     });
@@ -102,7 +103,7 @@ export async function downloadResumable(
 
 /** A browser runtime download in progress, as the dashboard shows it. */
 export interface RuntimeDownload {
-  /** The profiles that wait for it: "aliasmode" (Chromium 159), "cloakbrowser", or "firefox" (a font pack). */
+  /** The profiles that wait for it: "aliasmode" (Chromium 160), "cloakbrowser", or "firefox" (a font pack). */
   runtime: "aliasmode" | "cloakbrowser" | "firefox";
   receivedBytes: number;
   totalBytes: number;

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -13,12 +13,12 @@ const firefoxLaunchConfig = (...args: Parameters<typeof launchConfigFor>) => {
 };
 let HOST: NodeJS.Platform = "win32";
 import { FIREFOX_FONT_PACKS, firefoxFontPackPrefs, type FirefoxFontPack } from "./firefox-fonts.ts";
-import { firefoxTextBucketPrefs, textBucket, textBucketFontconfig } from "./real-variation.ts";
+import { firefoxTextBucketPrefs, personaText, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { Launcher, BrowserLaunchError, decodeMozLz4, type HostProcessSnapshot, type LauncherOptions } from "./launcher.ts";
 import { FirefoxOwnerError } from "./firefox-runtime.ts";
 import { profileGeolocation } from "./geoip.ts";
 import { ProfileStore } from "./store.ts";
-import type { Profile } from "./types.ts";
+import type { LaunchInfo, Profile } from "./types.ts";
 
 const cleanup: Array<() => void> = [];
 const LABEL = "Firefox profile · #1";
@@ -139,7 +139,7 @@ test("Firefox launches one saved persona and retains ownership across manager re
   // A Windows persona on a Windows computer sends no voice list: the engine shows the real voices.
   expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "aliasmode:windowBadge": "1", "mediaDevices:enabled": true });
   expect(f.config()).not.toHaveProperty("voices");
-  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile) });
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile, "win32", "x64") });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
   const restarted = new Launcher(f.options);
@@ -214,6 +214,7 @@ test("a proxied Firefox launch saves the proxy exit's timezone in its config, an
     expect(saved.firefox!.config.timezone).toBe(timezone);
     expect((f.config() as Record<string, unknown>).timezone).toBe(timezone);
     // The launch identity was recorded with the saved timezone, so a restarted app reattaches.
+    (launcher as any).closeRelay(f.profile.id);
     const restarted = new Launcher(options);
     expect(await restarted.start(f.profile.id)).toEqual({ ...opened, nativeSessionRestored: false, reattached: true });
     expect(await restarted.certifiedActive(f.profile.id)).toBe(true);
@@ -806,6 +807,16 @@ test("Firefox target probes ignore replaced launch generations", async () => {
   expect(await f.launcher.stop(f.profile.id)).toBe(true);
 });
 
+test("Firefox opens on a busy computer that answers seconds after the start", async () => {
+  const f = fixture();
+  const call = f.options.firefoxRuntime!.call;
+  f.options.firefoxRuntime!.call = async (...args) => {
+    if (args[1] === "status" && (args[3]?.timeoutMs ?? 0) < 5_000) throw new FirefoxOwnerError("timeout", "Firefox owner operation timed out");
+    return call<any>(...args);
+  };
+  expect((await f.launcher.start(f.profile.id)).ws.startsWith("firefox://")).toBe(true);
+});
+
 test("Firefox rejects status from a different owner process", async () => {
   const f = fixture();
   const call = f.options.firefoxRuntime!.call;
@@ -903,9 +914,9 @@ test("a Firefox profile of another OS opens with that OS's font pack", async () 
   expect(f.store.getProfile(profile.id)!.firefox!.config).not.toHaveProperty("aliasmode:fontsDir");
 });
 
-test("a Firefox launch has WebGPU where stock Firefox has it, with this computer's adapter only for a macOS profile on an Apple Silicon Mac", async () => {
+test("a Firefox launch has WebGPU where stock Firefox has it, with an adapter only for a profile of this computer's own system", async () => {
   for (const [platform, arch, persona, enabled, blocked] of [
-    ["darwin", "arm64", "macos", true, false], ["win32", "x64", "macos", false, true], ["darwin", "arm64", "windows", true, true],
+    ["darwin", "arm64", "macos", true, false], ["win32", "x64", "macos", false, true], ["darwin", "arm64", "windows", true, true], ["win32", "x64", "windows", true, false],
   ] as const) {
     const f = fixture(platform, arch);
     const profile = persona === "macos" ? macosPersona(f) : f.profile;
@@ -1024,6 +1035,35 @@ test("a Firefox launch has the engine answer the app's own loopback ports as clo
   await proxied.launcher.stop(proxied.profile.id);
 });
 
+test("a clean-up while Firefox still starts leaves its launch and its proxy relay alone", async () => {
+  const f = fixture();
+  f.store.upsertProfile({ ...f.profile, proxy: { type: "http", host: "proxy.example", port: "8080", user: "name", pass: "secret" } });
+  const runtime = f.options.firefoxRuntime!;
+  let during: LaunchInfo | null = null;
+  const launcher: Launcher = new Launcher({
+    ...f.options,
+    firefoxRuntime: {
+      ...runtime,
+      start: async (args, hooks) => {
+        // A slow computer: the browser is not in the process list yet when the dashboard looks.
+        setSystemTime(Date.now() + 10_000);
+        try {
+          expect(await launcher.reconcileOrphans()).toEqual({ cleared: 0 });
+          during = f.store.getLaunch(f.profile.id);
+          expect(await launcher.reconcileOrphan(f.profile.id, during!)).toBe("alive");
+        } finally { setSystemTime(); }
+        return runtime.start(args, hooks);
+      },
+    },
+  });
+  await launcher.start(f.profile.id);
+  expect(during!.relayPort).toBeGreaterThan(0);
+  expect(f.store.getLaunch(f.profile.id)!.relayPort).toBe(during!.relayPort);
+  const relay = await Bun.connect({ hostname: "127.0.0.1", port: during!.relayPort!, socket: { data() {} } });
+  relay.end();
+  await launcher.stop(f.profile.id);
+});
+
 test("a Local Firefox on macOS stops after its last window closes, and a window that comes back keeps it", async () => {
   for (const comesBack of [false, true]) {
     const f = fixture("darwin", "arm64");
@@ -1077,6 +1117,12 @@ test("on Linux and macOS Firefox starts with its profile's zone as TZ, on Window
   }
 });
 
+test("on Linux the text of a Windows or Mac profile is drawn as its system draws it", () => {
+  expect(personaText("windows")?.fontconfig).toEqual({ hintstyle: "hintfull", rgba: "rgb" });
+  expect(personaText("macos")?.fontconfig).toEqual({ hintstyle: "hintnone", rgba: "none" });
+  expect(personaText("linux")).toBeUndefined();
+});
+
 test("a GPU, an unknown answer or another OS's persona keeps the Firefox launch as before", async () => {
   for (const [hostPlatform, os, software] of [["linux", "linux", false], ["linux", "linux", undefined], ["linux", "windows", true]] as const) {
     const f = fixture(hostPlatform);
@@ -1089,6 +1135,7 @@ test("a GPU, an unknown answer or another OS's persona keeps the Firefox launch 
     await launcher.start(profile.id);
     expect(f.config()["webGl:renderer"]).toBe(graphicsIdentity(os, 7)["webGl:renderer"]);
     expect(f.config()["aliasmode:canvasSeed"]).not.toBe(0);
-    expect(f.fontconfigFile()).toBeUndefined();
+    if (os === "linux") expect(f.fontconfigFile()).toBeUndefined();
+    else expect(f.fontconfigFile()).toEndWith("linux-full-rgb.conf");
   }
 });

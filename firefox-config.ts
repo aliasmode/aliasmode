@@ -46,14 +46,16 @@ const INTEL_MAC_THREADS: Record<MacGraphicsVendor, number[]> = { intel: [4, 8], 
  * SanitizeRenderer.cpp names a range of cards by one model: "GeForce GTX 980" is every GeForce from
  * the 900 series to today's RTX cards, "Radeon R9 200 Series" every newer Radeon, "Intel(R) HD
  * Graphics 400" Intel's UHD and numbered HD graphics since 2015, "Intel(R) HD Graphics" Iris Xe and
- * HD 2000 to 4600, "Radeon HD 3200 Graphics" Radeon graphics without a model number (most Ryzen
- * laptops). The older classes come with the processors of their years.
+ * HD 2000 to 4600, "Radeon HD 3200 Graphics" Radeon graphics without a model number on Linux (most
+ * Ryzen laptops), "GeForce 8800 GTX" with Direct3D 11 the RTX and T cards of workstations and the
+ * small MX ones. The other older classes come with the processors of their years.
  */
 const GRAPHICS_THREADS: Array<[RegExp, number[]]> = [
   [/GeForce GTX 980|Radeon R9 200|HD Graphics 400|Arc\(TM\)/, [4, 6, 8, 12, 16, 20, 24, 32]],
   [/Intel\(R\) HD Graphics/, [4, 8, 12, 16, 20]],
   [/Radeon HD 3200/, [4, 6, 8, 12, 16]],
   [/GeForce GTX 480|Radeon HD 5850/, [2, 4, 8, 12]],
+  [/GeForce 8800 GTX Direct3D11 vs_5/, [4, 8, 12, 16, 20]],
   [/GeForce 8800 GTX|Intel 945GM/, [2, 4]],
 ];
 
@@ -74,6 +76,43 @@ function fitThreads(config: Record<string, JsonValue>, os: PersonaOs, intelMac: 
 /** The end of every graphics card's name in Firefox (SanitizeRenderer.cpp). */
 const SIMILAR = ", or similar";
 
+const RADEON_OLD = "Radeon HD 3200 Graphics", RADEON = "Radeon R9 200 Series";
+const NVIDIA_OTHER = "NVIDIA GeForce 8800 GTX", NVIDIA_400 = "NVIDIA GeForce GTX 480", NVIDIA_900 = "NVIDIA GeForce GTX 980";
+const INTEL_NUMBERED = "Intel(R) HD Graphics 400", INTEL_ARC = "Intel(R) Arc(TM) A750 Graphics";
+
+/** Card names that stand for others in the data set, which has no row of theirs: the values of both are the same. */
+const NO_ROW: Record<string, string> = { [NVIDIA_OTHER]: NVIDIA_900, "Radeon HD 5850": RADEON, [INTEL_ARC]: INTEL_NUMBERED };
+
+/**
+ * The name Firefox shows for a Windows graphics card, from the name of the adapter: one of a few
+ * classes (ChooseDeviceReplacement in SanitizeRenderer.cpp). Undefined for a card it has no class for here.
+ */
+export function firefoxCardName(adapter: string): string | undefined {
+  if (/Radeon|Vega/.test(adapter)) {
+    // Firefox 154 and newer sees the card's device id behind the name and takes its digits for the
+    // model when the name has none: "AMD Radeon(TM) Graphics", in most Ryzen laptops, is no old card.
+    const model = /Radeon.*?(?:(R[579X]|HD) )?([0-9]{3,})/.exec(adapter);
+    return model?.[1] !== "HD" ? RADEON : Number(model[2]) >= 5000 ? "Radeon HD 5850" : RADEON_OLD;
+  }
+  if (adapter.startsWith("NVIDIA")) {
+    const geForce = Number(/GeForce.*?([0-9]{3,})/.exec(adapter)?.[1]);
+    if (geForce) return geForce >= 8000 || geForce < 400 ? NVIDIA_OTHER : geForce >= 900 ? NVIDIA_900 : NVIDIA_400;
+    const quadro = /Quadro.*?([KMPVT]?)[0-9]{3,}/.exec(adapter);
+    if (quadro) return adapter.includes("RTX") || /[MPVT]/.test(quadro[1]!) ? NVIDIA_900 : quadro[1] ? NVIDIA_400 : NVIDIA_OTHER;
+    return /TITAN [XVR]/.test(adapter) ? NVIDIA_900 : NVIDIA_OTHER;
+  }
+  if (adapter.includes("Intel(R) Arc(TM)")) return INTEL_ARC;
+  const intel = /Intel.*Graphics(?: P?([0-9]{3,}))?/.exec(adapter);
+  if (!intel) return undefined;
+  const number = Number(intel[1] ?? 1000);
+  return number >= 1000 && number < 5000 ? "Intel(R) HD Graphics" : INTEL_NUMBERED;
+}
+
+/** Graphics keys with the card's name replaced where they show it: the renderer and both parameter lists. */
+function renamedCard<T>(keys: T, from: string, to: string): T {
+  return JSON.parse(JSON.stringify(keys).replaceAll(from, to)) as T;
+}
+
 /**
  * Real graphics identities per system from the engine's data set, weighted by how
  * common they are. Each has the vendor, the renderer and the matching WebGL limits.
@@ -82,7 +121,8 @@ const SIMILAR = ", or similar";
  * stock Firefox names every Apple Silicon GPU "Apple M1, or similar" (SanitizeRenderer.cpp),
  * and the set's Intel, AMD and Direct3D rows are no current Mac. Its 8192 texture limits are
  * the ones stock Firefox reports and enforces on every Mac (GLContext.cpp, bug 1544446).
- * An Intel Mac shows its own Intel or AMD card instead (intelMac).
+ * An Intel Mac shows its own Intel or AMD card instead (intelMac). The set was recorded before
+ * Firefox 154, which gives most Windows cards of the old Radeon class another one (firefoxCardName).
  */
 const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac", GraphicsIdentity[]>> => {
   const database = Database.deserialize(new Uint8Array(await Bun.file(webglDataPath).arrayBuffer()));
@@ -97,7 +137,7 @@ const graphicsIdentities = await (async (): Promise<Record<PersonaOs | "intelMac
       : [];
   });
   return {
-    windows: forSystem("win"),
+    windows: renamedCard(forSystem("win"), RADEON_OLD, RADEON),
     macos: forSystem("mac", isAppleGraphics),
     linux: forSystem("lin"),
     intelMac: forSystem("mac", (keys) => isIntelMacGraphics(keys)),
@@ -111,13 +151,21 @@ const GPU_VENDOR_CARDS: Record<string, RegExp> = {
 /**
  * Choose the graphics identity of a profile. The same seed always gives the same one. With
  * `gpuVendor`, this computer's GPU vendor, only cards of that vendor (GPU-family rule), when the
- * system has any: pages draw on this computer's GPU.
+ * system has any: pages draw on this computer's GPU. With `gpuName`, the name of its adapter in
+ * Windows, a Windows profile has the class of that very card, as stock Firefox shows it here:
+ * checkers compare the name with what the card draws.
  */
-export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?: string): Record<string, JsonValue> {
+export function graphicsIdentity(platformOs: PersonaOs, seed: number, gpuVendor?: string, gpuName?: string): Record<string, JsonValue> {
   const pattern = gpuVendor ? GPU_VENDOR_CARDS[gpuVendor] : undefined;
   const family = pattern
     ? graphicsIdentities[platformOs].filter((option) => pattern.test(`${option.keys["webGl:vendor"]} ${option.keys["webGl:renderer"]}`))
     : [];
+  const own = platformOs === "windows" && gpuName ? firefoxCardName(gpuName) : undefined;
+  if (own) {
+    const listed = NO_ROW[own] ?? own;
+    const row = family.find((option) => String(option.keys["webGl:renderer"]).includes(`, ${listed} Direct3D11 vs_5_0 `));
+    if (row) return renamedCard(row.keys, listed, own);
+  }
   return pickGraphics(family.length ? family : graphicsIdentities[platformOs], seed);
 }
 
@@ -150,12 +198,18 @@ const MAX_UNIFORM_BLOCK_SIZE = "35376";
  * - makes WebGL1 on the same OpenGL profile as WebGL2, so both show the same line and point sizes.
  * - caps the uniform block size at 64 KiB.
  * - ends every card's name in ", or similar" (SanitizeRenderer.cpp).
+ * - names a Radeon without a model number "Radeon R9 200 Series" on Windows (firefoxCardName).
  * The same rules as in the engine's own launcher (aliasmode-firefox typescript/src/webgl.ts).
  */
 function currentWebGl(config: Record<string, JsonValue>, os: PersonaOs): void {
   const renderer = config["webGl:renderer"];
   if (typeof renderer === "string" && renderer && !renderer.endsWith(SIMILAR)) {
     config["webGl:renderer"] = renderer.replace(/\/PCIe?\/SSE2$/, "") + SIMILAR;
+  }
+  if (os === "windows") {
+    for (const key of ["webGl:renderer", "webGl:parameters", "webGl2:parameters"]) {
+      if (config[key] !== undefined) config[key] = renamedCard(config[key]!, RADEON_OLD, RADEON);
+    }
   }
   const added = os === "macos" ? [] : ["EXT_depth_clamp", "EXT_polygon_offset_clamp", "EXT_clip_control", "EXT_texture_mirror_clamp_to_edge"];
   for (const [context, own] of [["webGl", []], ["webGl2", ["EXT_texture_norm16"]]] as const) {
@@ -200,7 +254,8 @@ function replacedGraphics(
 /** The graphics card a launch of this profile shows, when the profile stores one (firefoxLaunchConfig). */
 export function firefoxGraphicsRenderer(profile: Profile, intelMac?: { vendor?: MacGraphicsVendor }): JsonValue | undefined {
   const config = profile.firefox?.config ?? {};
-  return (replacedGraphics(profile, config, intelMac) ?? config)["webGl:renderer"];
+  const renderer = (replacedGraphics(profile, config, intelMac) ?? config)["webGl:renderer"];
+  return renderer !== undefined && firefoxPersonaOs(profile, config) === "windows" ? renamedCard(renderer, RADEON_OLD, RADEON) : renderer;
 }
 
 function isIntelMacGraphics(config: Record<string, JsonValue>, vendor?: MacGraphicsVendor): boolean {
@@ -234,7 +289,8 @@ const FIREFOX_UA_MAJOR_VERSION = "159";
  * Generate an OS-matched identity once, for durable profile storage. With a seed the
  * identity also has its own graphics card, so the profile shows the same hardware on
  * every computer instead of the graphics card of the computer that opens it. The card is
- * of `gpuVendor`, this computer's GPU vendor, where the system has one (graphicsIdentity).
+ * of `gpuVendor`, this computer's GPU vendor, where the system has one, and of the class of
+ * `gpuName`, its adapter in Windows (graphicsIdentity).
  */
 export function createFirefoxProfileConfig(
   screenWidth: number,
@@ -242,6 +298,7 @@ export function createFirefoxProfileConfig(
   platformOs: PersonaOs = "windows",
   seed?: number,
   gpuVendor?: string,
+  gpuName?: string,
 ): FirefoxProfileConfig {
   // The chosen size is the screen. The profile's own window opens on it (launchWindow).
   const window = launchWindow({ fingerprintSeed: seed ?? 0, screenWidth, screenHeight }, platformOs);
@@ -267,7 +324,7 @@ export function createFirefoxProfileConfig(
     config.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
   if (seed !== undefined) {
-    Object.assign(config, graphicsIdentity(platformOs, seed, gpuVendor));
+    Object.assign(config, graphicsIdentity(platformOs, seed, gpuVendor, gpuName));
     // The same count a launch would pick for this card (firefoxLaunchConfig).
     fitThreads(config, platformOs, false, (key) => seedFraction(deterministicSeed(`${seed}:${key}`)));
   }
@@ -423,6 +480,12 @@ export function firefoxLaunchConfig(
   // A page of a macOS persona on another system reads every position lower by the menu bar, which the
   // engine adds (its zz-window-menu-bar.patch), so the real window stands that much higher.
   if (os === "macos" && hostOs !== "macos") config["window.screenY"] = Number(config["window.screenY"]) - BASELINE_AVAIL.macos.top;
+  // A window of Windows has an invisible border of 8 px at the left, the right and the bottom, and pages count it.
+  // The engine adds it to what a page of a Windows persona reads on another system, and hides it from another
+  // persona's page on Windows (its zzz-identity-window-frame.patch), so the real window is smaller or larger by it.
+  const border = os === hostOs ? 0 : os === "windows" ? 8 : hostOs === "windows" ? -8 : 0;
+  const frame = { "window.outerWidth": -2 * border, "window.outerHeight": -border, "window.screenX": border };
+  for (const [key, change] of Object.entries(frame)) if (change && typeof config[key] === "number") config[key] += change;
   if (softwareHost) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
     config["aliasmode:canvasSeed"] = 0;
@@ -456,55 +519,74 @@ const HISTORIC_NOTO = [
 ].map((script) => `Noto Sans ${script}`);
 
 /**
- * Groups of rarely used families a stock install has, each shown by `presence` of profiles. Core
- * families and the families detectors use to tell the OS version (FONT_VERSION_MARKERS) are never
- * in a group. Windows has none: every Windows 10 and 11 has its handwriting, supplemental-script,
- * historic-script and CJK Extension B families, and Pixelscan treats a missing one as a tell. The
- * fonts real Windows computers differ by (Microsoft Office, optional language features) are not in
- * the Windows font pack, so Windows profiles show the same list.
+ * Groups of rarely used families of a Linux computer, each shown by `presence` of profiles. Windows and macOS have
+ * none: every installation has all fonts of its system, and Pixelscan treats a missing one as a tell. The fonts real
+ * Windows computers differ by (Microsoft Office, optional language features) are not in the Windows font pack.
  */
-const OPTIONAL_FONT_GROUPS: Record<PersonaOs, Array<{ id: string; presence: number; fonts: string[] }>> = {
-  windows: [],
-  macos: [
-    { id: "decorative", presence: 0.7, fonts: ["Academy Engraved LET", "Bodoni Ornaments", "Chalkduster", "Herculanum", "Hoefler Text Ornaments", "Party LET", "Phosphate", "Savoye LET", "Trattatello", "Zapfino"] },
-    { id: "pt", presence: 0.7, fonts: ["PT *"] },
-    { id: "stix-legacy", presence: 0.75, fonts: ["STIX*"] },
-    { id: "historic-scripts", presence: 0.7, fonts: HISTORIC_NOTO },
-  ],
-  linux: [
-    { id: "noto-serif", presence: 0.7, fonts: ["Noto Serif *"] },
-    { id: "tifinagh-variants", presence: 0.75, fonts: ["Noto Sans Tifinagh *"] },
-    { id: "historic-scripts", presence: 0.7, fonts: HISTORIC_NOTO },
-    { id: "minority-scripts", presence: 0.75, fonts: [
-      "Adlam", "Bamum", "Bassa Vah", "Batak", "Buginese", "Buhid", "Chakma", "Cham", "Deseret", "Hanifi*", "Hanunoo",
-      "Kayah Li", "Lepcha", "Limbu", "Lisu", "Mandaic", "Medefaidrin", "Meetei Mayek", "Mende Kikakui", "Miao", "Mro",
-      "NKo", "Newa", "Ol Chiki", "Osage", "Osmanya", "Pahawh Hmong", "Pau Cin Hau", "Rejang", "Samaritan", "Saurashtra",
-      "Shavian", "Sora*", "Soyombo", "Sundanese", "Syloti Nagri", "Tagalog", "Tagbanwa", "Tai Le", "Tai Tham", "Tai Viet",
-      "Vai", "Wancho", "Warang Citi", "Yi", "Zanabazar Square",
-    ].map((script) => `Noto Sans ${script}`) },
-  ],
-};
-
-/** Families CreepJS reads the macOS version from; a group pattern never hides them. */
-const FONT_VERSION_MARKERS = new Set(["Noto Sans Canadian Aboriginal", "Noto Sans Gunjala Gondi", "Noto Sans Masaram Gondi", "Noto Serif Yezidi", "STIX Two Math", "STIX Two Text"]);
+const LINUX_FONT_GROUPS: Array<{ id: string; presence: number; fonts: string[] }> = [
+  { id: "noto-serif", presence: 0.7, fonts: ["Noto Serif *"] },
+  { id: "tifinagh-variants", presence: 0.75, fonts: ["Noto Sans Tifinagh *"] },
+  { id: "historic-scripts", presence: 0.7, fonts: HISTORIC_NOTO },
+  { id: "minority-scripts", presence: 0.75, fonts: [
+    "Adlam", "Bamum", "Bassa Vah", "Batak", "Buginese", "Buhid", "Chakma", "Cham", "Deseret", "Hanifi*", "Hanunoo",
+    "Kayah Li", "Lepcha", "Limbu", "Lisu", "Mandaic", "Medefaidrin", "Meetei Mayek", "Mende Kikakui", "Miao", "Mro",
+    "NKo", "Newa", "Ol Chiki", "Osage", "Osmanya", "Pahawh Hmong", "Pau Cin Hau", "Rejang", "Samaritan", "Saurashtra",
+    "Shavian", "Sora*", "Soyombo", "Sundanese", "Syloti Nagri", "Tagalog", "Tagbanwa", "Tai Le", "Tai Tham", "Tai Viet",
+    "Vai", "Wancho", "Warang Citi", "Yi", "Zanabazar Square",
+  ].map((script) => `Noto Sans ${script}`) },
+];
 
 const isStrings = (value: JsonValue | undefined): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /**
- * Families of a stock install that the engine's stock list lacks: Windows 10 and 11 name the styles
- * of Sitka as families of their own. On another OS only Sitka Text of the font pack's SitkaVF loads
- * (Linux names a variable font by its default style), and a listed font that never loads is a tell.
+ * Families of a stock Windows 11 25H2 that the engine's stock list lacks (read in stock Firefox there). The
+ * Windows font pack holds them. A family that a Windows computer does not have stays absent there. local()
+ * needs the family of the face in the list too: "Franklin Gothic Medium" is a face of "Franklin Gothic".
+ */
+const WINDOWS_11_FONTS = [
+  "Cascadia Code", "Cascadia Mono", "Franklin Gothic", "MingLiU_MSCS-ExtB", "細明體_MSCS-ExtB", "Nirmala Text", "Nirmala Text Semilight",
+  "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG",
+];
+
+/** Families of a stock macOS 15 that the engine's stock list lacks (read in stock Firefox on both kinds of Mac); the macOS font pack holds them. */
+const MACOS_15_FONTS = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+
+/**
+ * Families in the font files of macOS that macOS gives to no page, by name or by local() (stock Firefox, macOS 15): the
+ * system font, legacy STIX fonts, some fallback fonts. On another OS the font pack would show them.
+ */
+const MACOS_HIDDEN_FONTS = new Set([
+  "Czcionka systemowa", "Font Sistem", "Font de sistem", "Font di sistema", "Font sustava", "Fonte do Sistema", "Järjestelmäfontti",
+  "Noto Sans CanAborig", "Noto Sans Canadian Aboriginal", "Noto Serif Hmong Nyiakeng", "Phông chữ Hệ thống", "Police système", "Rendszerbetűtípus",
+  "STIXGeneral", "STIXIntegralsD", "STIXIntegralsSm", "STIXIntegralsUp", "STIXIntegralsUpD", "STIXIntegralsUpSm", "STIXNonUnicode",
+  "STIXSizeFiveSym", "STIXSizeFourSym", "STIXSizeOneSym", "STIXSizeThreeSym", "STIXSizeTwoSym", "STIXVariants", "Sistem Fontu", "Systeemlettertype",
+  "System Font", "Systemschrift", "Systemskrift", "Systemtypsnitt", "Systémové písmo", "Tipo de letra del sistema", "Tipo de letra do sistema",
+  "Tipus de lletra del sistema", "Γραμματοσειρά συστήματος", "Системний шрифт", "Системный шрифт", "גופן מערכת", "خط النظام", "आई॰टी॰एफ़॰ देवनागरी",
+  "आई॰टी॰एफ़॰ देवनागरी मराठी", "देवनागरी एम॰टी॰", "देवनागरी संगम एम॰एन॰", "श्री देवनागरी ७१४", "แบบอักษรระบบ", "システムフォント", "ヒラギノ角ゴ 簡体中文",
+  "ヒラギノ角ゴ 簡体中文 W3", "ヒラギノ角ゴ 簡体中文 W6", "系統字體", "系统字体", "시스템 서체",
+]);
+
+/**
+ * Families of a stock install that the engine's stock list lacks, on that OS itself: those of Windows 11, the
+ * styles of Sitka, which Windows 10 names as families of their own, and two of Segoe UI Variable, which Windows
+ * Server 2025 has. The font pack's Sitka is Windows 11's, one variable font with the family Sitka Text, and a
+ * listed font that never loads is a tell.
  */
 const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
-  windows: ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner"],
+  windows: [
+    "Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner",
+    "Segoe UI Variable Display", "Segoe UI Variable Small", ...WINDOWS_11_FONTS,
+  ],
+  macos: MACOS_15_FONTS,
 };
 
 /**
- * Families a Linux computer with the Linux font pack's fonts shows that the pack lacks: fontconfig's
- * standard metric aliases answer Arial, Courier New and Times New Roman with Arimo, Cousine and Tinos
- * (measured in stock Firefox on Linux). On another OS they are that computer's own, with the same metrics.
+ * Families that a profile of another OS than this computer's shows beside the stock list. Windows: what the
+ * list lacks of the font pack, as on macOS. Linux: fontconfig's standard metric aliases answer Arial, Courier New and Times
+ * New Roman with Arimo, Cousine and Tinos (measured in stock Firefox on Linux); on another OS they are that
+ * computer's own, with the same metrics.
  */
-const ALIASED_PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { linux: ["Arial", "Courier New", "Times New Roman"] };
+const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_15_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
  * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
@@ -524,16 +606,17 @@ const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
 
 /**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
- * stock families that list lacks on that OS itself (on another OS, the font pack's aliased families),
- * less the optional groups this profile does not draw. A list the user changed is shown as stored.
+ * stock families that list lacks (MISSING_STOCK_FONTS on that OS itself, PACK_FONTS on another one),
+ * less the groups a Linux profile does not draw and the fonts macOS keeps to itself. A list the user
+ * changed is shown as stored.
  */
 function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean): string[] {
   const stock = fonts[OS_FONT_KEYS[os]] as string[];
   if (stored.length !== stock.length || !stock.every((font) => stored.includes(font))) return stored;
-  const hidden = OPTIONAL_FONT_GROUPS[os].filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts);
-  const inHidden = (font: string) => !FONT_VERSION_MARKERS.has(font)
-    && hidden.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern);
-  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : ALIASED_PACK_FONTS[os] ?? [])])].filter((font) => !inHidden(font));
+  const groups = os === "linux" ? LINUX_FONT_GROUPS.filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts) : [];
+  const hidden = (font: string) => (os === "macos" && !ownOs && MACOS_HIDDEN_FONTS.has(font))
+    || (font !== "Noto Serif Yezidi" && groups.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern));
+  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : PACK_FONTS[os] ?? [])])].filter((font) => !hidden(font));
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
@@ -545,11 +628,11 @@ function firefoxStartupLocale(profile: Profile): string {
  * Preferences the engine applies at startup (CAMOU_PREFS_n). Without intl.locale.requested the
  * 156 engine keeps an English interface and Intl locale whatever the profile's language.
  * navigator.gpu shows where stock Firefox 156 has it: Windows and Apple graphics on macOS
- * (dom.webgpu.enabled; upstream Camoufox's set_webgpu). The WebGPU block keeps the computer's
- * real graphics card from showing through requestAdapter(), except for a macOS profile on an
- * Apple Silicon Mac: it claims that Mac's own card family. The app does not know a Windows
- * computer's card, so Windows profiles keep the block. The app restores sessions itself, so
- * Firefox's "Open previous tabs?" bar stays off. When the
+ * (dom.webgpu.enabled; upstream Camoufox's set_webgpu). requestAdapter() gives this computer's
+ * card to a Windows profile on Windows and to a macOS profile on an Apple Silicon Mac: Firefox
+ * names no card there, and its features and limits are those of the system. Any other profile
+ * would show the system of the computer, so WebGPU is blocked and the answer is null. The app
+ * restores sessions itself, so Firefox's "Open previous tabs?" bar stays off. When the
  * profile's font list hides the font the system picks for a character (CJK text with a Windows
  * font list on Linux), Firefox searches the listed fonts instead; asynchronous fallback skips
  * the ones whose character maps are still loading, so text measured in the first seconds after
@@ -584,14 +667,14 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     ...(cpu ? { "general.cpu_identity": cpu } : {}),
     "dom.webgpu.enabled": webGpu,
     "dom.webgpu.service-workers.enabled": webGpu,
-    ...(os === "macos" && appleSilicon ? {} : { "gfx.blacklist.webgpu": 4 }),
+    ...((os === "windows" && host === "windows") || (os === "macos" && appleSilicon) ? {} : { "gfx.blacklist.webgpu": 4 }),
     "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
     "browser.newtabpage.enabled": true,
     // A fixed cache size (in KB) instead of one sized from free disk; pages cannot read it.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
-    ...(host && host !== os ? personaOsPrefs(os) : {}),
+    ...(host && host !== os ? personaOsPrefs(os, host) : {}),
     // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
     // geolocation:* position near the exit; one without fails like a computer that cannot locate itself.
     "geo.provider.use_corelocation": false,
@@ -605,6 +688,12 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
 
 const GENERIC_FAMILIES = ["serif", "sans-serif", "monospace", "cursive", "fantasy"] as const;
 
+/** Firefox's language groups: each has a list of its own for every generic family (gfxFontPrefLangList.h). */
+const LANGUAGE_GROUPS = [
+  "x-western", "x-unicode", "x-cyrillic", "el", "ar", "he", "th", "ja", "ko", "zh-CN", "zh-TW", "zh-HK", "x-math", "x-armn", "x-beng",
+  "x-cans", "x-devanagari", "x-ethi", "x-geor", "x-gujr", "x-guru", "x-khmr", "x-knda", "x-mlym", "x-orya", "x-sinh", "x-tamil", "x-telu", "x-tibt",
+];
+
 /**
  * Linux's generic families in the Linux font pack. Stock Firefox on Linux names fontconfig's serif,
  * sans-serif, monospace and cursive, which no other OS resolves: a Linux profile on Windows drew all
@@ -614,18 +703,22 @@ const GENERIC_FAMILIES = ["serif", "sans-serif", "monospace", "cursive", "fantas
  */
 const LINUX_LATIN = ["Tinos", "Arimo", "Cousine", "Arimo", "Arimo"];
 
+/** The lists of a script on macOS: every monospace one starts with Menlo. */
+const macScript = (serif: string, sans = serif) => [serif, sans, `Menlo, ${sans}`];
+
 /**
- * The fonts stock Firefox 156 names for the generic families (in GENERIC_FAMILIES order) of each
+ * The fonts stock Firefox 159 names for the generic families (in GENERIC_FAMILIES order) of each
  * language group, and for emoji, on Windows and macOS (font.name-list.* in modules/libpref/init/
- * all.js of FIREFOX_156_0_RELEASE; font.name.* are empty). Windows sets no fantasy family, and
- * stock Firefox there draws it in Arial (measured). Linux: its stock emoji list, LINUX_LATIN, and
+ * all.js of FIREFOX_159_0_RELEASE; font.name.* are empty). A group or a family that is missing here
+ * has no font on a stock computer: Firefox draws it in the default font of the OS (Arial, Helvetica;
+ * measured), and so does the engine. Linux: its stock emoji list, LINUX_LATIN for every group, and
  * for Chinese, Japanese and Korean the pack's Noto Sans face of the language, as fontconfig picks.
  */
 const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, string[]> }> = {
   linux: {
     emoji: "Noto Color Emoji, Twemoji Mozilla",
     groups: {
-      "x-western": LINUX_LATIN, "x-unicode": LINUX_LATIN, "x-cyrillic": LINUX_LATIN, el: LINUX_LATIN, ar: LINUX_LATIN, he: LINUX_LATIN, th: LINUX_LATIN,
+      ...Object.fromEntries(LANGUAGE_GROUPS.map((group) => [group, LINUX_LATIN])),
       ja: Array(4).fill("Noto Sans JP"), ko: Array(4).fill("Noto Sans KR"), "zh-CN": Array(4).fill("Noto Sans SC"),
       "zh-TW": Array(4).fill("Noto Sans TC"), "zh-HK": Array(4).fill("Noto Sans TC"),
     },
@@ -633,7 +726,7 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
   windows: {
     emoji: "Segoe UI Emoji, Twemoji Mozilla",
     groups: {
-      "x-western": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS", "Arial"],
+      "x-western": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
       "x-unicode": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
       "x-cyrillic": ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
       el: ["Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
@@ -659,6 +752,9 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
         "Arial, MingLiU_HKSCS, Ming(for ISO10646), MingLiU, MingLiU_HKSCS-ExtB, Microsoft JhengHei, Noto Sans CJK HK, Noto Sans HK",
         "MingLiU_HKSCS, Ming(for ISO10646), MingLiU, MingLiU_HKSCS-ExtB, Microsoft JhengHei", "DFKai-SB",
       ],
+      "x-math": ["Cambria Math, Times New Roman", "Arial", "Consolas", "Comic Sans MS"],
+      "x-armn": ["Sylfaen"], "x-geor": ["Sylfaen"], "x-beng": ["", "Nirmala Text"], "x-devanagari": ["", "Nirmala UI", "Nirmala UI"],
+      "x-tibt": ["Microsoft Himalaya", "Microsoft Himalaya", "Microsoft Himalaya"],
     },
   },
   macos: {
@@ -679,64 +775,121 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
       "zh-CN": ["Times New Roman, Songti SC, STSong, Heiti SC", "Arial, PingFang SC, STHeiti, Heiti SC", "Menlo, PingFang SC, STHeiti, Heiti SC", "Kaiti SC"],
       "zh-TW": ["Times New Roman, Songti TC, LiSong Pro, Heiti TC", "Arial, PingFang TC, Heiti TC, LiHei Pro", "Menlo, PingFang TC, Heiti TC, LiHei Pro", "Kaiti TC"],
       "zh-HK": ["Times New Roman, Songti TC, LiSong Pro, Heiti TC", "Arial, PingFang TC, Heiti TC, LiHei Pro", "Menlo, PingFang TC, Heiti TC, LiHei Pro", "Kaiti TC"],
+      "x-math": ["STIX Two Math, STIXGeneral, Symbol, Times", "Helvetica", "Menlo", "Apple Chancery", "Papyrus"],
+      "x-armn": macScript("Noto Sans Armenian"), "x-beng": macScript("Bangla MN", "Bangla Sangam MN"), "x-cans": macScript("Euphemia UCAS"),
+      "x-devanagari": macScript("ITF Devanagari, Devanagari MT", "Kohinoor Devanagari, Devanagari Sangam MN, Devanagari MT"),
+      "x-ethi": macScript("Kefa"), "x-geor": ["", "", "Menlo"], "x-gujr": macScript("Gujarati MT", "Gujarati Sangam MN, Gujarati MT"),
+      "x-guru": macScript("Gurmukhi MT"), "x-khmr": macScript("Khmer MN", "Khmer Sangam MN"), "x-knda": macScript("Kannada MN", "Kannada Sangam MN"),
+      "x-mlym": macScript("Malayalam MN", "Malayalam Sangam MN"), "x-orya": macScript("Oriya MN", "Oriya Sangam MN"),
+      "x-sinh": macScript("Sinhala MN", "Sinhala Sangam MN"), "x-tamil": macScript("InaiMathi"), "x-telu": macScript("Telugu MN", "Telugu Sangam MN"),
+      "x-tibt": macScript("Kailasa"),
     },
   },
 };
 
 /**
- * The system colours stock Firefox 156 on Windows shows pages where Linux and macOS show their own
- * (measured: Highlight, SelectedItem, AccentColor, -moz-Dialog, -moz-DialogText, -moz-MenuHover;
- * pref names from widget/nsXPLookAndFeel.cpp). Stock macOS values are not measured yet, so a macOS
- * profile keeps this computer's.
+ * System colours stock Firefox 159 shows pages where the systems differ, as [light, dark] (read on Windows 11,
+ * macOS 15 and Linux with GTK's default theme; pref names from widget/nsXPLookAndFeel.cpp). Two are Gecko's own
+ * marks: rgba(1, 0, 0, 0) is transparent and rgba(2, 0, 0, 0) is the text's own colour.
  */
-const WINDOWS_COLORS = {
-  "ui.highlight": "#0078d7", "ui.selecteditem": "#0078d7", "ui.accentcolor": "#0060df",
-  "ui.-moz-dialog": "#ffffff", "ui.-moz-dialogtext": "#000000", "ui.-moz_menuhover": "#e0e0e6",
+const PERSONA_COLORS: Record<PersonaOs, Record<string, readonly [string, string]>> = {
+  windows: {
+    "ui.accentcolor": ["#0060df", "#0060df"],
+    "ui.highlight": ["#0078d4", "rgba(0, 221, 255, 0.306)"], "ui.highlighttext": ["#ffffff", "rgba(2, 0, 0, 0)"],
+    "ui.selecteditem": ["#0078d4", "#00ddff"], "ui.selecteditemtext": ["#ffffff", "#2b2a33"],
+    "ui.-moz-cellhighlight": ["#cecece", "#00ddff"], "ui.-moz_cellhighlighttext": ["#000000", "#2b2a33"],
+    "ui.-moz-dialog": ["#ffffff", "#23222b"], "ui.-moz-dialogtext": ["#000000", "#fbfbfe"], "ui.-moz_oddtreerow": ["#ffffff", "#23222b"],
+    "ui.-moz_menuhover": ["rgba(0, 0, 0, 0.118)", "rgba(255, 255, 255, 0.118)"],
+    "ui.-moz_menuhovertext": ["#15141a", "#fbfbfe"], "ui.-moz_menubarhovertext": ["#15141a", "#fbfbfe"],
+  },
+  macos: {
+    "ui.accentcolor": ["#007aff", "#007aff"],
+    "ui.highlight": ["rgba(103, 176, 255, 0.498)", "#3f638b"], "ui.highlighttext": ["rgba(2, 0, 0, 0)", "rgba(2, 0, 0, 0)"],
+    "ui.selecteditem": ["#0064e1", "#0059d1"], "ui.selecteditemtext": ["#ffffff", "#ffffff"],
+    "ui.-moz-cellhighlight": ["#dcdcdc", "#464646"], "ui.-moz_cellhighlighttext": ["rgba(0, 0, 0, 0.847)", "rgba(255, 255, 255, 0.847)"],
+    "ui.-moz-dialog": ["#ececec", "#282828"], "ui.-moz-dialogtext": ["rgba(0, 0, 0, 0.847)", "rgba(255, 255, 255, 0.847)"],
+    "ui.-moz_oddtreerow": ["#f4f5f5", "rgba(255, 255, 255, 0.047)"],
+    "ui.-moz_menuhover": ["#0064e1", "#0059d1"], "ui.-moz_menuhovertext": ["#ffffff", "#ffffff"], "ui.-moz_menubarhovertext": ["#000000", "#000000"],
+  },
+  linux: {
+    "ui.accentcolor": ["#3584e4", "#3584e4"],
+    "ui.highlight": ["#3584e4", "#3584e4"], "ui.highlighttext": ["#ffffff", "#ffffff"],
+    "ui.selecteditem": ["#3584e4", "#15539e"], "ui.selecteditemtext": ["#ffffff", "#ffffff"],
+    "ui.-moz-cellhighlight": ["#e1e1e1", "#0f0f0f"], "ui.-moz_cellhighlighttext": ["#000000", "#ffffff"],
+    "ui.-moz-dialog": ["#fafafb", "#36363a"], "ui.-moz-dialogtext": ["#323237", "#ffffff"], "ui.-moz_oddtreerow": ["rgba(1, 0, 0, 0)", "rgba(1, 0, 0, 0)"],
+    "ui.-moz_menuhover": ["#3584e4", "#15539e"], "ui.-moz_menuhovertext": ["#ffffff", "#ffffff"], "ui.-moz_menubarhovertext": ["#000000", "#000000"],
+  },
 };
 
 /**
  * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
- * cos, tan and pow, double-click and middle-click, the full-screen change, and Windows 11's scrollbars.
+ * cos, tan and pow, double-click and middle-click, the context menu when the right button goes up,
+ * and Windows 11's scrollbars.
  */
 const WINDOWS_BEHAVIOR = {
   "javascript.options.use_ucrt_math": true,
-  "layout.word_select.eat_space_to_next_word": true, "general.autoScroll": true,
-  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false,
-  "full-screen-api.transition-duration.enter": "200 200", "full-screen-api.transition-duration.leave": "200 200",
+  "layout.word_select.eat_space_to_next_word": true,
+  "middlemouse.paste": false, "middlemouse.scrollbarPosition": false, "ui.context_menus.after_mouseup": true,
   "widget.non-native-theme.scrollbar.style": 5,
   "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
 };
 
 /**
- * The look stock Firefox 156 on Linux (GTK's default Adwaita theme) shows pages where a Linux
- * profile on Windows showed Windows' (measured): system colours and -moz-OddTreeRow's transparent
- * (Gecko's NS_TRANSPARENT). AccentColor follows the theme's accent on Linux; Windows shows Firefox's
- * own unless use-theme-accent is on.
+ * Stock defaults that depend on the system Firefox was built for and that a page can see
+ * (modules/libpref/init): -moz-osx-font-smoothing, Notification.requireInteraction, GPUDevice's
+ * importExternalTexture, the keys of accesskey, whether a click focuses a button, touch events (never
+ * on a Mac), HDR video, automatic scrolling, the full-screen fade and what a double-click selects.
+ * Firefox's controls take the system's accent colour everywhere but on Windows.
  */
-const LINUX_LOOK = {
-  "widget.non-native-theme.use-theme-accent": true,
-  "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.accentcolor": "#3584e4",
-  "ui.-moz-dialog": "#fafafb", "ui.-moz-dialogtext": "#323237", "ui.-moz_menuhover": "#3584e4", "ui.-moz_menuhovertext": "#ffffff",
-  "ui.-moz_menubarhovertext": "#000000", "ui.-moz-cellhighlight": "#e1e1e1", "ui.-moz_oddtreerow": "rgba(1, 0, 0, 0)",
-};
+function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
+  const mac = os === "macos", fade = os === "linux" ? "0 0" : "200 200";
+  return {
+    "layout.css.osx-font-smoothing.enabled": mac, "dom.webnotifications.requireinteraction.enabled": !mac,
+    "dom.webgpu.external-texture.enabled": os !== "linux", "ui.key.contentAccess": mac ? 6 : 5,
+    "accessibility.mouse_focuses_formcontrol": mac ? 2 : 1, ...(mac ? { "dom.w3c_touch_events.enabled": 0 } : { "gfx.color_management.hdr": false }),
+    "general.autoScroll": os !== "linux", "full-screen-api.transition-duration.enter": fade, "full-screen-api.transition-duration.leave": fade,
+    "editor.word_select.delete_space_after_doubleclick_selection": mac, "widget.non-native-theme.use-theme-accent": os !== "windows",
+    // Math.pow is the C library's: 1 computes it as Linux does, 2 as a Mac with an Apple chip. WINDOWS_BEHAVIOR has the one of Windows.
+    ...(os === "windows" ? {} : { "javascript.options.pow_library": mac ? 2 : 1 }),
+  };
+}
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
- * generic and emoji fonts, the monospace size and Thai minimum size, overlay scrollbars that take no
- * room in the page, the doubled wheel step (not on macOS), and on Windows and Linux the system colours
- * and Windows' behaviour.
+ * generic and emoji fonts, the tabs in the title bar, the monospace size and Thai minimum size, overlay scrollbars that take no
+ * room in the page, the doubled wheel step (not on macOS), the system colours, what Firefox is built
+ * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
+ * come from Firefox's own code (fdlibm), as there.
  */
-function personaOsPrefs(os: PersonaOs): Record<string, JsonValue> {
+function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValue> {
   const { emoji, groups } = PERSONA_FONTS[os];
   const linux = os === "linux";
-  const prefs: Record<string, JsonValue> = { "font.name-list.emoji": emoji, "font.minimum-size.th": linux ? 13 : 10 };
-  for (const [group, families] of Object.entries(groups)) {
-    families.forEach((family, index) => { prefs[`font.name-list.${GENERIC_FAMILIES[index]}.${group}`] = family; });
+  const prefs: Record<string, JsonValue> = {
+    "font.name-list.emoji": emoji, "font.minimum-size.th": linux ? 13 : 10, "font.default.x-devanagari": os === "windows" ? "sans-serif" : "serif",
+    // Every name of the font pack is there from the first page on. Read in parts, some came late or went away again on a slow Mac.
+    "gfx.font_loader.delay": 0,
+  };
+  for (const group of LANGUAGE_GROUPS) {
+    // An empty list is a missing one: this computer's own names none of the profile's fonts.
+    GENERIC_FAMILIES.forEach((generic, index) => { prefs[`font.name-list.${generic}.${group}`] = groups[group]?.[index] ?? ""; });
   }
+  // Core Text calls Impact a bold font and macOS does not make it bolder; Windows does.
+  if (os === "windows" && host === "macos") prefs["font.weight-override.Impact"] = 400;
+  // macOS gives letters no coloured edges, Windows does on an opaque canvas. On Linux fontconfig says it (personaText in real-variation.ts).
+  if (os === "macos" && host === "windows") prefs["gfx.font_rendering.cleartype_params.cleartype_level"] = 0;
+  // Windows and macOS have the tabs in the title bar; a Linux desktop can put a title bar of its own above them.
+  if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
+  // Firefox plays protected video and encodes H.264 on Windows and macOS. On Linux both wait for a setting.
+  if (!linux && host === "linux") Object.assign(prefs, { "media.eme.enabled": true, "media.gmp.encoder.enabled": true });
+  if (linux && host !== "linux") prefs["media.eme.enabled"] = false;
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
-  return { ...prefs, ...os === "windows" ? { ...WINDOWS_COLORS, ...WINDOWS_BEHAVIOR } : linux ? LINUX_LOOK : {} };
+  for (const [name, [light, dark]] of Object.entries(PERSONA_COLORS[os])) {
+    prefs[name] = light;
+    prefs[`${name}.dark`] = dark;
+  }
+  return { ...prefs, ...builtForPrefs(os), ...os === "windows" ? WINDOWS_BEHAVIOR : host === "windows" ? { "javascript.options.use_fdlibm_for_sin_cos_tan": true } : {} };
 }
 
 export function firefoxPersonaOs(profile: Profile, config: Record<string, JsonValue> = profile.firefox?.config ?? {}): PersonaOs {

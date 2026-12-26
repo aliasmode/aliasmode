@@ -127,7 +127,7 @@ const ALIAS_TOOLS = [
         chromiumRuntime: {
           type: "string",
           enum: ["aliasmode", "cloakbrowser"],
-          description: "Chromium profiles only. aliasmode (AliasMode Chromium 159) is the default where this computer can run it. CloakBrowser profiles on one computer can be linked to each other.",
+          description: "Chromium profiles only. aliasmode (AliasMode Chromium 160) is the default where this computer can run it. CloakBrowser profiles on one computer can be linked to each other.",
         },
         screen: { type: "string" },
         proxy: {
@@ -296,7 +296,7 @@ const ALIAS_TOOLS = [
   },
   {
     name: "aliasmode_scripts_run",
-    description: "Run a Script Library script on one or more profiles; AliasMode opens and closes each browser. Only one run can be active at a time, and a second request fails while one is running. Returns the run immediately: follow it with aliasmode_scripts_status and aliasmode_scripts_log.",
+    description: "Run a Script Library script on one or more profiles; AliasMode opens and closes each browser. A run works on up to 10 profiles at the same time, and several runs can be active at once; a profile that another run uses waits for its turn. Returns the run immediately: follow it with aliasmode_scripts_status and aliasmode_scripts_log.",
     annotations: toolAnnotations("Run an AliasMode library script"),
     inputSchema: {
       type: "object",
@@ -313,7 +313,7 @@ const ALIAS_TOOLS = [
   },
   {
     name: "aliasmode_scripts_status",
-    description: "Get the current or last script run: its id, status (running, stopping, finished) and the state of each profile. The run is null when none exists.",
+    description: "Get the script runs: run is the one started last, or null when none exists, and runs lists every active run and the recent finished ones. Each has its id, status (running, stopping, finished) and the state of each profile.",
     annotations: toolAnnotations("Get AliasMode script run status", { readOnly: true }),
     inputSchema: EMPTY_SCHEMA,
   },
@@ -333,9 +333,13 @@ const ALIAS_TOOLS = [
   },
   {
     name: "aliasmode_scripts_stop",
-    description: "Stop the running script and close its browsers. Returns the final run state.",
+    description: "Stop one script run and close its browsers, or every active run when runId is omitted. Returns the final run state.",
     annotations: toolAnnotations("Stop the AliasMode script run", { destructive: true }),
-    inputSchema: EMPTY_SCHEMA,
+    inputSchema: {
+      type: "object",
+      properties: { runId: { type: "string", minLength: 1, description: "Omit to stop every active run." } },
+      additionalProperties: false,
+    },
   },
   {
     name: "aliasmode_scripts_on_open",
@@ -600,7 +604,7 @@ export async function createAliasModeMcp(options = {}) {
         return toolResult(await runtime.call("scripts.log", args));
       }
       if (name === "aliasmode_scripts_stop") {
-        return toolResult(await runtime.call("scripts.stop"));
+        return toolResult(await runtime.call("scripts.stop", args));
       }
       if (name === "aliasmode_scripts_on_open") {
         return toolResult(await runtime.call("scripts.onOpen", args));

@@ -22,6 +22,7 @@ import type {
   CloudBrowserLifecycle,
 } from "./cloud-browser.ts";
 import type { StoreEventType } from "./contracts/cloud-v1.ts";
+import { withOwnMachine } from "./machine.ts";
 import type { McpTunnelLifecycle } from "./mcp-tunnel.ts";
 import { normalizeCloudDiagnostics } from "./cloud-diagnostics.ts";
 import { CloudApiError, CloudRequestError } from "./cloud-client.ts";
@@ -1845,7 +1846,7 @@ export async function handleUiRequest(
         return Response.json({ ok: true, id });
       }
       await waitForHostGpu();
-      const profile = buildNewProfile(input, (id) => !!store.getProfile(id));
+      const profile = withOwnMachine(() => buildNewProfile(input, (id) => !!store.getProfile(id)), store.listProfiles());
       if (!options.cloudBrowser) store.applyGroupExtensionDefaults(profile, null, false);
       // Timezone, language, CPU and save-traffic typed in the form or taken from a fingerprint preset.
       // Validate them before the lookup; they are applied after it, so a typed value wins over the proxy's.

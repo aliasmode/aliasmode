@@ -347,7 +347,7 @@ async function main(): Promise<void> {
 export async function readHostGpu(): Promise<string> {
   const file = join(import.meta.dir, "..", "..", "host-gpu.ts");
   if (!existsSync(file)) return "no GPU rule in this checkout";
-  return (await (await import(file)).waitForHostGpu()) ?? "none";
+  return (await (await import(file)).waitForHostGpu())?.vendor ?? "none";
 }
 
 if (process.argv[2] === "open") await open(process.argv[3]!, process.argv[4]!, process.argv[5]!);

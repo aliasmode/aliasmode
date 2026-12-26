@@ -177,7 +177,7 @@ test("a Firefox profile with blockMedia blocks images and video autoplay, and ot
   expect(off).not.toHaveProperty("media.autoplay.default");
 });
 
-test("WebGPU shows where stock Firefox 156 has it, with this computer's adapter only for a macOS profile on an Apple Silicon Mac", () => {
+test("WebGPU shows where stock Firefox 156 has it, with an adapter only for a profile of this computer's own system", () => {
   const macos = (config: Record<string, JsonValue> = {}) => ({ ...profile(5, { "navigator.platform": "MacIntel", ...config }), platformOs: "macos" as const });
   const webgpu = (persona: Profile, platform?: NodeJS.Platform, arch?: string) => {
     const prefs = firefoxStartupPrefs(persona, platform, arch);
@@ -197,9 +197,9 @@ test("WebGPU shows where stock Firefox 156 has it, with this computer's adapter 
   // On an Intel Mac a macOS profile shows an Intel or AMD card, and stock Firefox there has no WebGPU.
   expect(webgpu(macos(graphicsIdentity("macos", 1)), "darwin", "x64")).toEqual([false, true]);
   expect(webgpu(macos(intelCard), "darwin", "x64")).toEqual([false, true]);
-  // Windows always has navigator.gpu, and the app does not know the computer's card; Linux has none.
-  for (const [platform, arch] of [["win32", "x64"], ["darwin", "arm64"], [undefined, undefined]] as const) {
-    expect(webgpu(profile(5), platform, arch)).toEqual([true, true]);
+  // Windows always has navigator.gpu, with an adapter on Windows only; Linux has none.
+  for (const [platform, arch] of [["win32", "x64"], ["win32", "arm64"], ["darwin", "arm64"], ["linux", "x64"], [undefined, undefined]] as const) {
+    expect(webgpu(profile(5), platform, arch)).toEqual([true, platform !== "win32"]);
     expect(webgpu(profile(5, { "navigator.platform": "Linux x86_64" }), platform, arch)).toEqual([false, true]);
   }
 });
@@ -213,23 +213,50 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   expect(onLinux).toMatchObject({
     "font.name-list.serif.x-western": "Times New Roman", "font.name-list.sans-serif.x-western": "Arial",
     "font.name-list.monospace.x-western": "Consolas", "font.name-list.cursive.x-western": "Comic Sans MS",
-    "font.name-list.fantasy.x-western": "Arial", "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla",
+    "font.name-list.fantasy.x-western": "", "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla",
     "font.name-list.sans-serif.zh-CN": "Microsoft YaHei, SimHei, Noto Sans CJK SC, Noto Sans SC",
-    "font.size.monospace.x-western": 13, "font.minimum-size.th": 10,
-    "ui.highlight": "#0078d7", "ui.selecteditem": "#0078d7", "ui.accentcolor": "#0060df",
-    "ui.-moz-dialog": "#ffffff", "ui.-moz-dialogtext": "#000000", "ui.-moz_menuhover": "#e0e0e6",
+    "font.name-list.sans-serif.x-devanagari": "Nirmala UI", "font.default.x-devanagari": "sans-serif", "font.name-list.serif.x-math": "Cambria Math, Times New Roman",
+    "font.size.monospace.x-western": 13, "font.minimum-size.th": 10, "gfx.font_loader.delay": 0, "browser.tabs.inTitlebar": 1,
+    "media.eme.enabled": true, "media.gmp.encoder.enabled": true,
+    // Windows 11's colours, for light pages and for dark ones.
+    "ui.highlight": "#0078d4", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.highlighttext": "#ffffff", "ui.highlighttext.dark": "rgba(2, 0, 0, 0)",
+    "ui.selecteditem": "#0078d4", "ui.selecteditem.dark": "#00ddff", "ui.accentcolor": "#0060df",
+    "ui.-moz-dialog": "#ffffff", "ui.-moz-dialog.dark": "#23222b", "ui.-moz-dialogtext": "#000000",
   });
-  // Windows has no fantasy default but in x-western, where stock Firefox draws it in Arial.
-  expect(crossOs(onLinux).filter((key) => key.startsWith("font.name-list.fantasy."))).toEqual(["font.name-list.fantasy.x-western"]);
-  expect(firefoxStartupPrefs(windows, "darwin", "arm64")).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d7" });
+  const windowsOnMac = firefoxStartupPrefs(windows, "darwin", "arm64");
+  expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
+  expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
+  for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "linux", "x64")]) expect(prefs).not.toHaveProperty(["media.eme.enabled"]);
+  // Firefox on Linux plays no protected video until the user allows it.
+  expect(firefoxStartupPrefs(linux, "win32", "x64")).toMatchObject({ "media.eme.enabled": false });
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
+  // Each of the 29 language groups gets its five lists, so none of this computer's own is left. One that names no font of a
+  // stock computer is empty: Firefox draws it in the default font of the OS. No fantasy family has a font on Windows.
+  const lists = (prefs: Record<string, JsonValue>) => Object.entries(prefs).filter(([key]) => /^font\.name-list\.(?!emoji)/.test(key));
+  for (const prefs of [onLinux, windowsOnMac, macOnWindows, firefoxStartupPrefs(linux, "win32", "x64")]) expect(lists(prefs)).toHaveLength(29 * 5);
+  expect(lists(onLinux).filter(([key, value]) => key.startsWith("font.name-list.fantasy.") && value !== "")).toEqual([]);
+  expect(lists(macOnWindows).filter(([, value]) => /Arial(?!,)|Segoe|Consolas|Comic/.test(String(value))).map(([key]) => key)).toEqual([
+    "font.name-list.sans-serif.x-western", "font.name-list.sans-serif.x-cyrillic", "font.name-list.sans-serif.he",
+  ]);
   expect(macOnWindows).toMatchObject({
     "font.name-list.serif.x-western": "Times, Times New Roman", "font.name-list.sans-serif.x-western": "Helvetica, Arial",
     "font.name-list.monospace.x-western": "Menlo", "font.name-list.cursive.x-western": "Apple Chancery",
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
+    "font.name-list.monospace.x-tamil": "Menlo, InaiMathi", "font.name-list.serif.x-geor": "", "font.default.x-devanagari": "serif",
   });
-  // Stock macOS colours are not measured yet: a macOS profile keeps the computer's.
-  expect(crossOs(macOnWindows).filter((key) => key.startsWith("ui."))).toEqual(["ui.useOverlayScrollbars"]);
+  // Windows gives letters coloured edges, macOS none; the text of the other profiles is drawn as this computer draws it.
+  const colouredEdges = "gfx.font_rendering.cleartype_params.cleartype_level";
+  expect(macOnWindows).toHaveProperty([colouredEdges], 0);
+  for (const prefs of [onLinux, windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
+    expect(prefs).not.toHaveProperty([colouredEdges]);
+  expect(macOnWindows).toMatchObject({
+    "ui.highlight": "rgba(103, 176, 255, 0.498)", "ui.highlight.dark": "#3f638b", "ui.accentcolor": "#007aff", "ui.-moz-dialog": "#ececec",
+  });
+  // Every system names the same colours, each for light and dark pages.
+  const colours = (prefs: Record<string, JsonValue>) => Object.keys(prefs).filter((key) => /^ui\.(accent|highlight|selecteditem|-moz)/.test(key)).sort();
+  expect(colours(macOnWindows)).toEqual(colours(onLinux));
+  expect(colours(firefoxStartupPrefs(linux, "win32", "x64"))).toEqual(colours(onLinux));
+  expect(colours(onLinux).filter((key) => !key.endsWith(".dark")).map((key) => `${key}.dark`)).toEqual(colours(onLinux).filter((key) => key.endsWith(".dark")));
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }
@@ -243,8 +270,21 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
   const windowsOnly = {
     "javascript.options.use_ucrt_math": true, "general.autoScroll": true, "middlemouse.paste": false,
     "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
+    "ui.context_menus.after_mouseup": true,
   };
   const wheel = "mousewheel.system_scroll_override.enabled";
+  // What Firefox is built with for one system and a page can see; the computer's own defaults on that system.
+  const built = (persona: Profile, platform: NodeJS.Platform) => {
+    const prefs = firefoxStartupPrefs(persona, platform, "x64");
+    return ["layout.css.osx-font-smoothing.enabled", "dom.webnotifications.requireinteraction.enabled", "dom.webgpu.external-texture.enabled",
+      "ui.key.contentAccess", "accessibility.mouse_focuses_formcontrol", "dom.w3c_touch_events.enabled", "full-screen-api.transition-duration.enter",
+      "javascript.options.use_fdlibm_for_sin_cos_tan", "javascript.options.pow_library"].map((key) => prefs[key]);
+  };
+  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined]);
+  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2]);
+  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1]);
+  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1]);
+  expect(built(apple, "darwin")).toEqual(Array(9).fill(undefined));
   expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
   expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
   // Another processor type: 1 Intel, 2 AMD, 3 ARM.
@@ -271,16 +311,16 @@ test("a Linux profile on another computer gets Linux's stock fonts, GTK colours 
     "font.name-list.fantasy.x-western": "Arimo", "font.name-list.emoji": "Noto Color Emoji, Twemoji Mozilla",
     "font.size.monospace.x-western": 12, "font.minimum-size.th": 13,
     "font.name-list.sans-serif.ja": "Noto Sans JP", "font.name-list.serif.zh-CN": "Noto Sans SC", "font.name-list.monospace.zh-HK": "Noto Sans TC",
-    "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.accentcolor": "#3584e4",
+    "ui.highlight": "#3584e4", "ui.selecteditem": "#3584e4", "ui.selecteditem.dark": "#15539e", "ui.accentcolor": "#3584e4",
     "ui.-moz-dialog": "#fafafb", "ui.-moz-dialogtext": "#323237", "ui.-moz_menuhover": "#3584e4", "ui.-moz_menuhovertext": "#ffffff",
     "ui.-moz_menubarhovertext": "#000000", "ui.-moz-cellhighlight": "#e1e1e1", "ui.-moz_oddtreerow": "rgba(1, 0, 0, 0)",
     "ui.useOverlayScrollbars": 1,
   });
-  // Every generic family names a font the Linux font pack holds.
-  const pack = new Set(["Tinos", "Arimo", "Cousine", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Noto Sans TC"]);
+  // Every generic family names a font the Linux font pack holds, or none: fantasy has no list of its own for Chinese, Japanese and Korean.
+  const pack = new Set(["Tinos", "Arimo", "Cousine", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", "Noto Sans TC", ""]);
   for (const [key, value] of Object.entries(onWindows)) if (/^font\.name-list\.(?!emoji)/.test(key)) expect(pack.has(String(value))).toBe(true);
   // No Windows font or colour is left in place of a Linux one.
-  expect(Object.values(onWindows).some((value) => /Segoe|Times New Roman|Consolas|#0078d7/.test(String(value)))).toBe(false);
+  expect(Object.values(onWindows).some((value) => /Segoe|Times New Roman|Consolas|#0078d4/.test(String(value)))).toBe(false);
   expect(firefoxStartupPrefs(linux, "darwin", "arm64")).toMatchObject({ "font.name-list.emoji": "Noto Color Emoji, Twemoji Mozilla", "ui.useOverlayScrollbars": 1 });
 });
 
@@ -296,8 +336,9 @@ test("a Firefox profile's processor count fits its graphics card class, at launc
   for (let seed = 1; seed <= 30; seed++) {
     expect([2, 4, 8, 12]).toContain(threadsAt("ANGLE (NVIDIA, NVIDIA GeForce GTX 480 Direct3D11 vs_5_0 ps_5_0), or similar", 32, seed) as number);
     expect([2, 4]).toContain(threadsAt("ANGLE (NVIDIA, NVIDIA GeForce 8800 GTX Direct3D11 vs_4_0 ps_4_0)", 16, seed) as number);
-    expect([4, 6, 8, 12, 16]).toContain(threadsAt("ANGLE (AMD, Radeon HD 3200 Graphics Direct3D11 vs_5_0 ps_5_0), or similar", 32, seed) as number);
   }
+  // A workstation's NVIDIA RTX or T card has the oldest GeForce's name too, with Direct3D 11.
+  expect(threadsAt("ANGLE (NVIDIA, NVIDIA GeForce 8800 GTX Direct3D11 vs_5_0 ps_5_0), or similar", 20)).toBe(20);
   // The stored count is kept, and a launch picks the same count each time.
   const old = profile(7, { ...card("ANGLE (NVIDIA, NVIDIA GeForce GTX 480 Direct3D11 vs_5_0 ps_5_0), or similar"), "navigator.hardwareConcurrency": 32 });
   expect(firefoxLaunchConfig(old)["navigator.hardwareConcurrency"]).toBe(firefoxLaunchConfig(structuredClone(old))["navigator.hardwareConcurrency"]!);
@@ -317,6 +358,23 @@ test("a Firefox profile's processor count fits its graphics card class, at launc
       expect(Number(generated["navigator.hardwareConcurrency"])).toBeLessThanOrEqual(20);
     }
   }
+});
+
+test("a stored Windows profile of the old Radeon class launches with the name Firefox 154 and newer give its card", () => {
+  const [old, now] = ["Radeon HD 3200 Graphics", "Radeon R9 200 Series"].map((name) => `ANGLE (AMD, ${name} Direct3D11 vs_5_0 ps_5_0), or similar`);
+  const card = (renderer: string) => ({
+    "webGl:vendor": "Google Inc. (AMD)", "webGl:renderer": renderer,
+    "webGl:parameters": { 37446: renderer, 3379: 16384 }, "webGl2:parameters": { 37446: renderer, 3379: 16384 },
+  });
+  const stored = profile(5, { ...card(old!), "navigator.platform": "Win32" });
+  expect(firefoxLaunchConfig(stored)).toMatchObject(card(now!));
+  expect(firefoxGraphicsRenderer(stored)).toBe(now!);
+  expect(stored.firefox!.config["webGl:renderer"]).toBe(old!);
+  // On Linux the name of a Radeon without a model number did not change.
+  const generated = Array.from({ length: 200 }, (_, seed) => String(graphicsIdentity("windows", seed + 1)["webGl:renderer"]));
+  expect(generated.filter((name) => name === old)).toEqual([]);
+  expect(generated).toContain(now!);
+  expect(Array.from({ length: 200 }, (_, seed) => graphicsIdentity("linux", seed + 1)["webGl:renderer"])).toContain("Radeon HD 3200 Graphics, or similar");
 });
 
 test("a Firefox launch names the font pack folder of this computer only, never a saved one", () => {
@@ -349,8 +407,8 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
   expect(payload.profile.firefox.runtimeVersion).toBe("159.0-beta.43");
   expect(decodePortableProfile(payload).profile.firefox).toEqual(current.firefox);
   // A profile from a newer engine is left for the launcher to refuse.
-  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "160.0-beta.1" } };
-  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("160.0-beta.1");
+  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "999.0-beta.1" } };
+  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("999.0-beta.1");
   expect(completeProfileFingerprint(newer).ua).toBe(ua("152.0"));
 });
 
@@ -360,10 +418,11 @@ test("each Firefox profile opens in its own window, the same at every start, wha
     "screen.width": 1920, "screen.height": 1080, "screen.availLeft": 1920, "window.screenX": 1912, "window.screenY": -46,
     "window.outerWidth": 1248, "window.outerHeight": 972, "window.innerWidth": 1232, "window.innerHeight": 866,
   });
+  const launch = (seed: number) => firefoxLaunchConfig(stored(seed), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "windows");
   const windows = new Set<string>();
   for (let seed = 1; seed <= 20; seed++) {
-    const config = firefoxLaunchConfig(stored(seed)) as Record<string, number>;
-    expect(firefoxLaunchConfig(stored(seed))).toEqual(config);
+    const config = launch(seed) as Record<string, number>;
+    expect(launch(seed)).toEqual(config);
     const place = launchWindow({ fingerprintSeed: seed, screenWidth: 1920, screenHeight: 1080 }, "windows");
     expect(config).toMatchObject({
       "window.outerWidth": place.width, "window.outerHeight": place.height, "window.screenX": place.left, "window.screenY": place.top,
@@ -379,21 +438,22 @@ test("each Firefox profile opens in its own window, the same at every start, wha
 
 test.each([
   // A 1366x768 laptop at 100% with a 40 px taskbar, 1920x1080 at 125% with a 48 px one, and a 1440x900 Mac with its Dock.
-  ["1366x768 at 100%", { width: 1366, height: 728 }],
-  ["1920x1080 at 125%", { width: 1536, height: 816 }],
-  ["a 1440x900 Mac", { width: 1440, height: 801 }],
-] as const)("on %s a Firefox window opens inside the display and the larger screen stays as stored", (_display, hostAvail) => {
+  // On the Mac the engine shows a page of this Windows profile 8 px of border at the left, the right and the bottom.
+  ["1366x768 at 100%", { width: 1366, height: 728 }, "windows", 0],
+  ["1920x1080 at 125%", { width: 1536, height: 816 }, "windows", 0],
+  ["a 1440x900 Mac", { width: 1440, height: 801 }, "macos", 8],
+] as const)("on %s a Firefox window opens inside the display and the larger screen stays as stored", (_display, hostAvail, host, border) => {
   const stored = profile(6, {
     "screen.width": 2560, "screen.height": 1440, "screen.availWidth": 2560, "screen.availHeight": 1392,
     "window.outerWidth": 1664, "window.outerHeight": 1296, "window.innerWidth": 1648, "window.innerHeight": 1190,
   });
   const saved = structuredClone(stored.firefox);
-  const config = firefoxLaunchConfig(stored, undefined, undefined, undefined, undefined, hostAvail) as Record<string, number>;
+  const config = firefoxLaunchConfig(stored, undefined, undefined, undefined, undefined, hostAvail, undefined, undefined, undefined, host) as Record<string, number>;
   expect(config).toMatchObject({
     "screen.width": 2560, "screen.height": 1440, "screen.availWidth": 2560, "screen.availHeight": 1392,
-    "window.outerWidth": hostAvail.width, "window.outerHeight": hostAvail.height,
+    "window.outerWidth": hostAvail.width - 2 * border, "window.outerHeight": hostAvail.height - border,
     "window.innerWidth": hostAvail.width - 16, "window.innerHeight": hostAvail.height - 106,
-    "window.screenX": 0, "window.screenY": 0,
+    "window.screenX": border, "window.screenY": 0,
   });
   expect(stored.firefox).toEqual(saved);
 });
@@ -466,33 +526,42 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   const linuxOwn = ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
     "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"];
-  for (const [platform, kept] of Object.entries(core)) {
-    if (platform === "Win32") continue;
-    const stock = stocked(1, platform).firefox!.config.fonts as string[];
-    const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, platform)).fonts as string[]);
-    expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);
-    expect(lists.some((list) => list.length < stock.length)).toBe(true);
-    for (const list of lists) {
-      for (const font of kept) expect(list).toContain(font);
-      expect(list.every((font) => stock.includes(font) || (platform === "Linux x86_64" && linuxOwn.includes(font)))).toBe(true);
-    }
-    expect(firefoxLaunchConfig(stocked(1, platform)).fonts).toEqual(lists[0]!);
+  const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
+  const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, "Linux x86_64")).fonts as string[]);
+  expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);
+  expect(lists.some((list) => list.length < linuxStock.length)).toBe(true);
+  for (const list of lists) {
+    for (const font of core["Linux x86_64"]!) expect(list).toContain(font);
+    expect(list.every((font) => linuxStock.includes(font) || linuxOwn.includes(font))).toBe(true);
+  }
+  expect(firefoxLaunchConfig(stocked(1, "Linux x86_64")).fonts).toEqual(lists[0]!);
+  // Every macOS profile shows the fonts of a stock macOS 15. With the font pack on another OS the names stay out
+  // that macOS keeps from pages, the system font and legacy STIX fonts among them.
+  const macStock = [...new Set(stocked(1, "MacIntel").firefox!.config.fonts as string[])];
+  const macos15 = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+  for (let seed = 1; seed <= 12; seed++) {
+    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, ...macos15]);
+    const other = firefoxLaunchConfig(stocked(seed, "MacIntel"), undefined, "/data/runtimes/firefox-fonts/macos-2/fonts").fonts as string[];
+    for (const font of [...core.MacIntel!, ...macos15, "Zapfino", "PT Sans", "Noto Sans Gothic"]) expect(other).toContain(font);
+    for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal"]) expect(other).not.toContain(font);
+    expect(other.length).toBe(macStock.length - 54 + macos15.length);
   }
   // Every Windows profile shows the whole stock list, on Windows with the named styles of Sitka:
   // Pixelscan treats the handwriting, supplemental, historic and CJK Extension B families as core fonts.
   const windowsStock = stocked(1, "Win32").firefox!.config.fonts as string[];
   const sitka = ["Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner"];
+  const windows11 = ["Cascadia Code", "Cascadia Mono", "Franklin Gothic", "MingLiU_MSCS-ExtB", "細明體_MSCS-ExtB", "Nirmala Text", "Nirmala Text Semilight",
+    "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG"];
   for (let seed = 1; seed <= 40; seed++) {
     const list = firefoxLaunchConfig(stocked(seed, "Win32")).fonts as string[];
-    expect(new Set(list)).toEqual(new Set([...windowsStock, ...sitka]));
+    expect(new Set(list)).toEqual(new Set([...windowsStock, ...sitka, "Segoe UI Variable Display", "Segoe UI Variable Small", ...windows11]));
     // With the font pack on another OS only Sitka Text of SitkaVF loads.
-    expect(firefoxLaunchConfig(stocked(seed, "Win32"), undefined, "/data/runtimes/firefox-fonts/windows-1/fonts").fonts).toEqual(windowsStock);
+    expect(firefoxLaunchConfig(stocked(seed, "Win32"), undefined, "/data/runtimes/firefox-fonts/windows-1/fonts").fonts).toEqual([...windowsStock, ...windows11]);
     for (const font of [...core.Win32!, "Gabriola", "Segoe Print", "Microsoft Himalaya", "Mongolian Baiti", "Ebrima", "Segoe UI Historic", "Sylfaen", "SimSun-ExtB", "MingLiU-ExtB"]) {
       expect(list).toContain(font);
     }
   }
   // A Linux profile on another computer also shows what fontconfig's metric aliases answer on Linux.
-  const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
   const aliased = ["Arial", "Courier New", "Times New Roman"];
   for (let seed = 1; seed <= 12; seed++) {
     const own = firefoxLaunchConfig(stocked(seed, "Linux x86_64")).fonts as string[];
@@ -511,16 +580,12 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   expect(firefoxLaunchConfig(profile(5, { fonts: ["Arial", "Gabriola"] })).fonts).toEqual(["Arial", "Gabriola"]);
 });
 
-test("most Windows Firefox profiles list voices beyond the stock set, macOS profiles a stock set, each the same on every launch", () => {
+test("most Windows Firefox profiles list voices beyond the stock set, the same on every launch", () => {
   const lists = (platform: string) => Array.from({ length: 200 }, (_, i) => onLinux(profile(i + 1, { "navigator.platform": platform })).voices as Array<{ voiceUri: string }>);
   const windows = lists("Win32");
   const share = windows.filter((list) => list.length > Math.min(...windows.map((other) => other.length))).length / windows.length;
   expect(share).toBeGreaterThan(0.5);
   expect(share).toBeLessThan(0.75);
-  // No downloaded MacinTalk voice: macOS 26 does not offer Bruce or Vicki.
-  for (const list of lists("MacIntel")) {
-    expect(list.some((voice) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri))).toBe(false);
-  }
   expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
 });
 
@@ -699,6 +764,22 @@ test("a macOS profile's window stands higher on another system by the menu bar t
   for (const host of ["windows", "linux"] as const) expect(on(host)["window.screenY"]).toBe(on("macos")["window.screenY"]! - 25);
 });
 
+test("the real window leaves room for the border that a page of a Windows profile counts, and has it where Windows adds it for another one", () => {
+  const on = (platform: string, host: "windows" | "macos" | "linux") => {
+    const config = firefoxLaunchConfig(profile(11, { "navigator.platform": platform, "screen.width": 1920, "screen.height": 1080, "window.outerWidth": 1500, "window.outerHeight": 900 }),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, host) as Record<string, number>;
+    return ["window.outerWidth", "window.outerHeight", "window.screenX"].map((key) => config[key]!);
+  };
+  const change = (platform: string, own: "windows" | "macos" | "linux", host: "windows" | "macos" | "linux") => {
+    const real = on(platform, own);
+    return on(platform, host).map((value, index) => value - real[index]!);
+  };
+  for (const host of ["macos", "linux"] as const) expect(change("Win32", "windows", host)).toEqual([-16, -8, 8]);
+  expect(change("MacIntel", "macos", "windows")).toEqual([16, 8, -8]);
+  expect(change("Linux x86_64", "linux", "windows")).toEqual([16, 8, -8]);
+  expect(change("MacIntel", "macos", "linux")).toEqual([0, 0, 0]);
+});
+
 /** The usable area stock Firefox 156 reports with its baseline protection (GetSpoofedScreenAvailSize). */
 const baseline = { windows: [0, 48], macos: [25, 76], linux: [0, 0] } as const;
 
@@ -774,13 +855,11 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
   };
   expect(stock("26.6.2")).toHaveLength(53);
   expect(stock("26.6.2")).toContain("Samantha|en-US|urn:moz-tts:osx:com.apple.voice.super-compact.en-US.Samantha");
-  const downloaded = (voice: { voiceUri: string }) => /speech\.synthesis\.voice\.(Agnes|Alex|Bruce|Vicki)$/.test(voice.voiceUri);
   const versions = new Set<string>();
   for (let seed = 1; seed <= 100; seed++) {
     const list = voices("en-US", seed);
-    // Without its downloaded extras, the list is one version's stock list in stock order, the same on every launch.
-    const base = { "en-US": list, "de-DE": voices("de-DE", seed) };
-    const [english, german] = (["en-US", "de-DE"] as const).map((locale) => base[locale].filter((voice) => !downloaded(voice)));
+    // The list is one version's stock list in stock order, the same on every launch.
+    const [english, german] = [list, voices("de-DE", seed)];
     const version = ["15.7.9", "14.8.9"].find((macos) => JSON.stringify(stock(macos)) === JSON.stringify(english!.map(entry)))
       ?? (english!.map(entry).sort().join() === [...stock("26.6.2")].sort().join() ? "26.6.2" : undefined);
     expect(version).toBeDefined();
@@ -788,32 +867,46 @@ test("a macOS profile lists one macOS version's stock voices in stock order, and
     if (version === "26.6.2") {
       expect(english!.map((voice) => voice.name)).toEqual(mac26["en-US"]);
       expect(german!.map((voice) => voice.name)).toEqual(mac26["de-DE"]);
-      // Other locales are assumed to follow the same rule: Thomas, then the other French voice.
-      expect(voices("fr-FR", seed).slice(0, 2).map((voice) => voice.name)).toEqual(["Thomas", "Amélie"]);
+      const first = (locale: string, count: number) => voices(locale, seed).slice(0, count).map((voice) => voice.name);
+      expect(first("fr-FR", 2)).toEqual(["Thomas", "Amélie"]);
+      // Stock Firefox 159.0.1 on macOS 26.7: the voices of the default's own locale come next, also for a language without a voice.
+      expect(first("et-EE", 6)).toEqual(["Samantha", "Fred", "Junior", "Kathy", "Ralph", "Daniel"]);
+      expect(first("zh-HK", 2)).toEqual(["Sinji", "Alice"]);
     } else {
       // Before macOS 26 the system language changes only the default.
       expect(german!.map(entry)).toEqual(english!.map(entry));
     }
     expect(voices("en-US", seed)).toEqual(list);
     expect(list.every((voice) => voice.isLocalService)).toBe(true);
-    // A downloaded voice joins its language.
-    for (const locale of ["en-US", "de-DE"] as const) {
-      base[locale].forEach((voice, at) => { if (downloaded(voice)) expect(base[locale][at - 1]!.lang).toBe("en-US"); });
-    }
     expect(defaults("en-US", seed)).toEqual(["Samantha en-US"]);
     expect(defaults("de-DE", seed)).toEqual(["Anna de-DE"]);
     expect(defaults("en-GB", seed)).toEqual(["Daniel en-GB"]);
+    expect(defaults("es-AR", seed)).toEqual([version === "26.6.2" ? "Mónica es-ES" : "Paulina es-MX"]);
     expect(defaults("en-US", seed, "Win32")).toEqual([]);
   }
   expect([...versions].sort()).toEqual(["14.8.9", "15.7.9", "26.6.2"]);
   for (const [locale, voice] of [
-    ["fr-CA", "Amélie fr-CA"], ["en-CA", "Samantha en-US"], ["es-AR", "Mónica es-ES"], ["de-AT", "Anna de-DE"],
+    ["fr-CA", "Amélie fr-CA"], ["en-CA", "Samantha en-US"], ["de-AT", "Anna de-DE"],
     ["zh-Hant-TW", "Meijia zh-TW"], ["ar-SA", "Majed ar-001"], ["ja-JP", "Kyoko ja-JP"],
   ] as const) {
     expect(defaults(locale, 1)).toEqual([voice]);
   }
-  // macOS has no Lithuanian voice, so it gives none for that language.
-  expect(defaults("lt-LT", 1)).toEqual([]);
+  // macOS has no Lithuanian voice, so it reads that language with Samantha.
+  expect(defaults("lt-LT", 1)).toEqual(["Samantha en-US"]);
+});
+
+test("a Windows profile on another computer lists the voices of its speech packs in the order of a real Windows", () => {
+  const names = (locale: string, seed: number) => (onLinux({ ...profile(seed, { "navigator.platform": "Win32" }), locale })
+    .voices as Array<{ name: string }>).map((voice) => voice.name.replace(/^Microsoft /, "").replace(/ - .*/, ""));
+  const lists = (locale: string) => Array.from({ length: 60 }, (_, seed) => names(locale, seed + 1));
+  // Stock Firefox 159.0.1 on Windows 11: the registry keys by name, the default voice and the first one swapped, then the Desktop voices.
+  expect(lists("en-US")).toContainEqual(["David", "Mark", "Zira", "David Desktop", "Zira Desktop"]);
+  expect(lists("en-US")).toContainEqual(["David", "Katja", "Stefan", "Hedda", "Mark", "Zira", "David Desktop", "Hedda Desktop", "Zira Desktop"]);
+  expect(lists("fr-FR")).toContainEqual(["Hortense", "Mark", "Zira", "David", "Julie", "Paul", "Hortense Desktop", "Zira Desktop", "David Desktop"]);
+  // The pack of the display language, or of the closest one.
+  for (const [locale, voice] of [["ru-RU", "Irina"], ["sv-SE", "Bengt"], ["es-CO", "Raul"], ["zh-MO", "Danny"], ["de-LU", "Hedda"], ["uk-UA", "David"], ["en-NZ", "David"]] as const) {
+    expect(new Set(lists(locale).map((list) => list[0]))).toEqual(new Set([voice]));
+  }
 });
 
 test("a Firefox launch carries the closed loopback ports of that launch and never stores them", () => {

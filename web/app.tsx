@@ -1171,11 +1171,11 @@ function FingerprintSettings({
           (label === "Timezone" && onTimezoneChange) || (label === "CPU" && onCoresChange) || (label === "Fingerprint seed" && onSeedChange)
         )).map(([label, value]) => {
           // A stored value is the same on every computer that opens the profile.
-          const stored = label === "GPU" ? hardware?.gpu : label === "CPU" && hardware?.cores ? `${hardware.cores} cores` : undefined;
+          const stored = label === "GPU" ? hardware?.gpu : label === "CPU" && hardware?.cores ? t("{n} cores", { n: hardware.cores }) : undefined;
           return (
             <label className="fld" key={label}>
               <span>{t(label)}</span>
-              <input value={stored ? `Stored · ${stored}` : t(value)} title={stored} readOnly tabIndex={-1} className="ro" />
+              <input value={stored ? t("Stored · {value}", { value: stored }) : t(value)} title={stored} readOnly tabIndex={-1} className="ro" />
             </label>
           );
         })}
@@ -6423,8 +6423,8 @@ function App() {
                   <select value={form.chromiumRuntime} onChange={(e) => setF("chromiumRuntime", e.target.value as "" | "aliasmode")}>
                     {/* CloakBrowser publishes no Mac build after 145. */}
                     {appMode?.defaultChromiumRuntime
-                      ? <><option value="aliasmode">{t("AliasMode Chromium 159 (default)")}</option><option value="">{appMode.hostOs === "macos" ? t("CloakBrowser 145") : t("CloakBrowser 146")}</option></>
-                      : <><option value="">{appMode?.hostOs === "macos" ? t("CloakBrowser 145 (default)") : t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 159")}</option></>}
+                      ? <><option value="aliasmode">{t("AliasMode Chromium 160 (default)")}</option><option value="">{appMode.hostOs === "macos" ? t("CloakBrowser 145") : t("CloakBrowser 146")}</option></>
+                      : <><option value="">{appMode?.hostOs === "macos" ? t("CloakBrowser 145 (default)") : t("CloakBrowser 146 (default)")}</option><option value="aliasmode">{t("AliasMode Chromium 160")}</option></>}
                   </select>
                   <small>{!form.chromiumRuntime
                     ? t(CLOAKBROWSER_NOTE)

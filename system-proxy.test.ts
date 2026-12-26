@@ -111,6 +111,23 @@ test("system proxy fetch falls back to the proxy when direct fails and remembers
   expect(calls[4]?.init?.proxy).toBe("http://proxy.example:20122");
 });
 
+test("system proxy fetch goes back to direct when the proxy software quits", async () => {
+  let proxyRuns = true;
+  const routes: string[] = [];
+  const baseFetch = (async (_url: string, init?: any) => {
+    routes.push(init?.proxy ? "proxy" : "direct");
+    if (Boolean(init?.proxy) !== proxyRuns) throw new TypeError("fetch failed");
+    return new Response("ok");
+  }) as typeof fetch;
+  const proxied = createSystemProxyFetch(baseFetch, () => ({ host: "proxy.example", port: 20122, bypass: [] }));
+
+  await proxied("https://api.example.com/a");
+  proxyRuns = false;
+  expect((await proxied("https://api.example.com/b")).status).toBe(200);
+  await proxied("https://api.example.com/c");
+  expect(routes).toEqual(["direct", "proxy", "proxy", "direct", "direct"]);
+});
+
 test("system proxy fetch flips a remembered direct origin to the proxy when direct starts failing", async () => {
   const calls: Array<{ url: string; init?: any }> = [];
   let directWorks = true;
@@ -354,9 +371,9 @@ test("system proxy keeps environment proxy credentials", () => {
     .toEqual(["--proxy", "http://user%40corp:p%3Ass@proxy.example:3128"]);
 });
 
-test("a missed detection is looked up again after a short pause; a found proxy stays for the session", async () => {
+test("a missed detection is looked up again after a short pause; a found proxy stays until it fails", async () => {
   const fresh = "./system-proxy.ts?detection-cache"; // own module copy, so the cache starts empty
-  const { detectSystemProxy } = await import(fresh) as typeof import("./system-proxy.ts");
+  const { detectSystemProxy, recheckSystemProxy } = await import(fresh) as typeof import("./system-proxy.ts");
   const found = { host: "127.0.0.1", port: 10809, bypass: [] };
   let reads = 0;
   const read = (result: typeof found | null) => () => { reads++; return result; };
@@ -366,4 +383,11 @@ test("a missed detection is looked up again after a short pause; a found proxy s
   expect(detectSystemProxy(read(found), 7_000)).toEqual(found); // proxy software started later
   expect(detectSystemProxy(read(null), 60_000)).toEqual(found);
   expect(reads).toBe(2);
+  recheckSystemProxy(); // a request through it failed: the port may have changed
+  const moved = { ...found, port: 7890 };
+  expect(detectSystemProxy(read(moved), 61_000)).toEqual(moved);
+  recheckSystemProxy();
+  expect(detectSystemProxy(read(null), 62_000)).toEqual(moved); // too soon: no second lookup
+  expect(detectSystemProxy(read(null), 67_000)).toBeNull();
+  expect(reads).toBe(4);
 });

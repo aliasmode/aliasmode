@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -91,7 +91,7 @@ test("a profile of the computer's own OS needs no pack; another OS needs that OS
   expect(firefoxFontPackFor("linux", "win32")).toBe(FIREFOX_FONT_PACKS.linux);
   expect(firefoxFontPackFor("windows", "darwin")).toBe(FIREFOX_FONT_PACKS.windows);
   expect(firefoxFontPackUrl(FIREFOX_FONT_PACKS.macos)).toBe(
-    "https://github.com/aliasmode/aliasmode-firefox/releases/download/aliasmode-runtime-159.0-beta.43-r2/aliasmode-fonts-macos-2.zip",
+    "https://github.com/aliasmode/aliasmode-firefox/releases/download/aliasmode-runtime-159.0-beta.43-r4/aliasmode-fonts-macos-3.zip",
   );
   for (const pack of Object.values(FIREFOX_FONT_PACKS)) expect(pack.sha256).toMatch(/^[a-f0-9]{64}$/);
 });
@@ -101,6 +101,11 @@ test("the sandboxed content processes may read the pack folder", () => {
     "security.sandbox.content.read_path_whitelist": "C:\\Data\\fonts,C:\\Data\\fonts\\",
   });
   expect(firefoxFontPackPrefs("/Users/a/fonts", "darwin")).toEqual({ "security.sandbox.content.mac.testing_read_path1": "/Users/a/fonts" });
+  // macOS wants the folder's own path, not a link to it.
+  const real = realpathSync(tempRoot()), link = join(real, "link");
+  mkdirSync(join(real, "fonts"));
+  symlinkSync(join(real, "fonts"), link, "junction");
+  expect(firefoxFontPackPrefs(link, "darwin")).toEqual({ "security.sandbox.content.mac.testing_read_path1": join(real, "fonts") });
   expect(firefoxFontPackPrefs("/home/a/fonts", "linux")).toEqual({ "security.sandbox.content.read_path_whitelist": "/home/a/fonts/" });
 });
 

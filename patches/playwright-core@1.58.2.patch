@@ -1,3 +1,16 @@
+diff --git a/lib/server/dom.js b/lib/server/dom.js
+--- a/lib/server/dom.js
++++ b/lib/server/dom.js
+@@ -112,6 +112,9 @@ class ElementHandle extends js.JSHandle {
+     });
+   }
+   async _initializePreview() {
++    // AliasMode: no preview in the page's own world. It put Playwright's scripts there, where the page can see them.
++    if (this._context.world === "main")
++      return;
+     const utility = await this._context.injectedScript();
+     this._setPreview(await utility.evaluate((injected, e) => "JSHandle@" + injected.previewNode(e), this));
+   }
 diff --git a/lib/utilsBundle.js b/lib/utilsBundle.js
 index 188aa33465d8f91ca457237873952f966be4272e..7324a9f0d4b7f7d9370d428216952ba26cf82dfc 100644
 --- a/lib/utilsBundle.js
@@ -171,6 +184,15 @@ diff --git a/lib/server/browserContext.js b/lib/server/browserContext.js
 diff --git a/lib/server/chromium/crPage.js b/lib/server/chromium/crPage.js
 --- a/lib/server/chromium/crPage.js
 +++ b/lib/server/chromium/crPage.js
+@@ -62,7 +62,7 @@ class CRPage {
+     this._targetId = targetId;
+     this._opener = opener;
+     const dragManager = new import_crDragDrop.DragManager(this);
+-    this.rawKeyboard = new import_crInput.RawKeyboardImpl(client, browserContext._browser._platform() === "mac", dragManager);
++    this.rawKeyboard = new import_crInput.RawKeyboardImpl(client, process.platform === "darwin", dragManager); // AliasMode: this computer's shortcuts, not the ones of the system that the profile shows.
+     this.rawMouse = new import_crInput.RawMouseImpl(this, client, dragManager);
+     this.rawTouchscreen = new import_crInput.RawTouchscreenImpl(client);
+     this._pdf = new import_crPdf.CRPDF(client);
 @@ -107,8 +107,12 @@ class CRPage {
    _sessionForFrame(frame) {
      while (!this._sessions.has(frame._id)) {

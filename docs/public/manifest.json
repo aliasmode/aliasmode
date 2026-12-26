@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "productVersion": "0.1.0-beta.81",
+  "productVersion": "0.1.0-beta.82",
   "openapi": {
     "path": "local-api.openapi.json",
-    "sha256": "b8d5aac09d0b4b3b590a0254d8e6ccf8025e10f3142bd9de939a74a6018d60d8"
+    "sha256": "96df2bcc9090ab96660e8fe18993ecd06df910afc19aa5752fa0ef4bba2affd8"
   },
   "mcpCatalogs": {
     "current-source": {
       "path": "mcp-tools/current-source.json",
-      "sha256": "b9de1a745e3f0d308a08734b10f5bafa1c042fab00f0dcbb75044a74f47aaff6"
+      "sha256": "641a73380ed10775c209dfb777ee7211112b3c67b2af16495a624190ba90fbac"
     },
     "0.1.0-beta.42": {
       "path": "mcp-tools/0.1.0-beta.42.json",
@@ -153,6 +153,10 @@
     "0.1.0-beta.81": {
       "path": "mcp-tools/0.1.0-beta.81.json",
       "sha256": "b2b25dcef26eac740e0daa516ee5c34284e8756f4f3b96b0d703cf6dbc6195d9"
+    },
+    "0.1.0-beta.82": {
+      "path": "mcp-tools/0.1.0-beta.82.json",
+      "sha256": "ad2443822e5b197cafaaca9aedf5757cbdebc0cb6cd4d594f05eaede0901ba35"
     }
   },
   "releasedVersions": [
@@ -191,6 +195,7 @@
     "0.1.0-beta.78",
     "0.1.0-beta.79",
     "0.1.0-beta.80",
-    "0.1.0-beta.81"
+    "0.1.0-beta.81",
+    "0.1.0-beta.82"
   ]
 }

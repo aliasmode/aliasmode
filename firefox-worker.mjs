@@ -89,6 +89,7 @@ async function readConfig() {
     bytes += chunk.length;
     if (bytes > MAX_BYTES) throw typed("invalid_request");
     chunks.push(chunk);
+    if (chunk.includes(10)) break;
   }
   let input;
   try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw typed("invalid_request"); }
@@ -178,13 +179,18 @@ const NETWORK_DETAIL_OFF = { "juggler.networkDetail": false };
 
 export function firefoxLaunchOptions(input) {
   // A stored graphics identity must show on every computer, also where the browser would turn WebGL off.
-  const graphics = input.config?.["webGl:vendor"] ? { "webgl.force-enabled": true } : {};
+  const everywhere = {
+    ...NETWORK_DETAIL_OFF,
+    ...(input.config?.["webGl:vendor"] ? { "webgl.force-enabled": true } : {}),
+    // A Windows server has its animations off, so every profile there told pages that it wants less motion.
+    "ui.prefersReducedMotion": 0,
+  };
   return {
     executablePath: input.executablePath,
     viewport: null,
-    // Pages see the computer's colour scheme, motion, contrast and forced colours, as in stock
-    // Firefox. Playwright otherwise emulates light, no-preference and none in every page; null
-    // ("no-override") leaves them to the system, as upstream Camoufox's STOCK_MEDIA_DEFAULTS do.
+    // Pages see the computer's colour scheme, contrast and forced colours, as in stock Firefox.
+    // Playwright otherwise emulates light, no-preference and none in every page; null ("no-override")
+    // leaves them to the system, as upstream Camoufox's STOCK_MEDIA_DEFAULTS do.
     colorScheme: null,
     reducedMotion: null,
     forcedColors: null,
@@ -194,7 +200,6 @@ export function firefoxLaunchOptions(input) {
       firefoxUserPrefs: {
         "media.peerconnection.ice.proxy_only": true,
         "media.peerconnection.ice.default_address_only": true,
-        "media.peerconnection.ice.no_host": true,
         // A plain http:// page made Firefox ask this computer's DNS for the site's HTTPS record before
         // the page's proxy was known (HTTPS-First's background check). Behind a proxy Firefox uses no
         // such record, so it asks for none.
@@ -202,12 +207,11 @@ export function firefoxLaunchOptions(input) {
         // When the proxy fails, Firefox's own update, Widevine and OpenH264 requests fail too, instead
         // of going around it. Only Firefox's own requests can go around a proxy; a page's never do.
         "network.proxy.failover_direct": false,
-        ...NETWORK_DETAIL_OFF,
-        ...graphics,
+        ...everywhere,
       },
     } : {
       // No proxy: keep WebRTC on the default route so a system VPN's IP is used, not the real NIC.
-      firefoxUserPrefs: { "media.peerconnection.ice.default_address_only": true, ...NETWORK_DETAIL_OFF, ...graphics },
+      firefoxUserPrefs: { "media.peerconnection.ice.default_address_only": true, ...everywhere },
     }),
     ...(input.headless === undefined ? {} : { headless: input.headless }),
     ...(input.args ? { args: input.args } : {}),
@@ -316,7 +320,7 @@ export async function waitForProfileUnlocked(directory, { platform = process.pla
   }
 }
 
-async function launchOwner(input) {
+async function launchOwner(input, driver) {
   if (await sha256File(input.executablePath) !== input.executableSha256) throw typed("operation_failed");
   camouEnvironment(input.config, input.prefs);
   // Firefox reads its font settings through fontconfig, from this file in every process.
@@ -324,7 +328,7 @@ async function launchOwner(input) {
   if (input.timezone) process.env.TZ = input.timezone;
   process.env.ALIASMODE_FIREFOX_SESSION_GENERATION = input.sessionGeneration ?? input.owner.generation;
   let runtime;
-  try { runtime = await import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href); } catch { throw typed("runtime_unavailable"); }
+  try { runtime = await driver; } catch { throw typed("runtime_unavailable"); }
   if (!runtime.firefox) throw typed("runtime_unavailable");
   await waitForProfileUnlocked(input.userDataDir);
   try {
@@ -335,10 +339,26 @@ async function launchOwner(input) {
   }
 }
 
+/** A spare worker can wait for hours. It ends with the app, also when another process holds a copy of its input pipe. */
+function endWithApp() {
+  const app = process.ppid;
+  const timer = setInterval(() => {
+    try {
+      if (process.ppid === app) { process.kill(app, 0); return; }
+    } catch (error) { if (error?.code !== "ESRCH") return; }
+    process.exit(0);
+  }, 5_000);
+  return () => clearInterval(timer);
+}
+
 async function run() {
-  const input = await readConfig();
+  // Load the driver before the request is here: this is most of the time that a worker needs.
+  const driver = import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href);
+  driver.catch(() => {});
+  const requested = endWithApp();
+  const input = await readConfig().finally(requested);
   if (!process.argv.includes(`--aliasmode-firefox-owner=${input.owner.generation}`)) throw typed("invalid_request");
-  const context = await launchOwner(input);
+  const context = await launchOwner(input, driver);
   const browser = context.browser?.();
   let browserPid;
   try { browserPid = await browserPidOf(context, input); }

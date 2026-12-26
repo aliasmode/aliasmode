@@ -440,14 +440,13 @@ fn read_windows_proxy() -> WindowsProxy {
         return WindowsProxy::Missing;
     }
     let settings = parse_windows_proxy_settings(&String::from_utf8_lossy(&output.stdout));
-    if settings.pac {
-        return WindowsProxy::Pac;
-    }
-    if !settings.enabled {
-        return WindowsProxy::Missing;
-    }
-    let Some(raw) = settings.proxy else {
-        return WindowsProxy::Missing;
+    // A fixed proxy that is switched on is used also when a PAC address is set beside it.
+    let Some(raw) = settings.proxy.filter(|_| settings.enabled) else {
+        return if settings.pac {
+            WindowsProxy::Pac
+        } else {
+            WindowsProxy::Missing
+        };
     };
     match normalize_proxy_address(&raw) {
         Some((host, port, auth)) => WindowsProxy::Found(SystemProxy {
