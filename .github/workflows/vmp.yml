@@ -1,0 +1,19 @@
+name: Widevine licence answer per engine
+on: { push: { branches: [tmp/os-sounds] } }
+permissions: { contents: read }
+env: { GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+jobs:
+  vmp:
+    strategy: { fail-fast: false, matrix: { include: [ { name: chrome, tag: "", zip: "" }, { name: "159.0.8154.34", tag: v159.0.8154.34-aliasmode.1, zip: aliasmode-chromium-159.0.8154.34-windows-x64.zip }, { name: "159.0.8154.113", tag: v159.0.8154.113-aliasmode.1, zip: aliasmode-chromium-159.0.8154.113-windows-x64.zip }, { name: "160 build 38", tag: gates-candidate-chromium-160-38, zip: aliasmode-chromium-160.0.8195.83-windows-x64.zip } ] } }
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ matrix.tag }}", ZIP: "${{ matrix.zip }}" }
+        run: |
+          set +e; T=$(cygpath -u "$RUNNER_TEMP")
+          if [ -n "$TAG" ]; then gh release download "$TAG" -R aliasmode/aliasmode-chromium -p "$ZIP" -O "$T/o.zip"; 7z x -y -o"$(cygpath -w "$T/ours")" "$(cygpath -w "$T/o.zip")" > /dev/null; icacls "$(cygpath -w "$T/ours")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; X=$(find "$T/ours" -name chrome.exe | head -1); F="--fingerprint=42 --fingerprint-platform=windows"; else X="C:/Program Files/Google/Chrome/Application/chrome.exe"; F=""; fi
+          node scripts/vmp/vmp.mjs "${{ matrix.name }}" "$X" $F; true
