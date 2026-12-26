@@ -372,7 +372,9 @@ async function gateA(E) {
     if (!o || !s || !Object.keys(o.results).length || !Object.keys(s.results).length) {
       blockers.push({ run: label, kind: "lab", id: "(no result)", detail: "the lab produced no result or ran no probes", switchHint: "none" }); continue;
     }
-    const noise = new Set(s2 ? differing(s, s2) : []);
+    // A stock browser that updated itself between its two runs would hide real differences as noise.
+    if (s2 && s2.ua !== s.ua) log(`A: ${stockLabel} changed between its two runs (${s.ua} and ${s2.ua}): no line counts as noise`);
+    const noise = new Set(s2 && s2.ua === s.ua ? differing(s, s2) : []);
     let unexplained = 0;
     for (const id of differing(s, o).filter((id) => !noise.has(id))) {
       const e = expected[id], sv = s.results[id]?.value, ov = o.results[id]?.value;
