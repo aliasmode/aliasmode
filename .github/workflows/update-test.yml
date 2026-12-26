@@ -1,0 +1,42 @@
+name: Update test (temporary)
+on:
+  push:
+    branches: [test/beta83-update]
+permissions: { contents: read }
+concurrency: { group: update-test, cancel-in-progress: true }
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-15, macos-15-intel], engine: [chromium, firefox] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: actions/checkout@v4
+        with: { path: old, ref: v0.1.0-beta.82 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: (cd old && bun install --frozen-lockfile) && (cd new && bun install --frozen-lockfile)
+      - name: Serve the font packs of the next release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+      - name: Screen of 1920x1080
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; $true
+      - name: Update from beta.82 to the next app
+        env: { ENGINES: "${{ matrix.engine }}", BACK: "1", LIMIT: "2700", ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733" }
+        run: |
+          set +e; mkdir -p result; cd new/tmp-update; bun upgrade.ts ../../old .. ../../result/result.json 2>&1 | tee ../../result/log.txt; echo "exit ${PIPESTATUS[0]}" >> ../../result/log.txt; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "update-${{ matrix.os }}-${{ matrix.engine }}", path: result }
