@@ -1,0 +1,19 @@
+name: Clock of the graphics card in WebGL (test only)
+on: { push: { branches: [tmp/gl-time] } }
+permissions: { contents: read }
+env: { GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", PROBE: ./gltime.js, ONCE: "1", SANDBOX: "1" }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { include: [ { runner: windows-2025, cft: win64/chrome-win64 }, { runner: macos-26, cft: mac-arm64/chrome-mac-arm64 }, { runner: macos-15, cft: mac-arm64/chrome-mac-arm64 } ] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; curl -fsSL --retry 4 -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/${{ matrix.cft }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y -o"$(cygpath -w "$T/c")" "$(cygpath -w "$T/c.zip")" > /dev/null; icacls "$(cygpath -w "$T/c")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T //Q | tail -1; C=$(find "$T/c" -name chrome.exe | head -1)
+          else ditto -x -k "$T/c.zip" "$T/c"; C=$(find "$T/c" -path '*/Contents/MacOS/Google Chrome for Testing' | head -1); fi; echo "$C"; uptime 2>/dev/null
+          for i in 1 2; do node scripts/osp/p.mjs "$C" --use-mock-keychain --disable-field-trial-config --ignore-gpu-blocklist; done; true
