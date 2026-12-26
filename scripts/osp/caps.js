@@ -1,0 +1,34 @@
+(async () => {
+  const o = {}, t = async (k, f) => { try { const v = await Promise.race([f(), new Promise(r => setTimeout(() => r("no answer"), 8000))]); o[k] = v === undefined ? "undefined" : v; } catch (e) { o[k] = `${e && e.name}: ${e && e.message}`; } };
+  const P = window.PublicKeyCredential, n = navigator, Q = window.PaymentRequest;
+  await t("uvpaa", () => P.isUserVerifyingPlatformAuthenticatorAvailable());
+  await t("conditional", () => P.isConditionalMediationAvailable());
+  await t("caps", () => P.getClientCapabilities());
+  await t("statics", () => Object.getOwnPropertyNames(P).sort().join());
+  await t("bluetooth", () => n.bluetooth ? n.bluetooth.getAvailability() : "absent");
+  await t("bluetoothMembers", () => n.bluetooth ? Object.getOwnPropertyNames(Object.getPrototypeOf(n.bluetooth)).join() : "absent");
+  await t("spc", () => Q.securePaymentConfirmationAvailability ? Q.securePaymentConfirmationAvailability() : "absent");
+  await t("spcCaps", () => Q.getSecurePaymentConfirmationCapabilities ? Q.getSecurePaymentConfirmationCapabilities() : "absent");
+  const total = { total: { label: "t", amount: { currency: "USD", value: "1.00" } } };
+  const spc = { supportedMethods: "secure-payment-confirmation", data: { credentialIds: [new Uint8Array([1])], challenge: new Uint8Array([1]), instrument: { displayName: "x", icon: "https://x.test/i.png" }, payeeOrigin: "https://x.test", rpId: "x.test", timeout: 1000 } };
+  await t("spcPay", () => new Q([spc], total).canMakePayment());
+  for (const [k, m] of [["google", "https://google.com/pay"], ["apple", "https://apple.com/apple-pay"], ["unknown", "https://example.invalid/pay"]]) await t("pay-" + k, () => new Q([{ supportedMethods: m, data: {} }], total).canMakePayment());
+  for (const k of ["hid", "usb", "serial"]) await t(k, async () => { const l = await (n[k].getDevices || n[k].getPorts).call(n[k]); return l.length; });
+  await t("share", () => [typeof n.share, typeof n.canShare, n.canShare && [{ title: "x" }, { url: "https://x.test" }, { files: [new File(["x"], "x.txt", { type: "text/plain" })] }, { files: [new File(["x"], "x.zip", { type: "application/zip" })] }].map(d => n.canShare(d))]);
+  await t("related", async () => (await n.getInstalledRelatedApps()).length);
+  await t("credentials", () => [typeof window.PasswordCredential, typeof window.FederatedCredential, typeof window.OTPCredential, typeof window.IdentityCredential, typeof window.DigitalCredential].join());
+  await t("digital", () => window.DigitalCredential && DigitalCredential.userAgentAllowsProtocol ? ["openid4vp", "openid4vp-v1-unsigned", "org-iso-mdoc", "openid4vci-v1"].map(p => DigitalCredential.userAgentAllowsProtocol(p)) : "absent");
+  await t("wake", async () => { const l = await n.wakeLock.request("screen"); const r = l.type; await l.release(); return r; });
+  await t("idle", () => typeof window.IdleDetector);
+  await t("pip", () => [document.pictureInPictureEnabled, typeof window.documentPictureInPicture, typeof HTMLVideoElement.prototype.requestPictureInPicture]);
+  await t("remote", () => typeof HTMLMediaElement.prototype.remote + "," + ("remote" in HTMLMediaElement.prototype));
+  await t("presentation", () => n.presentation ? "yes" : "no");
+  await t("cast", () => new PresentationRequest(["cast:CC1AD845"]).getAvailability().then(a => a.value));
+  await t("windows", () => ["getScreenDetails", "queryLocalFonts", "showOpenFilePicker", "getDigitalGoodsService", "EyeDropper", "launchQueue", "BarcodeDetector", "FaceDetector", "TextDetector", "ShapeDetector"].filter(k => k in window).join());
+  await t("barcode", () => window.BarcodeDetector ? BarcodeDetector.getSupportedFormats() : "absent");
+  await t("goods", () => window.getDigitalGoodsService ? getDigitalGoodsService("https://play.google.com/billing").then(() => "yes") : "absent");
+  await t("handwriting", () => n.queryHandwritingRecognizer ? n.queryHandwritingRecognizer({ languages: ["en"] }).then(r => r && Object.keys(r)) : "absent");
+  await t("keyboard", async () => (await n.keyboard.getLayoutMap()).size);
+  await t("virtualKeyboard", () => [typeof n.virtualKeyboard, typeof n.devicePosture, typeof n.ink, typeof n.windowControlsOverlay, typeof n.managed, typeof n.login, typeof n.protectedAudience, typeof n.subApps].join());
+  return o;
+})()
