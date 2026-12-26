@@ -1,0 +1,38 @@
+name: Real voices of a computer (test only)
+on:
+  push: { branches: [tmp/say] }
+permissions: { contents: read }
+jobs:
+  say:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: win25, runner: windows-latest, own: windows, zip: aliasmode-163.0b7-beta.43-win.x86_64.zip }
+          - { name: mac15x, runner: macos-15-intel, own: macos, zip: aliasmode-163.0b7-beta.43-mac.x86_64.zip }
+          - { name: mac26, runner: macos-26, own: macos, zip: aliasmode-163.0b7-beta.43-mac.arm64.zip }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - run: bun install --frozen-lockfile
+      - name: A sound device
+        if: runner.os == 'Windows'
+        uses: LABSN/sound-ci-helpers@v1
+      - shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; V=163.0b7; B=https://ftp.mozilla.org/pub/firefox/releases/$V; mkdir -p "$T/stock" "$T/ours" "$T/out"
+          gh release download gates-candidate-firefox-163-5 -R aliasmode/aliasmode-firefox -p "${{ matrix.zip }}" -D "$T/dl" || exit 1
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y "-o$(cygpath -w "$T/ours")" "$(cygpath -w "$T/dl/${{ matrix.zip }}")" > /dev/null; ours=$(find "$T/ours" -name aliasmode.exe | head -1)
+            curl -fsSL --retry 4 -o "$T/ff.exe" "$B/win64/en-US/Firefox%20Setup%20$V.exe"; 7z x "$T/ff.exe" "-o$T/stock" -y > /dev/null; rm -f "$T/stock/core/updater.exe"; stock=$T/stock/core/firefox.exe
+          else ditto -x -k "$T/dl/${{ matrix.zip }}" "$T/ours"; ours=$(find "$T/ours" -path '*Contents/MacOS/aliasmode' | head -1)
+            curl -fsSL --retry 4 -o "$T/ff.dmg" "$B/mac/en-US/Firefox%20$V.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1; cp -R "$T/ffmnt/Firefox.app" "$T/stock/"; stock=$T/stock/Firefox.app/Contents/MacOS/firefox; fi
+          ls -la "$ours" "$stock"
+          for who in stock ${{ matrix.own }} stock ${{ matrix.own }}; do n=$((n+1)); f=$ours; [ $who = stock ] && f=$stock
+            LATE=120000 PROBES=say bun scripts/fflook/fflook.ts "$T/out/$n-$who.json" "$f" $who > "$T/out/$n-$who.log" 2>&1; tail -n 1 "$T/out/$n-$who.log" | cut -c1-200; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "say-${{ matrix.name }}", path: "${{ runner.temp }}/out", retention-days: 7 }
