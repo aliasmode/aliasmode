@@ -77,6 +77,21 @@ test("provider parser handles quoted multiline CSV and Base64 cookies", async ()
   expect(repeated.profiles[0]!.id).toBe(profile.id);
 });
 
+test("an Incogniton export keeps its proxy, notes and operating system", async () => {
+  const csv = [
+    "profile_name;profile_group;profile_notes;simulated_operating_system;Proxy_connection_type;Proxy_proxy_url;Proxy_proxy_username;Proxy_proxy_password",
+    "Shop one;Shops;first note;macOS;SOCKS5;5.6.7.8:9000;px-user;px-pass",
+  ].join("\n");
+  const profile = (await parseImportFile("export.csv", bytes(csv))).profiles[0]!;
+  expect(profile).toMatchObject({
+    name: "Shop one",
+    group: "Shops",
+    notes: "first note",
+    platformOs: "macos",
+    proxy: { type: "socks5", host: "5.6.7.8", port: "9000", user: "px-user", pass: "px-pass" },
+  });
+});
+
 test("provider parser reads Dolphin Anty and HideMyAcc spreadsheet columns", async () => {
   const workbook = await writeXlsx(
     ["Profile ID", "Profile Name", "Folder Name", "Proxy", "User Agent", "Screen", "Cookies", "Operating System", "Tags"],

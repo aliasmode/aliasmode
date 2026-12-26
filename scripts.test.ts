@@ -946,11 +946,16 @@ test("agent control supports concurrent runs and reports missing script support"
   const script = await h.library.save(input);
   const session = new AgentControlSession({ scripts: { library: h.library, runner: h.supervisor } } as any);
   const run = (profileIds: string[]) => session.enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.run", params: { scriptId: script.id, profileIds } }));
-  expect((await run(["a"])).ok).toBe(true);
+  const first = await run(["a"]);
+  expect(first.ok).toBe(true);
   expect((await run(["b"])).ok).toBe(true);
   await until(() => gates.has("a") && gates.has("b"));
   expect(h.supervisor.activeRuns()).toHaveLength(2);
+  const { id } = (first.result as any).run;
+  const stopped = session.enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.stop", params: { runId: id } }));
   gates.get("a")!();
+  expect(await stopped).toMatchObject({ ok: true, result: { run: { id, status: "finished" } } });
+  expect(h.supervisor.activeRuns().map((item) => item.profiles[0]!.id)).toEqual(["b"]);
   gates.get("b")!();
   await h.supervisor.settled();
   const bare = await new AgentControlSession({} as any).enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.list" }));

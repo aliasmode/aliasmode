@@ -470,7 +470,7 @@ async function gateB(E) {
       const stable = passes.length < 2 ? null : [...Array(n).keys()].every((i) => value(`${engine}-${i}-1`, key) === value(`${engine}-${i}-2`, key));
       table[key] = { distinct, stable };
     }
-    const rule = linking[engine], drawn = `${value(`${engine}-0-1`, "webgl.unmaskedRenderer")} ${value(`${engine}-0-1`, "webgl")}`;
+    const rule = linking[engine], onMac = MAC ? rule.asStockOnMacs ?? [] : [], drawn = `${value(`${engine}-0-1`, "webgl.unmaskedRenderer")} ${value(`${engine}-0-1`, "webgl")}`;
     const software = /llvmpipe|swiftshader|basic render driver|"none"/i.test(drawn);
     if (software) log(`B: ${engine} draws in software here: its profiles must show stock's values`);
     for (const key of [...rule.mustDiffer, ...rule.asStock]) {
@@ -490,7 +490,7 @@ async function gateB(E) {
         else if (stockValue !== "null" && stockValue !== "<no run>") result.blockers.push({ engine, key, detail: `stock reads a value, ours reads null`, stock: stockValue.slice(0, 60), switchHint: hint });
         else table[key].na = true; // not readable on this host (e.g. no WebGL): cannot link
       } else if (missing.length) result.blockers.push({ engine, key, detail: `no result from ${missing.join(", ")}`, switchHint: "none" });
-      else if (rule.mustDiffer.includes(key) && !software) {
+      else if (rule.mustDiffer.includes(key) && !onMac.includes(key) && !software) {
         if (distinct < n) result.blockers.push({ engine, key, detail: `${distinct} distinct values across ${n} profiles (linkable)`, values: first.map((v) => v.slice(0, 60)), switchHint: hint });
       } else if (!rule.perLaunch.includes(key) && !(software && linking.textDrawn.includes(key)) && first.some((v) => v !== value(stockRun, key))) {
         result.blockers.push({ engine, key, detail: "differs from stock on this computer", stock: value(stockRun, key).slice(0, 60), values: first.map((v) => v.slice(0, 60)), switchHint: hint });

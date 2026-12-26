@@ -42,7 +42,7 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
+  CHROMIUM_HOST_GPU_ARG, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
   platformFromUA, proxyServerFlag, WINDOWS_FONT_PACK_RELEASE,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
@@ -91,19 +91,17 @@ import {
 
 // Chromium ignores inline user:pass@ on --proxy-server. Rather than an MV3 extension answering
 // onAuthRequired (whose service worker can't answer reliably during a page-load burst), the browser
-// uses a loopback HTTP relay for authenticated HTTP and every SOCKS5 proxy. The relay injects HTTP
-// auth or performs SOCKS5 itself, so behavior does not depend on the packaged kernel's native SOCKS
-// patch level and proxy credentials never appear in the browser command line.
+// uses a loopback HTTP relay for every HTTP and SOCKS5 proxy. The relay injects HTTP auth or performs
+// SOCKS5 itself, so behavior does not depend on the packaged kernel's native SOCKS patch level and
+// proxy credentials never appear in the browser command line. It also reaches the proxy through this
+// computer's proxy software when a direct connection fails, as the proxy check does.
 /** Proxied profiles keep WebRTC on the proxy; direct ones stay on the default route (a system VPN). */
 function webRtcPolicy(profile: Profile): string {
   return profile.proxy ? "disable_non_proxied_udp" : "default_public_interface_only";
 }
 
 function needsProxyRelay(profile: Profile): boolean {
-  return !!profile.proxy && (
-    profile.proxy.type === "socks5"
-    || (profile.proxy.type === "http" && !!profile.proxy.user)
-  );
+  return profile.proxy?.type === "socks5" || profile.proxy?.type === "http";
 }
 
 const SEARCH_PROVIDER_BOOTSTRAP_REVISION = 2;
@@ -1681,11 +1679,12 @@ export class Launcher {
       // "none" or with the processor path on, Chrome downloads the model.
       args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
         + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
-      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
-      // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
-      // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
-      // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
-      if (softwareHost) features.push("AllowSwiftShaderFallback");
+      // A site can ask whether its own Windows app is installed, and every profile of the computer gave the same answer.
+      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend", "FilterInstalledAppsWinMatching"];
+      // Stock Chrome without a working card no longer falls back to SwiftShader for pages: it has no WebGL
+      // on Linux and in a Mac's virtual machine, and Microsoft's Basic Render Driver on Windows. The engine
+      // keeps that fallback for a claimed card, so a profile that shows the computer's own card turns it off.
+      if (args.includes(CHROMIUM_HOST_GPU_ARG)) features.push("AllowSwiftShaderFallback");
       // A Mac's scroll bars lie over the page and take no room; those of Windows and Linux are 15 px wide.
       if (this.hostPlatform === "darwin" && system !== "macos") features.push("OverlayScrollbar");
       for (const arg of forwardedArgs) if (arg.startsWith(disableFeatures)) features.push(arg.slice(disableFeatures.length));
@@ -2467,7 +2466,11 @@ export class Launcher {
           spawnVerifiedBinary.path,
           args,
           profile.chromiumRuntime
-            ? { ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}) }
+            ? {
+              ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}),
+              // Fontconfig prefers fonts by the language of the computer, here the profile's (as firefox-worker.mjs does).
+              ...(this.hostPlatform === "linux" ? { FC_LANG: profile.locale || "en-US" } : {}),
+            }
             : undefined,
         );
       } catch {
@@ -3670,6 +3673,8 @@ export class Launcher {
     if (!needsProxyRelay(profile)) return false;
     if (this.relays.has(profile.id)) return false;
     if (!launch.relayPort) {
+      // Older managers gave an HTTP proxy without a login to the browser itself.
+      if (profile.proxy!.type === "http" && !profile.proxy!.user) return false;
       throw new Error(`proxied survivor ${profile.id} predates the required relay; close it and reopen with the current manager`);
     }
     let relay: ProxyRelay;

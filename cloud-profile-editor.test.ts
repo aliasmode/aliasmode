@@ -561,7 +561,14 @@ test("a new identity keeps a Cloud profile's schema version: identity only on V5
       getProfile: async () => ({ ...response(7), payload: stored }),
       updateProfile: async (_id: string, request: any) => { updates.push(request); },
     } as any, readOnlyStore());
-    const saved = await editor.newIdentity("cloud1", (profile) => ({ ...profile, fingerprintSeed: 98765, identity }), async (next) => { prepared.push(next); });
+    let judged: any;
+    const saved = await editor.newIdentity("cloud1", (profile, stored) => {
+      const next = { ...profile, fingerprintSeed: 98765, identity } as any;
+      judged = stored(next);
+      return next;
+    }, async (next) => { prepared.push(next); });
+    // The machine is picked for the identity that is saved, not for the one this app would like.
+    expect(judged.identity).toEqual(savedIdentity);
     expect(updates[0].payload.schemaVersion).toBe(savedVersion);
     expect(updates[0].payload.profile.identity).toEqual(savedIdentity);
     // This computer stores the same profile as Cloud.

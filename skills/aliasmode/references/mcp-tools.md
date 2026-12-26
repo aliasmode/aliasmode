@@ -30,10 +30,10 @@
 | `aliasmode_scripts_list` | List Script Library metadata (`id`, `name`, `language`, `description`) | No inputs. Does not return source code. |
 | `aliasmode_scripts_get` | Read script metadata, `revision`, and full source | Required `scriptId`. Always read before updating. |
 | `aliasmode_scripts_save` | Create or update a Script Library script | Omit `scriptId` to create; pass `scriptId` + `expectedRevision` to update safely. Fields: `name`, `description`, `language` (`javascript` \| `python`), `source`. |
-| `aliasmode_scripts_run` | Start a script across profiles (opens/closes each browser) | Required `scriptId`, `profileIds` (`string[]`). Optional `inputs`, `headless`, `useCredentials` (default `false`; masked as `***` in logs). Only one run can be active at a time. |
-| `aliasmode_scripts_status` | Get current or last script run (`running`, `stopping`, `finished`) | No inputs. Returns `null` if no run exists. |
+| `aliasmode_scripts_run` | Start a script across profiles (opens/closes each browser) | Required `scriptId`, `profileIds` (`string[]`). Optional `inputs`, `headless`, `useCredentials` (default `false`; masked as `***` in logs). A run works on up to 10 profiles at the same time, and several runs can be active at once. |
+| `aliasmode_scripts_status` | Get the script runs (`running`, `stopping`, `finished`) | No inputs. `run` is the one started last (`null` if none exists); `runs` lists every active run and the recent finished ones. |
 | `aliasmode_scripts_log` | Read script run stdout/stderr incrementally | Required `runId`. Optional `offset` (default `0`); pass previous `nextOffset` on subsequent calls. |
-| `aliasmode_scripts_stop` | Stop the active script run and close its browsers | No inputs. |
+| `aliasmode_scripts_stop` | Stop a script run and close its browsers | Optional `runId` (0.1.0-beta.83 or newer). Without it, every active run stops. |
 | `aliasmode_scripts_on_open` | Set or clear a profile's run-on-open script | Required `profileId`. Pass `scriptId` to set, omit `scriptId` to clear. |
 | `aliasmode_schedules_list` | List schedules, recent schedule runs, and run-on-open mappings | No inputs. |
 | `aliasmode_schedules_save` | Create or update a schedule (runs only while AliasMode is open) | Optional `scheduleId` (omit to create). Fields: `name`, `scriptId`, `profileIds`, `everyHours` (`> 0`) **or** `dailyAt` (`HH:MM` 24h local time), `inputs`, `headless`, `useCredentials`, `enabled`. |

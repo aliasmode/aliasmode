@@ -11,7 +11,7 @@ import { isIP } from "node:net";
 import { availableParallelism } from "node:os";
 import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, ProfileEngine } from "./types.ts";
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
-import { deterministicSeed, launchWindow, platformFromUA, seedFraction } from "./fingerprint.ts";
+import { deterministicSeed, hostOsRelease, launchWindow, platformFromUA, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { isSoftwareRenderer } from "./software-host.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
@@ -425,16 +425,20 @@ export function firefoxLaunchConfig(
   if (Number(config["navigator.hardwareConcurrency"]) > hostCores) config["navigator.hardwareConcurrency"] = hostCores;
   // With the stock list every profile of one OS shows the same fonts.
   if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir);
-  // A persona of this computer's OS gets this computer's own voices, as stock Firefox shows them (a
-  // list of our own is a tell: sites read the Camoufox voice list alone). Another OS's persona gets a
-  // list measured on that OS: a speech-dispatcher grid for Linux, the voice lists for Windows and macOS.
-  if (os !== hostOs && config.voices === undefined && config["voices:speechd"] === undefined) {
-    if (os === "linux") config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
-    else {
-      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"));
+  // The voices of a stock Windows or macOS in the profile's language. Those installed on this computer
+  // would be the same in all its profiles, and Russian in a US profile on a Russian Windows. A listed
+  // voice that this computer has speaks through it. The voices of every Linux are speech-dispatcher's,
+  // so a Linux computer shows its own and another one the grid measured on Ubuntu.
+  if (config.voices === undefined && config["voices:speechd"] === undefined) {
+    if (os !== "linux") {
+      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"), os === hostOs ? hostOsRelease() : undefined);
       config["voices:blockIfNotDefined"] ??= true;
-    }
+    } else if (os !== hostOs) config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
   }
+  // A page reads the rate and the channels of the sound device, so a 96 kHz or a surround set marks all
+  // profiles of its computer. These are the usual ones, as in Chromium; the engine still plays on any device.
+  config["AudioContext:sampleRate"] ??= 48000;
+  config["AudioContext:maxChannelCount"] ??= 2;
   if (!Object.keys(config).some((key) => key.startsWith("mediaDevices:"))) {
     Object.assign(config, firefoxMediaDevices(os, seed("mediaDevices")));
   }
@@ -621,7 +625,8 @@ function firefoxStartupLocale(profile: Profile): string {
  * The engine turns the new tab page off, so a new tab was blank; Firefox's own page (logo and a
  * search box that uses the default search engine) is local, makes no requests and adds nothing
  * a site can see. WebGPU in service workers follows WebGPU, as in stock Firefox. A profile of
- * another OS than this computer's gets that OS's stock fonts and colours (personaOsPrefs).
+ * another OS than this computer's gets that OS's stock fonts and behaviour (personaOsPrefs), and none
+ * shows the settings of the person at this computer (stockSettingPrefs).
  */
 /**
  * Site caches (HTTP and compiled-script caches) stay across closes up to this total per profile
@@ -631,7 +636,10 @@ function firefoxStartupLocale(profile: Profile): string {
  */
 export const SITE_CACHE_CAP_BYTES = 35 * 1024 * 1024;
 
-export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Platform, hostArch?: string): Record<string, JsonValue> {
+export function firefoxStartupPrefs(
+  profile: Profile, hostPlatform?: NodeJS.Platform, hostArch?: string,
+  hostRelease = hostPlatform === process.platform ? hostOsRelease() : undefined,
+): Record<string, JsonValue> {
   const os = firefoxPersonaOs(profile);
   const appleSilicon = hostPlatform === "darwin" && hostArch === "arm64";
   // A profile without a stored card shows this computer's, and so does every macOS one on a Mac.
@@ -656,6 +664,7 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
     ...(host && host !== os ? personaOsPrefs(os, host) : {}),
+    ...(host ? stockSettingPrefs(os, host, hostRelease) : {}),
     // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
     // geolocation:* position near the exit; one without fails like a computer that cannot locate itself.
     "geo.provider.use_corelocation": false,
@@ -769,8 +778,8 @@ const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, s
 };
 
 /**
- * System colours stock Firefox 159 shows pages where the systems differ, as [light, dark] (read on Windows 11,
- * macOS 15 and Linux with GTK's default theme; pref names from widget/nsXPLookAndFeel.cpp). Two are Gecko's own
+ * System colours stock Firefox shows pages where the systems differ or the user chooses them, as [light, dark] (read on
+ * Windows 11, macOS 15 and Linux with GTK's default theme; pref names from widget/nsXPLookAndFeel.cpp). Two are Gecko's own
  * marks: rgba(1, 0, 0, 0) is transparent and rgba(2, 0, 0, 0) is the text's own colour.
  */
 const PERSONA_COLORS: Record<PersonaOs, Record<string, readonly [string, string]>> = {
@@ -802,6 +811,37 @@ const PERSONA_COLORS: Record<PersonaOs, Record<string, readonly [string, string]
   },
 };
 
+/** Windows 10 where it differs from Windows 11. */
+const WINDOWS_10_COLORS: Record<string, readonly [string, string]> = {
+  "ui.highlight": ["#0078d7", "rgba(0, 221, 255, 0.306)"], "ui.selecteditem": ["#0078d7", "#00ddff"], "ui.-moz_menuhover": ["#e0e0e6", "#52525e"],
+};
+
+/**
+ * Settings of the person at this computer that stock Firefox lets every page read, so a site could know all profiles of
+ * the computer by them: found by changing them on Windows and on a Mac. Each profile has the defaults of its system: the
+ * colours (that of selected text follows the accent colour) and, on Windows, the text size (a part of devicePixelRatio) and
+ * the width of scroll bars. On Linux the text size is often the only scale of a large screen, so it stays.
+ *
+ * A picture with a colour profile gets the pixels of a monitor without one. Windows has a file for that monitor, and its
+ * curves round a few values unlike Firefox's own sRGB of the other systems. Firefox on a Mac never uses the monitor's.
+ */
+function stockSettingPrefs(os: PersonaOs, host: PersonaOs, release: number | undefined): Record<string, JsonValue> {
+  const prefs: Record<string, JsonValue> = {};
+  const colors = { ...PERSONA_COLORS[os], ...os === "windows" && release === 10 ? WINDOWS_10_COLORS : {} };
+  for (const [name, [light, dark]] of Object.entries(colors)) {
+    prefs[name] = light;
+    prefs[`${name}.dark`] = dark;
+  }
+  if (host === "windows") {
+    prefs["ui.textScaleFactor"] = 100;
+    prefs["widget.non-native-theme.win.scrollbar.use-system-size"] = false;
+  }
+  if (host === "windows" && os === "windows")
+    prefs["gfx.color_management.display_profile"] = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\spool\\drivers\\color\\sRGB Color Space Profile.icm`;
+  else if (host !== "macos") prefs["gfx.color_management.force_srgb"] = true;
+  return prefs;
+}
+
 /**
  * What stock Firefox does on Windows and other systems do in their own way: the last bit of Math.sin,
  * cos, tan and pow, double-click and middle-click, the context menu when the right button goes up,
@@ -830,13 +870,15 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
     "accessibility.mouse_focuses_formcontrol": mac ? 2 : 1, ...(mac ? { "dom.w3c_touch_events.enabled": 0 } : { "gfx.color_management.hdr": false }),
     "general.autoScroll": os !== "linux", "full-screen-api.transition-duration.enter": fade, "full-screen-api.transition-duration.leave": fade,
     "editor.word_select.delete_space_after_doubleclick_selection": mac, "widget.non-native-theme.use-theme-accent": os !== "windows",
+    // Math.pow is the C library's: 1 computes it as Linux does, 2 as a Mac with an Apple chip. WINDOWS_BEHAVIOR has the one of Windows.
+    ...(os === "windows" ? {} : { "javascript.options.pow_library": mac ? 2 : 1 }),
   };
 }
 
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
  * generic and emoji fonts, the tabs in the title bar, the monospace size and Thai minimum size, overlay scrollbars that take no
- * room in the page, the doubled wheel step (not on macOS), the system colours, what Firefox is built
+ * room in the page, the doubled wheel step (not on macOS), what Firefox is built
  * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
  * come from Firefox's own code (fdlibm), as there.
  */
@@ -860,13 +902,10 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
   // Firefox plays protected video and encodes H.264 on Windows and macOS. On Linux both wait for a setting.
   if (!linux && host === "linux") Object.assign(prefs, { "media.eme.enabled": true, "media.gmp.encoder.enabled": true });
+  if (linux && host !== "linux") prefs["media.eme.enabled"] = false;
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
-  for (const [name, [light, dark]] of Object.entries(PERSONA_COLORS[os])) {
-    prefs[name] = light;
-    prefs[`${name}.dark`] = dark;
-  }
   return { ...prefs, ...builtForPrefs(os), ...os === "windows" ? WINDOWS_BEHAVIOR : host === "windows" ? { "javascript.options.use_fdlibm_for_sin_cos_tan": true } : {} };
 }
 

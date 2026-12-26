@@ -12,6 +12,7 @@ import { basename, dirname, join } from "node:path";
 import { renameWhenUnlocked } from "./browser-install.ts";
 import { sha256File, windowsSystemTool } from "./browser-install.ts";
 import { trackRuntimeDownload } from "./runtime-download.ts";
+import { systemProxyFetch } from "./system-proxy.ts";
 
 export type FontPackOs = "windows" | "macos" | "linux";
 
@@ -28,7 +29,8 @@ export interface FirefoxFontPack {
 // later engine can keep these pins: a pack changes only when its fonts change.
 // Revision 3 holds the font files of a current Windows 11 (25H2) and macOS 15. The macOS pack also has two
 // tables with what a real Mac answers, which both engines read: the names, styles and fallbacks of its fonts.
-// The Windows and the Linux pack hold Firefox's own emoji font, which Firefox for macOS does not come with.
+// The Windows pack now has Firefox's own emoji font, which Firefox for macOS does not come with. The Linux
+// pack had it before and stays at revision 2.
 // TODO-PIN-160: published with the next engine release; name that release's tag here.
 const FONT_PACK_RELEASE = "aliasmode-runtime-159.0-beta.43-r4";
 const FONT_PACK_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FONT_PACK_RELEASE}`;
@@ -43,8 +45,8 @@ export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> =
     sha256: "fb06b1a39db14f09c94ffd04f3fc4dc4173b516e21433ad2cc3aedb8a72680e4",
   },
   linux: {
-    os: "linux", asset: "aliasmode-fonts-linux-3.zip", size: 29853574, files: 144,
-    sha256: "3e09889741999c753db6307be57f49d12f0fe6fe1fb8a2d0520292d1d3c82ce3",
+    os: "linux", asset: "aliasmode-fonts-linux-2.zip", size: 29123241, files: 143,
+    sha256: "09caec637ecba08ad267955db9903b0635d7c799b0c5a9157e274b6b812e1a62",
   },
 };
 
@@ -144,7 +146,7 @@ async function receive(url: string, partial: string, have: number, deps: Firefox
   let timer = setTimeout(() => controller.abort(), stallMs);
   const alive = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), stallMs); };
   try {
-    const response = await (deps.fetch ?? fetch)(url, {
+    const response = await (deps.fetch ?? systemProxyFetch)(url, {
       headers: have > 0 ? { range: `bytes=${have}-` } : {},
       signal: controller.signal,
     });

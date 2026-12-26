@@ -469,6 +469,8 @@ test("MCP host lists and runs library scripts through the runtime", async () => 
   expect(script("aliasmode_scripts_save")?.annotations?.readOnlyHint).toBe(false);
   await client.callTool({ name: "aliasmode_scripts_log", arguments: { runId: "r1", offset: 5 } });
   expect(runtime.calls.at(-1)).toEqual({ method: "scripts.log", params: { runId: "r1", offset: 5 } });
+  await client.callTool({ name: "aliasmode_scripts_stop", arguments: { runId: "r1" } });
+  expect(runtime.calls.at(-1)).toEqual({ method: "scripts.stop", params: { runId: "r1" } });
   for (const name of ["list", "status", "stop"]) {
     await client.callTool({ name: `aliasmode_scripts_${name}`, arguments: {} });
     expect(runtime.calls.at(-1)?.method).toBe(`scripts.${name}`);

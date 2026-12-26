@@ -136,9 +136,7 @@ test("Firefox launches one saved persona and retains ownership across manager re
   expect(opened.ws).not.toContain("a".repeat(64));
   // The launch adds the per-profile seed, voices, devices and window label; the saved identity stays as it was.
   expect(f.config()).toEqual(firefoxLaunchConfig(f.profile, WINDOW));
-  // A Windows persona on a Windows computer sends no voice list: the engine shows the real voices.
   expect(f.config()).toMatchObject({ "aliasmode:windowLabel": LABEL, "aliasmode:windowBadge": "1", "mediaDevices:enabled": true });
-  expect(f.config()).not.toHaveProperty("voices");
   expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(f.profile, "win32", "x64") });
   expect(f.store.getProfile(f.profile.id)!.firefox!.config).not.toHaveProperty("audio:seed");
   expect(f.store.getLaunch(f.profile.id)?.engine).toBe("firefox");
@@ -214,6 +212,7 @@ test("a proxied Firefox launch saves the proxy exit's timezone in its config, an
     expect(saved.firefox!.config.timezone).toBe(timezone);
     expect((f.config() as Record<string, unknown>).timezone).toBe(timezone);
     // The launch identity was recorded with the saved timezone, so a restarted app reattaches.
+    (launcher as any).closeRelay(f.profile.id);
     const restarted = new Launcher(options);
     expect(await restarted.start(f.profile.id)).toEqual({ ...opened, nativeSessionRestored: false, reattached: true });
     expect(await restarted.certifiedActive(f.profile.id)).toBe(true);

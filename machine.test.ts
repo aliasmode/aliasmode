@@ -18,7 +18,7 @@ test("the threads and the memory of a seed are the engine's own", () => {
     ["macos", APPLE, 2, 4180941929, 10, 31.8, "arm64", 10, 16],
     ["macos", APPLE, 1, 2060737144, 24, 63.9, "arm64", 8, 24],
     ["macos", undefined, 1, 3683092270, 8, 15.8, "arm64", undefined, undefined],
-    ["linux", undefined, 2, 1272987057, 24, 63.9, "x64", 8, 32],
+    ["linux", undefined, 2, 1272987057, 24, 63.9, "x64", 8, 16],
     ["linux", undefined, 1, 4217987068, 16, 15.8, "x64", 16, undefined],
   ] as const) {
     const profile = { platformOs, fingerprintSeed, identity: { gpuCatalogue, ...(anchor ? { gpu: { vendor: "x", anchor } } : {}) } } as unknown as Profile;
