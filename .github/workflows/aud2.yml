@@ -1,0 +1,26 @@
+name: sounds of stock Chrome per system
+on: { push: { branches: [tmp/os-sounds] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", ONCE: 1, PROBE: ./aud2.js }
+jobs:
+  sound:
+    strategy: { fail-fast: false, matrix: { include: [ { runner: windows-2025, p: win64 }, { runner: windows-11-arm, p: arm }, { runner: macos-15, p: mac-arm64 }, { runner: macos-26, p: mac-arm64 }, { runner: macos-15-intel, p: mac-x64 }, { runner: ubuntu-24.04, p: linux64 } ] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set +e; T=$(mktemp -d); U="https://storage.googleapis.com/chrome-for-testing-public/$V"; P=${{ matrix.p }}
+          case $P in
+            win64) curl -sSfL --retry 4 -o "$T/c.zip" "$U/win64/chrome-win64.zip"; 7z x -y -o"$(cygpath -w "$T/c")" "$(cygpath -w "$T/c.zip")" > /dev/null; icacls "$(cygpath -w "$T/c")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; S="$T/c/chrome-win64/chrome.exe"; F="" ;;
+            arm) S="C:/Program Files/Google/Chrome/Application/chrome.exe"; F="" ;;
+            mac-*) curl -sSfL --retry 4 -o "$T/c.zip" "$U/$P/chrome-$P.zip"; ditto -x -k "$T/c.zip" "$T/c"; xattr -cr "$T/c"; S=$(find "$T/c" -path '*Contents/MacOS/Google Chrome for Testing' | head -1); F="--use-mock-keychain" ;;
+            linux64) curl -sSfL --retry 4 -o "$T/c.zip" "$U/linux64/chrome-linux64.zip"; unzip -q "$T/c.zip" -d "$T/c"; S="$T/c/chrome-linux64/chrome"; F="--password-store=basic"; (Xvfb :99 -screen 0 1920x1080x24 > /dev/null 2>&1 &); export DISPLAY=:99 ;;
+          esac
+          [ "$P" = arm ] || [ "$P" = win64 ] || export X=1
+          node scripts/osp/p.mjs "$S" $F --disable-field-trial-config > aud2.json; wc -c aud2.json; tail -c 300 aud2.json; true
+      - uses: actions/upload-artifact@v4
+        with: { name: "aud2-${{ matrix.runner }}", path: aud2.json }
