@@ -8,10 +8,10 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - { runner: windows-latest, tag: gates-candidate-chromium-160-32, file: windows-x64, cft: win64/chrome-win64 }
-          - { runner: macos-15, tag: gates-candidate-chromium-160-mac-7, file: macos-arm64, cft: mac-arm64/chrome-mac-arm64 }
+#W          - { runner: windows-latest, tag: gates-candidate-chromium-160-32, file: windows-x64, cft: win64/chrome-win64 }
+#M          - { runner: macos-15, tag: gates-candidate-chromium-160-mac-7, file: macos-arm64, cft: mac-arm64/chrome-mac-arm64 }
           - { runner: windows-11-arm, tag: gates-candidate-chromium-160-32, file: windows-arm64, cft: win64/chrome-win64 }
-          - { runner: macos-15-intel, tag: gates-candidate-chromium-160-mac-8, file: macos-x64, cft: mac-x64/chrome-mac-x64 }
+#X          - { runner: macos-15-intel, tag: gates-candidate-chromium-160-mac-8, file: macos-x64, cft: mac-x64/chrome-mac-x64 }
     runs-on: ${{ matrix.os.runner }}
     timeout-minutes: 40
     env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
@@ -25,7 +25,8 @@ jobs:
         shell: bash
         run: |
           set -e; T=${RUNNER_TEMP//\\//}; mkdir -p "$T/b" "$T/c" "$T/out" "$T/win/fonts" "$T/mac/fonts"
-          if [ "${{ matrix.os.runner }}" = windows-11-arm ]; then S="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; test -f "$S"; echo "S=$S" >> "$GITHUB_ENV"; echo "E=" >> "$GITHUB_ENV"; powershell -Command "(Get-Item '$S').VersionInfo.ProductVersion"; exit 0; fi
+          if [ "${{ matrix.os.runner }}" = windows-11-arm ]; then for S in "/c/Program Files/Google/Chrome/Application/chrome.exe" "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "/c/Program Files/Microsoft/Edge/Application/msedge.exe"; do ls -la "$S" || true; done
+            for S in "/c/Program Files/Google/Chrome/Application/chrome.exe" "/c/Program Files (x86)/Google/Chrome/Application/chrome.exe" "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "/c/Program Files/Microsoft/Edge/Application/msedge.exe"; do if [ -f "$S" ]; then S=$(cygpath -m "$S"); echo "S=$S" >> "$GITHUB_ENV"; echo "E=" >> "$GITHUB_ENV"; echo "uses $S"; exit 0; fi; done; exit 1; fi
           curl -sSfL --retry 4 -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.os.tag }}/aliasmode-chromium-$V-${{ matrix.os.file }}.zip" & a=$!
           curl -sSfL --retry 4 -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/${{ matrix.os.cft }}.zip" & c=$!
           gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs" & d=$!
