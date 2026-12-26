@@ -55,8 +55,10 @@ Restart an active agent harness after `setup` so it loads the `aliasmode` MCP se
 4. **Understand destructive `new_identity` and `delete`.**
    - `aliasmode_profile_delete` moves a closed profile to Trash (recoverable in the UI).
    - `aliasmode_profile_new_identity` (or `POST /api/v2/browser-profile/new-identity`) **permanently wipes** browser data (cookies, logins, history, saved passwords, site data, in-browser add-ons) and assigns a new fingerprint while preserving name, group, proxy, tags, and AliasMode-assigned extensions. There is no undo.
-5. **One active Script Library run at a time.**
-   - `aliasmode_scripts_run` rejects a second run while one is active. Poll `aliasmode_scripts_status` and stream logs incrementally via `aliasmode_scripts_log` using `offset` = previous `nextOffset`.
+5. **Script Library runs can overlap.**
+   - Several runs can be active at once, and each works on up to 10 profiles at the same time. A profile that another run uses waits for its turn.
+   - `aliasmode_scripts_stop` stops one run by its `runId` (0.1.0-beta.83 or newer). Without `runId`, and in older versions, it stops every active run.
+   - Poll `aliasmode_scripts_status` (`runs` lists them all) and stream logs incrementally via `aliasmode_scripts_log` using `offset` = previous `nextOffset`.
 6. **Check `{ code, msg, data }` on Local API calls.**
    - The Local API returns HTTP `200` even on errors; inspect `body.code === 0` rather than HTTP status alone. The one exception is HTTP `401` for a missing or wrong key: while **Require a key** is on (Settings > Developer), send `Authorization: Bearer <key>` with every request.
 7. **Handle credentials and private endpoints safely.**

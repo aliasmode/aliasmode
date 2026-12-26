@@ -60,7 +60,8 @@ export async function startNewIdentity(deps: NewIdentityDeps, profileId: string)
   await waitForHostGpu();
   const profiles = store.listProfiles();
   const seeds = new Set(profiles.map((profile) => profile.fingerprintSeed));
-  const fresh = (profile: Profile) => withOwnMachine(() => freshIdentity(profile, (seed) => seeds.has(seed)), profiles);
+  const fresh = (profile: Profile, stored = (next: Profile) => next) =>
+    withOwnMachine(() => stored(freshIdentity(profile, (seed) => seeds.has(seed))), profiles);
   // This computer goes first, and Cloud last: a refusal here must leave the browser open and Cloud unchanged.
   const refusal = launcher.resetUserDataRefusal(profileId);
   if (refusal) throw new NewIdentityError(refusal, 409);

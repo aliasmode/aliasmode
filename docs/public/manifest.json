@@ -8,7 +8,7 @@
   "mcpCatalogs": {
     "current-source": {
       "path": "mcp-tools/current-source.json",
-      "sha256": "de75435a59ba7939df395b08acecbb08a2f27276d84738a6589406f3b2931db2"
+      "sha256": "641a73380ed10775c209dfb777ee7211112b3c67b2af16495a624190ba90fbac"
     },
     "0.1.0-beta.42": {
       "path": "mcp-tools/0.1.0-beta.42.json",

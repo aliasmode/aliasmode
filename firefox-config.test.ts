@@ -227,6 +227,8 @@ test("a profile of another OS gets that OS's stock fonts and Windows colours; a 
   expect(windowsOnMac).toMatchObject({ "font.name-list.emoji": "Segoe UI Emoji, Twemoji Mozilla", "ui.highlight": "#0078d4", "font.weight-override.Impact": 400 });
   expect(windowsOnMac).not.toHaveProperty(["browser.tabs.inTitlebar"]);
   for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "linux", "x64")]) expect(prefs).not.toHaveProperty(["media.eme.enabled"]);
+  // Firefox on Linux plays no protected video until the user allows it.
+  expect(firefoxStartupPrefs(linux, "win32", "x64")).toMatchObject({ "media.eme.enabled": false });
   const macOnWindows = firefoxStartupPrefs(macos, "win32", "x64");
   // Each of the 29 language groups gets its five lists, so none of this computer's own is left. One that names no font of a
   // stock computer is empty: Firefox draws it in the default font of the OS. No fantasy family has a font on Windows.
@@ -276,13 +278,13 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
     const prefs = firefoxStartupPrefs(persona, platform, "x64");
     return ["layout.css.osx-font-smoothing.enabled", "dom.webnotifications.requireinteraction.enabled", "dom.webgpu.external-texture.enabled",
       "ui.key.contentAccess", "accessibility.mouse_focuses_formcontrol", "dom.w3c_touch_events.enabled", "full-screen-api.transition-duration.enter",
-      "javascript.options.use_fdlibm_for_sin_cos_tan"].map((key) => prefs[key]);
+      "javascript.options.use_fdlibm_for_sin_cos_tan", "javascript.options.pow_library"].map((key) => prefs[key]);
   };
-  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined]);
-  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true]);
-  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true]);
-  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined]);
-  expect(built(apple, "darwin")).toEqual(Array(8).fill(undefined));
+  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined]);
+  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2]);
+  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1]);
+  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1]);
+  expect(built(apple, "darwin")).toEqual(Array(9).fill(undefined));
   expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
   expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
   // Another processor type: 1 Intel, 2 AMD, 3 ARM.
@@ -405,8 +407,8 @@ test("a Firefox profile saved for engine 152 moves to the current engine like a 
   expect(payload.profile.firefox.runtimeVersion).toBe("159.0-beta.43");
   expect(decodePortableProfile(payload).profile.firefox).toEqual(current.firefox);
   // A profile from a newer engine is left for the launcher to refuse.
-  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "160.0-beta.1" } };
-  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("160.0-beta.1");
+  const newer = { ...legacy, firefox: { ...legacy.firefox!, runtimeVersion: "999.0-beta.1" } };
+  expect(completeProfileFingerprint(newer).firefox!.runtimeVersion).toBe("999.0-beta.1");
   expect(completeProfileFingerprint(newer).ua).toBe(ua("152.0"));
 });
 
