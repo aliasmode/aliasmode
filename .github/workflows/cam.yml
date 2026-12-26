@@ -1,0 +1,34 @@
+name: Cameras of a profile
+on: { push: { branches: [tmp/cam] } }
+permissions: { contents: read }
+env: { TAG: gates-candidate-chromium-160-40, ZIP: aliasmode-chromium-160.0.8195.83-windows-x64.zip, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $j = Start-Job { choco install obs-studio -y --no-progress 2>&1 | Select-Object -Last 2 }
+          gh release download $env:TAG -R aliasmode/aliasmode-chromium -p $env:ZIP -O o.zip; 7z x -y -oours o.zip | Select-Object -Last 1; icacls ours /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T | Out-Null
+          pip install pyvirtualcam numpy 2>&1 | Select-Object -Last 1
+          Receive-Job $j -Wait
+          $dll = Get-ChildItem "C:\Program Files\obs-studio" -Recurse -Filter "obs-virtualcam-module64.dll" | Select-Object -First 1
+          "dll: $($dll.FullName)"; if ($dll) { Start-Process regsvr32 -ArgumentList "/i","/s","`"$($dll.FullName)`"" -Wait }
+          exit 0
+      - shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $c = Start-Process python -ArgumentList "scripts/cam/feed.py" -PassThru -NoNewWindow -RedirectStandardOutput feed.log -RedirectStandardError feed.err
+          Start-Sleep 5; Get-Content feed.log, feed.err
+          $x = (Get-ChildItem ours -Recurse -Filter chrome.exe | Select-Object -First 1).FullName; $p = "--fingerprint-platform=windows", "--fingerprint-media-catalogue=2", "--fingerprint-gpu-catalogue=2"
+          node scripts/cam/cam.mjs "stock Chrome" "C:/Program Files/Google/Chrome/Application/chrome.exe"
+          node scripts/cam/cam.mjs "laptop profile" $x --fingerprint=14 @p
+          node scripts/cam/cam.mjs "desktop profile without a camera" $x --fingerprint=1 @p
+          node scripts/cam/cam.mjs "another desktop profile" $x --fingerprint=2 @p
+          node scripts/cam/cam.mjs "macOS profile" $x --fingerprint=1 --fingerprint-platform=macos --fingerprint-media-catalogue=2 --fingerprint-gpu-catalogue=2
+          Stop-Process $c -Force; Get-Content feed.err; exit 0
