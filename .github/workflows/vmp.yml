@@ -4,7 +4,7 @@ permissions: { contents: read }
 env: { GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
 jobs:
   vmp:
-    strategy: { fail-fast: false, matrix: { include: [ { name: "160 no files", way: zero }, { name: "160 only the module", way: cdm }, { name: "160 only the first file", way: exe }, { name: "160 as built", way: "" } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { name: chrome, tag: "", zip: "" }, { name: "159.0.8154.34", tag: v159.0.8154.34-aliasmode.1, zip: aliasmode-chromium-159.0.8154.34-windows-x64.zip }, { name: "160 build 38", tag: gates-candidate-chromium-160-38, zip: aliasmode-chromium-160.0.8195.83-windows-x64.zip } ] } }
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - shell: bash
-        env: { GH_TOKEN: "${{ github.token }}", TAG: gates-candidate-chromium-160-38, ZIP: aliasmode-chromium-160.0.8195.83-windows-x64.zip, WAY: "${{ matrix.way }}" }
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ matrix.tag }}", ZIP: "${{ matrix.zip }}", WAY: "" }
         run: |
           set +e; T=$(cygpath -u "$RUNNER_TEMP")
           if [ -n "$TAG" ]; then gh release download "$TAG" -R aliasmode/aliasmode-chromium -p "$ZIP" -O "$T/o.zip"; 7z x -y -o"$(cygpath -w "$T/ours")" "$(cygpath -w "$T/o.zip")" > /dev/null; icacls "$(cygpath -w "$T/ours")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; X=$(find "$T/ours" -name chrome.exe | head -1); F="--fingerprint=42 --fingerprint-platform=windows"; [ -n "$WAY" ] && node scripts/vmp/cdmpatch.mjs "$(cygpath -m "$(dirname "$X")/chrome.dll")" "$WAY"; else X="C:/Program Files/Google/Chrome/Application/chrome.exe"; F=""; fi
