@@ -1,0 +1,1 @@
+(() => ['webgl', 'webgl2'].map((k) => { const g = document.createElement('canvas').getContext(k); if (!g) return null; const d = g.getExtension('WEBGL_debug_renderer_info'); return g.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : g.RENDERER) + ' | ' + g.getSupportedExtensions().length; }))()

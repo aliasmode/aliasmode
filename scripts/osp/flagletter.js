@@ -1,0 +1,4 @@
+(() => { const x = document.createElement('canvas').getContext('2d'), out = {};
+  for (const sz of [12, 16, 20, 48]) for (const [n, t] of Object.entries({flag: '\u{1F1FA}\u{1F1F8}', letter: '\u{1F1FA}', letterS: '\u{1F1F8}', pairWithSpace: '\u{1F1FA}\u200b\u{1F1F8}', smile: '\u{1F600}', skin: '\u{1F3FB}', keycapbase: '1\ufe0f', keycap: '1\ufe0f\u20e3', tag: '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}', woman: '\u{1F469}', female: '\u2640\ufe0f', zwjbroken: '\u{1F469}\u200d', three: '\u{1F1FA}\u{1F1F8}\u{1F1FA}'})) {
+    x.font = sz + 'px Arial'; const m = x.measureText(t); out[sz + ' ' + n] = [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent].map((v) => Math.round(v * 1000) / 1000).join(','); }
+  return out; })()

@@ -10,6 +10,7 @@ jobs:
         os:
           - { runner: windows-latest, tag: gates-candidate-chromium-160-32, file: windows-x64, cft: win64/chrome-win64 }
           - { runner: macos-15, tag: gates-candidate-chromium-160-mac-7, file: macos-arm64, cft: mac-arm64/chrome-mac-arm64 }
+          - { runner: windows-11-arm, tag: gates-candidate-chromium-160-32, file: windows-arm64, cft: win64/chrome-win64 }
           - { runner: macos-15-intel, tag: gates-candidate-chromium-160-mac-8, file: macos-x64, cft: mac-x64/chrome-mac-x64 }
     runs-on: ${{ matrix.os.runner }}
     timeout-minutes: 40
@@ -24,6 +25,7 @@ jobs:
         shell: bash
         run: |
           set -e; T=${RUNNER_TEMP//\\//}; mkdir -p "$T/b" "$T/c" "$T/out" "$T/win/fonts" "$T/mac/fonts"
+          if [ "${{ matrix.os.runner }}" = windows-11-arm ]; then S="C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; test -f "$S"; echo "S=$S" >> "$GITHUB_ENV"; echo "E=" >> "$GITHUB_ENV"; powershell -Command "(Get-Item '$S').VersionInfo.ProductVersion"; exit 0; fi
           curl -sSfL --retry 4 -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.os.tag }}/aliasmode-chromium-$V-${{ matrix.os.file }}.zip" & a=$!
           curl -sSfL --retry 4 -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/${{ matrix.os.cft }}.zip" & c=$!
           gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/packs" & d=$!
@@ -44,14 +46,17 @@ jobs:
         run: |
           set +e; export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no SANDBOX=1 ONCE=1; T=${RUNNER_TEMP//\\//}; O=$T/out; K=; [ "$RUNNER_OS" = macOS ] && K=--use-mock-keychain
           one() { # name exe flags
-            local n=$1 e=$2; shift 2; PROBE=./osb.js node scripts/osp/p.mjs "$e" $K "$@" > "$O/$n.json" 2> "$O/$n.err" & p=$!
-            for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; echo "$n $(wc -c < "$O/$n.json") $(tail -c 200 "$O/$n.err" | tr '\n' ' ')"
+            local n=$1 e=$2; shift 2; for q in osb aud160; do PROBE=./$q.js node scripts/osp/p.mjs "$e" $K "$@" > "$O/$n-$q.json" 2> "$O/$n-$q.err" & p=$!
+            for i in $(seq 100); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill -9 $p 2>/dev/null; echo "$n $q $(wc -c < "$O/$n-$q.json") $(tail -c 200 "$O/$n-$q.err" | tr '\n' ' ')"; done
           }
+          W="$T/win/fonts"; M="$T/mac/fonts"; if [ "$RUNNER_OS" = Windows ]; then W=$(cygpath -w "$W"); M=$(cygpath -w "$M"); fi
           P="--fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080"
           one stock "$S" --disable-field-trial-config
-          one windows "$E" $P --fingerprint-platform=windows $([ "$RUNNER_OS" = Windows ] || echo "--aliasmode-windows-fonts=$T/win/fonts --fingerprint-os-release=11")
-          one macos "$E" $P --fingerprint-platform=macos $([ "$RUNNER_OS" = macOS ] || echo "--aliasmode-mac-fonts=$T/mac/fonts")
+          if [ -n "$E" ]; then
+          one windows "$E" $P --fingerprint-platform=windows $([ "$RUNNER_OS" = Windows ] || echo "--aliasmode-windows-fonts=$W --fingerprint-os-release=11")
+          one macos "$E" $P --fingerprint-platform=macos $([ "$RUNNER_OS" = macOS ] || echo "--aliasmode-mac-fonts=$M")
           one linux "$E" $P --fingerprint-platform=linux
+          fi
           bun scripts/gates/lab.mjs seal "$O" wide.enc
       - uses: actions/upload-artifact@v4
         with: { name: "wide-${{ matrix.os.file }}", path: wide.enc }

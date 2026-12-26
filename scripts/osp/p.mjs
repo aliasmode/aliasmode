@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process"; import { createServer } from "node:http"; import { mkdtempSync, readFileSync, existsSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 const [exe, ...flags] = process.argv.slice(2);
 const dir = mkdtempSync(join(tmpdir(), "osp-"));
-const srv = createServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<!doctype html><title>x</title><body></body>"); }).listen(0, "127.0.0.1"); await new Promise(r => srv.on("listening", r)); const url = `http://127.0.0.1:${srv.address().port}/`;
+const srv = createServer((q, r) => { r.setHeader("content-type", "text/html"); r.setHeader("document-policy", "js-profiling"); r.end("<!doctype html><title>x</title><body></body>"); }).listen(0, "127.0.0.1"); await new Promise(r => srv.on("listening", r)); const url = `http://127.0.0.1:${srv.address().port}/`;
 const p = spawn(exe, [...(process.env.SANDBOX ? [] : ["--no-sandbox"]), `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", ...flags, url], { stdio: ["ignore", process.env.SHOWLOG ? "inherit" : "ignore", process.env.SHOWLOG ? "inherit" : "ignore"], env: process.env });
 let port; for (let i = 0; i < 100 && !port; i++) { await new Promise(r => setTimeout(r, 200)); const f = join(dir, "DevToolsActivePort"); if (existsSync(f)) port = readFileSync(f, "utf8").split("\n")[0]; }
 let t; for (let i = 0; i < 50 && !t; i++) { t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(x => x.type === "page" && x.url === url && x.title === "x"); if (!t) await new Promise(r => setTimeout(r, 200)); }
