@@ -1,0 +1,50 @@
+name: Pages that hang on a Mac
+on: { push: { branches: [tmp/vt2] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, WPT: 6a30b4b87db0ce41d4d3a42e947081e6acba870d, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", PYTHONDONTWRITEBYTECODE: 1 }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tests and the browsers
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p $RUNNER_TEMP/w $RUNNER_TEMP/b
+          (cd $RUNNER_TEMP/b
+          (curl -sSfL --retry 4 -o s.zip "https://storage.googleapis.com/chrome-for-testing-public/$V/mac-arm64/chrome-mac-arm64.zip"; ditto -xk s.zip stock) &
+          (gh release download gates-candidate-chromium-160-mac-7 -R aliasmode/aliasmode-chromium -p '*macos-arm64.zip' -O o.zip; ditto -xk o.zip ours) &
+          (gh release download v159.0.8154.34-aliasmode.1 -R aliasmode/aliasmode-chromium -p '*macos-arm64.zip' -O p.zip; ditto -xk p.zip public) &
+          (B=https://commondatastorage.googleapis.com/chromium-browser-snapshots/Mac_Arm; curl -sSfL --retry 4 -o c.zip "$B/$(curl -sSf $B/LAST_CHANGE)/chrome-mac.zip"; ditto -xk c.zip plain) &
+          wait; rm -f *.zip; xattr -cr stock ours public plain; ls) &
+          cd $RUNNER_TEMP/w; git init -q .; git remote add origin https://github.com/web-platform-tests/wpt.git; git fetch -q --depth 1 origin $WPT; git checkout -q FETCH_HEAD
+          cat "$GITHUB_WORKSPACE/scripts/vt/report.js" >> resources/testharnessreport.js; wait
+      - name: Look
+        run: |
+          set +e; cd $RUNNER_TEMP/w; python3 -m venv $RUNNER_TEMP/v; ($RUNNER_TEMP/v/bin/python wpt --skip-venv-setup --venv $RUNNER_TEMP/v serve --config "$GITHUB_WORKSPACE/scripts/vt/serve.json" > $RUNNER_TEMP/serve.log 2>&1 &)
+          for i in $(seq 60); do sleep 2; curl -s -o /dev/null -H 'Host: web-platform.test:8000' http://127.0.0.1:8000/resources/testharness.js && break; done; tail -3 $RUNNER_TEMP/serve.log
+          f() { find $RUNNER_TEMP/b/$1 -type f -path '*.app/Contents/MacOS/*' -maxdepth 6 | head -1; }
+          cd "$GITHUB_WORKSPACE/scripts/vt"; S="$(f stock)"; O="$(f ours)"; P="$(f public)"; C="$(f plain)"
+          F="--fingerprint=42 --fingerprint-platform=macos --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2"; H="--headless=new --window-size=1200,900 --window-position=20,20 --screen-info={1920x1080}"
+          A="/webcodecs/full-cycle-test.https.any.html?h265_annexb"; D="/media-capabilities/decodingInfo.any.html"; R="/mediacapture-record/MediaRecorder-events-and-exceptions.html?mimeType=video/mp4"
+          export WORKERS=2 SHORT=20 LONG=20 TELL=1 LOOKS=3 ROWS=25
+          echo "== LIST stock, all"; LIMIT=400 node run2.mjs "$S" codec.json s1.json $H > s1.txt 2>&1; tail -1 s1.txt; grep TIMEOUT s1.txt
+          echo "== LIST stock, again"; TO=30 LIMIT=150 node run2.mjs "$S" codec.json s2.json $H
+          echo "== LIST ours after it"; TO=30 LIMIT=150 node run2.mjs "$O" codec.json o1.json $H $F
+          echo "== LIST ours, all"; LIMIT=400 node run2.mjs "$O" codec.json o2.json $H $F > o2.txt 2>&1; tail -1 o2.txt; grep "TIMEOUT\|####" o2.txt | cut -c1-200
+          ps -axo pid,pcpu,etime,args | grep -i "videotoolbox\|VTEncoder\|VTDecoder\|mediacodec" | grep -v grep | cut -c1-200
+          python3 - <<'P'
+          import json
+          a,b=json.load(open('s1.json')),json.load(open('o2.json')); n=0
+          for u in a:
+              if u not in b: continue
+              x={t[0]:t[1] for t in a[u].get('t',[])}; y={t[0]:t[1] for t in b[u].get('t',[])}
+              d=[k for k in set(x)|set(y) if x.get(k)!=y.get(k)]
+              if d or bool(a[u].get('timeout'))!=bool(b[u].get('timeout')): n+=1; print('DIFF',u[:120],len(d),(d or [''])[0][:80],a[u].get('timeout'),b[u].get('timeout'))
+          print(len(b),'pages,',n,'differ')
+          P
+          true
