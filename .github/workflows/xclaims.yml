@@ -61,8 +61,8 @@ jobs:
           curl -fsSL --retry 4 -o "$T/cft.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/$n.zip"; mkdir -p "$T/cft"
           if [ "$RUNNER_OS" = Windows ]; then 7z x -y "-o$(cygpath -w "$T/cft")" "$(cygpath -w "$T/cft.zip")" > /dev/null; exe=$(ls "$T"/cft/*/chrome.exe); icacls "$(cygpath -w "$(dirname "$exe")")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null
           else ditto -x -k "$T/cft.zip" "$T/cft"; exe=$(ls "$T"/cft/*/*.app/Contents/MacOS/* | head -1); fi
-          for probe in osb aud160 mw; do
-            PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --use-mock-keychain --disable-field-trial-config > "$T/out/stock-$probe.json" 2> "$T/out/stock-$probe.err"
+          for probe in osb aud160 mw aud2 tex wgpu; do
+            PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --use-mock-keychain --disable-field-trial-config $([ "$probe-$RUNNER_OS" = wgpu-Windows ] && echo --enable-unsafe-webgpu --ignore-gpu-blocklist) > "$T/out/stock-$probe.json" 2> "$T/out/stock-$probe.err"
             echo "stock $probe $(wc -c < "$T/out/stock-$probe.json")"
           done
           true
@@ -73,10 +73,11 @@ jobs:
           exe=$(find "$T/rt" -path '*chromium-160*' \( -name chrome.exe -o -path '*/Contents/MacOS/AliasMode Chromium' -o -path '*/Contents/MacOS/Chromium' \) -not -path '*Helper*' | head -1); echo "engine: $exe"
           fonts() { ls -d "$T/rt/firefox-fonts/$1"-*/fonts | head -1; }
           native() { if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$1"; else echo "$1"; fi; }
+          card() { case "$1-$RUNNER_OS" in tex-Windows) echo --use-angle=d3d11-warp --ignore-gpu-blocklist;; wgpu-Windows) echo --enable-unsafe-webgpu --ignore-gpu-blocklist;; esac; }
           for os in windows macos linux; do
             extra=(); case "$os-$own" in windows-macos) extra=("--aliasmode-windows-fonts=$(native "$(fonts windows)")" --fingerprint-os-release=11);; windows-windows) extra=(--fingerprint-os-release=11);; macos-windows) extra=("--aliasmode-mac-fonts=$(native "$(fonts macos)")");; esac
-            for probe in osb aud160 mw; do
-              PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 --use-mock-keychain --fingerprint-platform=$os "${extra[@]}" > "$T/out/$os-$probe.json" 2> "$T/out/$os-$probe.err"
+            for probe in osb aud160 mw aud2 tex wgpu; do
+              PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 --use-mock-keychain --fingerprint-platform=$os "${extra[@]}" $(card $probe) > "$T/out/$os-$probe.json" 2> "$T/out/$os-$probe.err"
               echo "$os $probe $(wc -c < "$T/out/$os-$probe.json")"
             done
           done
