@@ -3,7 +3,7 @@ on:
   push:
     branches: [tmp/ff163-look-mac]
 permissions: { contents: read, actions: read }
-env: { FIREFOX_VERSION: 163.0b7, FIREFOX_RUN: "51878431174" }
+env: { FIREFOX_VERSION: 163.0b7, FIREFOX_RUN: "51899654422" }
 jobs:
   look:
     strategy:
@@ -59,7 +59,7 @@ jobs:
           export GOOGLE_API_KEY=no
           for who in stock windows macos linux; do
             exe=$OURS; [ $who = stock ] && exe=$STOCK
-            PROBES=wide LATE=200000 bun scripts/fflook/fflook.ts "look/$who.json" "$exe" $who > "look/$who.log" 2>&1 || echo "$who: $?"
+            PROBES=limits,tex bun scripts/fflook/fflook.ts "look/$who.json" "$exe" $who > "look/$who.log" 2>&1 || echo "$who: $?"
             tail -c 200 "look/$who.log"
           done
         timeout-minutes: 45
