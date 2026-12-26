@@ -1,0 +1,18 @@
+name: Widevine licence answer per engine on a Mac
+on: { push: { branches: [tmp/vmpmac] } }
+permissions: { contents: read }
+env: { GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+jobs:
+  vmp:
+    strategy: { fail-fast: false, matrix: { include: [ { name: chrome, tag: "", zip: "" }, { name: "159.0.8154.34", tag: v159.0.8154.34-aliasmode.1, zip: aliasmode-chromium-159.0.8154.34-macos-x64.zip }, { name: "160 mac 8", tag: gates-candidate-chromium-160-mac-8, zip: aliasmode-chromium-160.0.8195.83-macos-x64.zip } ] } }
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ matrix.tag }}", ZIP: "${{ matrix.zip }}" }
+        run: |
+          set +e; X="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; F=""
+          if [ -n "$TAG" ]; then gh release download "$TAG" -R aliasmode/aliasmode-chromium -p "$ZIP" -O $RUNNER_TEMP/o.zip; ditto -xk $RUNNER_TEMP/o.zip $RUNNER_TEMP/ours; xattr -cr $RUNNER_TEMP/ours; X=$(find $RUNNER_TEMP/ours -type f -path '*.app/Contents/MacOS/*' -maxdepth 6 | head -1); F="--fingerprint=42 --fingerprint-platform=macos --fingerprint-gpu-catalogue=2"; fi
+          "$X" --version; node scripts/vmp/vmp.mjs "${{ matrix.name }}" "$X" --use-mock-keychain $F; true
