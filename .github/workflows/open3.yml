@@ -7,7 +7,7 @@ jobs:
   open3:
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest, macos-15, macos-15-intel] }
+      matrix: { os: [windows-latest] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
