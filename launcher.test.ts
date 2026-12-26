@@ -5890,13 +5890,14 @@ test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac o
   // The pack is added to the system's fonts, which stay.
   expect(linux.content).toContain(`<dir>${linux.fontsDir}</dir>`);
   expect(linux.content).toContain(`<include ignore_missing="yes">${process.env.FONTCONFIG_FILE || "/etc/fonts/fonts.conf"}</include>`);
-  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no" });
+  // Its fonts follow the profile's language, not that of this computer.
+  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no", FC_LANG: "en-US" });
   expect(linux.engineFonts).toEqual([`--aliasmode-windows-fonts=${linux.fontsDir}`]);
   const macPersona = await launch("linux", "aliasmode", "macos");
   expect([macPersona.packs, macPersona.engineFonts]).toEqual([["macos"], [`--aliasmode-mac-fonts=${macPersona.fontsDir}`]]);
   // Windows and macOS have no fontconfig: only the engine reads the folder there.
   const onMac = await launch("darwin", "aliasmode", "windows");
-  expect([onMac.packs, onMac.conf, onMac.engineFonts]).toEqual([["windows"], undefined, [`--aliasmode-windows-fonts=${onMac.fontsDir}`]]);
+  expect([onMac.packs, onMac.conf, onMac.engineFonts, onMac.env?.FC_LANG]).toEqual([["windows"], undefined, [`--aliasmode-windows-fonts=${onMac.fontsDir}`], undefined]);
   const onWindows = await launch("win32", "aliasmode", "macos");
   expect([onWindows.packs, onWindows.conf, onWindows.engineFonts]).toEqual([["macos"], undefined, [`--aliasmode-mac-fonts=${onWindows.fontsDir}`]]);
   // The host's own OS and CloakBrowser get no pack.
