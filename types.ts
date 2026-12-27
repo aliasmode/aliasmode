@@ -81,7 +81,8 @@ export interface ProfileHardware {
 export interface ProfileIdentity {
   /**
    * The GPU vendor of the computer the profile was made on ("nvidia", "intel", "amd", "apple",
-   * "qualcomm"), and the GPU decision made then (GPU-family rule): `anchor` is the full engine family
+   * "qualcomm"; "intel" also where a profile needs an office computer, see needsOfficeMachine), and
+   * the GPU decision made then (GPU-family rule): `anchor` is the full engine family
    * id sent as --fingerprint-anchor, or "host" for the engine's host-GPU switch. Without an anchor
    * the launch gets no GPU flag. A launch never works out a new flag from the vendor.
    */
