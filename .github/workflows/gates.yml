@@ -238,11 +238,11 @@ jobs:
           out="results/gates-${{ matrix.os }}"; mkdir -p "$out"
           # The log names our engines' tells: it goes into the encrypted artifact, only the verdict is printed.
           set +e
-          # On an Apple-chip Mac, Bun 1.2.21 sometimes ends in spawnSync with a trap (code 133): then the run starts again.
+          # On a Mac, Bun 1.2.21 sometimes crashes in spawnSync (code 133, with an Intel chip 132): then the run starts again.
           for try in 1 2 3; do
             bun scripts/gates/gates.mjs "$GATES_ENGINE_BUILD" ${{ matrix.os == 'macos-26' && 'macos' || matrix.os }} --only "$GATES_ONLY" --site site "${proxy[@]}" "${switches[@]}" "${sites[@]}" --out "$out" >"$out/log.txt" 2>&1
-            code=$?; [ $code = 133 ] || break
-            echo "Bun ended with a trap, try $try"; mv "$out/log.txt" "$out/log-trap-$try.txt"; pkill -f "$out/work"; sleep 5; rm -rf "$out/work"
+            code=$?; [ $code = 133 ] || [ $code = 132 ] || break
+            echo "Bun crashed, try $try"; mv "$out/log.txt" "$out/log-trap-$try.txt"; pkill -f "$out/work"; sleep 5; rm -rf "$out/work"
           done
           [ ! -f "$out/log.txt" ] || tail -n 1 "$out/log.txt" | sed 's#: .*summary.md#: summary.md#'
           exit $code
