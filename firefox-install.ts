@@ -13,29 +13,29 @@ export interface FirefoxRuntimeBuild {
 }
 
 export const FIREFOX_RUNTIME_VERSION = "163.0b7-beta.43";
-const FIREFOX_RUNTIME_RELEASE = "gates-candidate-firefox-163-6";
+const FIREFOX_RUNTIME_RELEASE = "gates-candidate-firefox-163-7";
 const FIREFOX_RELEASE_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FIREFOX_RUNTIME_RELEASE}`;
 
 export const FIREFOX_RUNTIME_BUILDS: readonly FirefoxRuntimeBuild[] = [
   {
     platform: "linux", arch: "x64", executablePath: "aliasmode",
-    archiveSha256: "48ed76ff9053f525b96b17889cbb95d5d29761da819396a84b97bf591314c001",
-    executableSha256: "4d7025e8cf85c88eb391cc0e7931c6c6cc45d478703ee7f0172f100d393d5bec",
+    archiveSha256: "a11ffe1d43cbd9d6e501c8926cb58d1c8ed10436124a71dee0a8884cda836b31",
+    executableSha256: "4b8fc0784123106608e34e930a942e86c0b67ce9cae0b3fa93b3bd1d8e141f05",
   },
   {
     platform: "darwin", arch: "arm64", executablePath: "AliasMode.app/Contents/MacOS/aliasmode",
-    archiveSha256: "6d26fdb12b512079e1c98203c86d107137f79ce21d48adfc30b4a6a1ba31a9a6",
-    executableSha256: "092ac60078bd1d4f92ae86891cbbd412f91469ec71dc42c9d35e70df6f74de98",
+    archiveSha256: "264a67ab3a58a0f035d2bf5e1a9cd62dd4f2178d16e67d0c025a2233a76c04b1",
+    executableSha256: "b9c12048eca3229df9849bd2ed730b0bed90eb8d24f7c1c2a38a4dfbc6135fbb",
   },
   {
     platform: "darwin", arch: "x64", executablePath: "AliasMode.app/Contents/MacOS/aliasmode",
-    archiveSha256: "255601844cd7769d02debac1349199c23e45b53c2f454bbe8d16133684850bd1",
-    executableSha256: "5180cbecdbe1f6b9cc6e04b1c761e3621be205af0764dabba3133e04a9e0bc9c",
+    archiveSha256: "c6d2b8612644324dc0467a1dd1272d503d6da34ed361865a0f8d5fe1767b5458",
+    executableSha256: "189af6ebdcf5011cd1448405e7385542e57f72b3306c18e6b8bfebcd88e07254",
   },
   {
     platform: "win32", arch: "x64", executablePath: "aliasmode.exe",
-    archiveSha256: "f2a1b7c17252b49be9eead0129fb9f5b1035ba2ee01cbab4cb438db305212e0c",
-    executableSha256: "aea091640f8071cb693edb1018121acdc42dd6c11b49440295c1c71c931ba682",
+    archiveSha256: "9858c413757a03c39873642a8d70ebe73ce49df24eb2dfe955279c724c33b55e",
+    executableSha256: "e79a9347d5aa062bc6695d0c0f0306bcab706c0d8f1bedae0ae671f1645e1920",
   },
 ];
 
