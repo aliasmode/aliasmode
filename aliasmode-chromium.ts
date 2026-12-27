@@ -23,20 +23,20 @@ const OWN_RELEASE = "aliasmode.1";
 const PINS = {
   windows: {
     version: "160.0.8195.83",
-    archiveSha256: "afd31b26533babca342deb57d771475c8f3405a431388978f54a3fbb3c29e319",
-    size: 219036571,
+    archiveSha256: "50351c7894fe02335be4ecaa38ec4034c0211a416ee9a30bb87635861425ba6a",
+    size: 219093753,
     executableSha256: "9e9175e95d54cea6d07a9770d6a4a0fe78ac09331617b926bf9a257881b30635",
   },
   macosArm64: {
     version: "160.0.8195.83",
-    archiveSha256: "660ebc4b4c9b764f828cb98f2f9e8665e1b1351ee8cf82f6f436a274d08460da",
-    size: 167560325,
+    archiveSha256: "21d5e411b5505c66df41b8d2aacc0d54598a1191cf425fbcaec9dc1875c9480d",
+    size: 167580101,
     executableSha256: "5ba8f34b9c08c6f78a9d46f1003fb08b0ef52bf2433b33fde8a2861b2167ed6e",
   },
   macosX64: {
     version: "160.0.8195.83",
-    archiveSha256: "6cfe74efc623f0a47c58875d38e530c429ff0aed99cb2f1716eb4037fa2b6679",
-    size: 177883298,
+    archiveSha256: "48f8be4b70aa90161f00627b1f0affbaa617a925d5a9a2fd35cdd5e2ff0cd8a0",
+    size: 177942534,
     executableSha256: "8d6c21c88dd79906870fac439892e3a879fe9a1f0957fb1e078e8fc607a13302",
   },
   linux: {
@@ -53,7 +53,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-48", "macos-arm64": "gates-candidate-chromium-160-mac-11", "macos-x64": "gates-candidate-chromium-160-mac-12"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-50", "macos-arm64": "gates-candidate-chromium-160-mac-14", "macos-x64": "gates-candidate-chromium-160-mac-15"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }
