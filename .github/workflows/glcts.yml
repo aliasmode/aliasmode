@@ -1,0 +1,84 @@
+name: Public WebGL pages (test only)
+on:
+  push: { branches: [tmp/glcts] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: win-firefox-0, runner: windows-latest, own: windows, kind: firefox, shard: 0, of: 7 }
+          - { name: win-firefox-1, runner: windows-latest, own: windows, kind: firefox, shard: 1, of: 7 }
+          - { name: win-firefox-2, runner: windows-latest, own: windows, kind: firefox, shard: 2, of: 7 }
+          - { name: win-firefox-3, runner: windows-latest, own: windows, kind: firefox, shard: 3, of: 7 }
+          - { name: win-firefox-4, runner: windows-latest, own: windows, kind: firefox, shard: 4, of: 7 }
+          - { name: win-firefox-5, runner: windows-latest, own: windows, kind: firefox, shard: 5, of: 7 }
+          - { name: win-firefox-6, runner: windows-latest, own: windows, kind: firefox, shard: 6, of: 7 }
+          - { name: mac-firefox-0, runner: macos-26, own: macos, kind: firefox, shard: 0, of: 3 }
+          - { name: mac-firefox-1, runner: macos-26, own: macos, kind: firefox, shard: 1, of: 3 }
+          - { name: mac-firefox-2, runner: macos-26, own: macos, kind: firefox, shard: 2, of: 3 }
+          - { name: win-chromium-0, runner: windows-latest, own: windows, kind: chromium, shard: 0, of: 7 }
+          - { name: win-chromium-1, runner: windows-latest, own: windows, kind: chromium, shard: 1, of: 7 }
+          - { name: win-chromium-2, runner: windows-latest, own: windows, kind: chromium, shard: 2, of: 7 }
+          - { name: win-chromium-3, runner: windows-latest, own: windows, kind: chromium, shard: 3, of: 7 }
+          - { name: win-chromium-4, runner: windows-latest, own: windows, kind: chromium, shard: 4, of: 7 }
+          - { name: win-chromium-5, runner: windows-latest, own: windows, kind: chromium, shard: 5, of: 7 }
+          - { name: win-chromium-6, runner: windows-latest, own: windows, kind: chromium, shard: 6, of: 7 }
+          - { name: mac-chromium-0, runner: macos-26, own: macos, kind: chromium, shard: 0, of: 3 }
+          - { name: mac-chromium-1, runner: macos-26, own: macos, kind: chromium, shard: 1, of: 3 }
+          - { name: mac-chromium-2, runner: macos-26, own: macos, kind: chromium, shard: 2, of: 3 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GOOGLE_API_KEY: "no"
+      GOOGLE_DEFAULT_CLIENT_ID: "no"
+      GOOGLE_DEFAULT_CLIENT_SECRET: "no"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - name: Screen and time zone of the profile (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Set-TimeZone -Id "Central Standard Time"
+      - name: Browsers
+        shell: bash
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; V=163.0b7; B=https://ftp.mozilla.org/pub/firefox/releases/$V; n=${{ matrix.own == 'windows' && 'win64/chrome-win64' || runner.arch == 'ARM64' && 'mac-arm64/chrome-mac-arm64' || 'mac-x64/chrome-mac-x64' }}
+          curl -fsSL --retry 4 -o "$T/cft.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/$n.zip"; mkdir -p "$T/cft" "$T/stock" "$T/c/x" "$T/f/x"
+          if [ "$RUNNER_OS" = Windows ]; then ct=gates-candidate-chromium-160-50; cp='*windows-x64.zip'; fp='*win.x86_64*'; elif [ "$RUNNER_ARCH" = ARM64 ]; then ct=gates-candidate-chromium-160-mac-14; cp='aliasmode-chromium-*macos-arm64.zip'; fp='*mac.arm64*'; else ct=gates-candidate-chromium-160-mac-15; cp='aliasmode-chromium-*macos-x64.zip'; fp='*mac.x86_64*'; fi
+          [ "$ct" = - ] || gh release download "$ct" -R aliasmode/aliasmode-chromium -p "$cp" -D "$T/c"; [ "gates-candidate-firefox-163-5" = - ] || gh release download "gates-candidate-firefox-163-5" -R aliasmode/aliasmode-firefox -p "$fp" -D "$T/f"; ls "$T/c" "$T/f"
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y "-o$(cygpath -w "$T/cft")" "$(cygpath -w "$T/cft.zip")" > /dev/null; chrome=$(ls "$T"/cft/*/chrome.exe); (cd "$T/c/x"; 7z x -y ../*.zip > /dev/null); (cd "$T/f/x"; 7z x -y ../*.zip > /dev/null)
+            curl -fsSL --retry 4 -o "$T/ff.exe" "$B/win64/en-US/Firefox%20Setup%20$V.exe"; 7z x "$T/ff.exe" "-o$T/stock" -y > /dev/null; rm -f "$T/stock/core/updater.exe"; stock=$T/stock/core/firefox.exe
+            ours=$(find "$T/c/x" -name chrome.exe | head -1); ff=$(find "$T/f/x" -name aliasmode.exe | head -1); for e in "$chrome" "$ours"; do MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$(dirname "$e")")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T > /dev/null; done
+          else ditto -x -k "$T/cft.zip" "$T/cft"; chrome=$(ls "$T"/cft/*/*.app/Contents/MacOS/* | head -1); ditto -x -k "$T"/c/aliasmode-chromium-*.zip "$T/c/x"; ditto -x -k "$T"/f/*.zip "$T/f/x"
+            curl -fsSL --retry 4 -o "$T/ff.dmg" "$B/mac/en-US/Firefox%20$V.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1; cp -R "$T/ffmnt/Firefox.app" "$T/stock/"; hdiutil detach "$T/ffmnt"; stock=$T/stock/Firefox.app/Contents/MacOS/firefox
+            ours=$(find "$T/c/x" -path '*Contents/MacOS/*' -type f -perm +111 | grep -v 'Framework\|Helper' | head -1); ff=$(find "$T/f/x" -path '*Contents/MacOS/aliasmode' | head -1); fi
+          for f in "$chrome" "$stock" "$ours" "$ff"; do test -f "$f"; done; { echo "CHROME=$chrome"; echo "FFSTOCK=$stock"; echo "OURS=$ours"; echo "FFOURS=$ff"; } >> "$GITHUB_ENV"
+      - name: Pages
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; d=$T/out; mkdir -p "$d"; export LIMIT=${{ matrix.own == 'windows' && 2500 || 2300 }} WORKERS=2
+          git init -q "$T/khr"; (cd "$T/khr"; git config core.autocrlf false; git remote add origin https://github.com/KhronosGroup/WebGL.git; git sparse-checkout set sdk/tests; for i in 1 2 3; do git fetch -q --depth 1 --filter=blob:none origin 714857a28445e8f5d8d6ae1c78498578009534d8 && break; sleep 10; done; git -c advice.detachedHead=false checkout -q FETCH_HEAD); ls "$T/khr/sdk/tests" | wc -l
+          node -e 'const f=require("fs"),a=JSON.parse(f.readFileSync("scripts/glcts/list.json"));const [s,n]=process.argv.slice(1).map(Number);f.writeFileSync(process.argv[3],JSON.stringify(a.filter((_,i)=>i%n===s)))' ${{ matrix.shard }} ${{ matrix.of }} "$T/list.json"
+          bun scripts/glcts/cfg.ts "$T/own.json" own
+          [ ${{ matrix.own }} = windows ] && export PREFS='{"webgl.force-enabled":true}'
+          for who in stock ours; do
+            if [ ${{ matrix.kind }} = firefox ]; then if [ $who = stock ]; then node scripts/glcts/cts.mjs "$T/khr/sdk/tests" "$T/list.json" "$d/$who.json" firefox "$FFSTOCK"; else node scripts/glcts/cts.mjs "$T/khr/sdk/tests" "$T/list.json" "$d/$who.json" firefox "$FFOURS" "$T/own.json"; fi
+            else if [ $who = stock ]; then node scripts/glcts/cts.mjs "$T/khr/sdk/tests" "$T/list.json" "$d/$who.json" chromium "$CHROME" --ignore-gpu-blocklist --enable-features=AllowD3D11WarpFallback; else node scripts/glcts/cts.mjs "$T/khr/sdk/tests" "$T/list.json" "$d/$who.json" chromium "$OURS" --ignore-gpu-blocklist --fingerprint=42 --fingerprint-platform=${{ matrix.own }} --fingerprint-gpu-catalogue=2 --fingerprint-noise=2,fonts=0,webgl=0; fi; fi 2>&1 | sed -E 's/^.*out.//' | tail -n 2
+          done; true
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" "glcts-${{ matrix.name }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "glcts-${{ matrix.name }}", path: "glcts-${{ matrix.name }}.enc", if-no-files-found: warn }
