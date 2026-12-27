@@ -41,9 +41,9 @@ const PINS = {
   },
   linux: {
     version: "160.0.8195.83",
-    archiveSha256: "e420c3d41fec3f9e6fa682ca635504762e56c566b160645764fb13dc2076f108",
-    size: 183414344,
-    executableSha256: "deaed942c089b2d0552f7a0829cc0d57a4647fee41a968bd8ad42c438d0170cb",
+    archiveSha256: "a8c3e0e0fcb06206d32a605ef4fc01b28be8df6d4d32168131e8ea56747c1b23",
+    size: 183423040,
+    executableSha256: "8233e70e8299aa197a95b230b67fb95cf82148ecba5ae2ed57e01d0e499fc80d",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
