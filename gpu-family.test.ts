@@ -158,8 +158,6 @@ test("launch flags come only from the stored decision, never from the vendor", (
   const nvidia = { ...aliasmode, identity: { gpu: { vendor: "nvidia", anchor: "windows-d3d11-nvidia-0947761dfbe9" } } };
   expect(chromiumGpuArgs(nvidia, {}, "windows")).toEqual(["--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9"]);
   // A stored id is sent as stored, also one this version's table does not list.
-  expect(chromiumGpuArgs({ ...aliasmode, platformOs: "linux", identity: { gpu: { vendor: "nvidia", anchor: "linux-vulkan-nvidia-adf287b8f0ee" } } }, {}, "linux"))
-    .toEqual(["--fingerprint-anchor=linux-vulkan-nvidia-adf287b8f0ee"]);
   expect(chromiumGpuArgs({ ...aliasmode, identity: { gpu: { vendor: "amd", anchor: "windows-d3d11-amd-0123456789ab" } } }, {}, "windows"))
     .toEqual(["--fingerprint-anchor=windows-d3d11-amd-0123456789ab"]);
   // A vendor without a stored anchor gets nothing, whatever the tables hold.
@@ -172,8 +170,13 @@ test("launch flags come only from the stored decision, never from the vendor", (
   expect(chromiumGpuArgs(host, {}, "windows")).toEqual(["--fingerprint-gpu-host"]);
   expect(chromiumGpuArgs(host, {}, "macos")).toEqual([]);
   expect(chromiumGpuArgs({ ...host, platformOs: "macos" }, {}, "macos")).toEqual(["--fingerprint-gpu-host"]);
+  // Every Linux profile on Linux shows this computer's GPU, whatever it stores.
+  for (const identity of [undefined, nvidia.identity, { gpu: { vendor: "nvidia", anchor: "linux-vulkan-nvidia-adf287b8f0ee" } }]) {
+    expect(chromiumGpuArgs({ ...aliasmode, platformOs: "linux", identity }, {}, "linux")).toEqual(["--fingerprint-gpu-host"]);
+  }
+  expect(chromiumGpuArgs({ ...aliasmode, platformOs: "linux" }, {}, "windows")).toEqual([]);
+  expect(chromiumGpuArgs(aliasmode, {}, "linux")).toEqual([]);
   // A system changed after creation never shows another system's family.
-  expect(chromiumGpuArgs({ ...nvidia, platformOs: "linux" }, {}, "linux")).toEqual([]);
   expect(chromiumGpuArgs({ ...nvidia, platformOs: "macos" }, {}, "macos")).toEqual([]);
   // The internal switch turns the rule off for bisecting a failed gate.
   expect(chromiumGpuArgs(nvidia, { ALIASMODE_SWITCHES_OFF: "x, gpu-family" }, "windows")).toEqual([]);

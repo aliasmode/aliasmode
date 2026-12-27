@@ -35,13 +35,21 @@ fetch("/renderer", { method: "POST", body: JSON.stringify({ renderer }) });
 
 export type EngineKind = "chromium" | "firefox";
 
+/**
+ * Headless Chromium on Linux draws in software, also on a computer with a GPU, unless it is told how to draw.
+ * With this it draws as its windows do: OpenGL on the display, or through EGL where there is none.
+ */
+export function headlessDrawingArgs(hostOs: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return hostOs === "linux" ? [`--use-angle=${env.DISPLAY ? "gl" : "gl-egl"}`] : [];
+}
+
 /** The argv of a headless launch that opens `url` with a throwaway profile. */
 export function probeArgs(kind: EngineKind, executable: string, profileDir: string, url: string, hostOs: string, extraArgs: string[] = []): string[] {
   if (kind === "chromium") {
     // The host's own GPU, not a composed one, on a persona of this computer's OS.
     return [executable, "--headless=new", `--user-data-dir=${profileDir}`, "--no-first-run", "--no-default-browser-check",
       "--disable-background-networking", "--disable-component-update", "--disable-sync",
-      "--fingerprint-gpu-host", `--fingerprint-platform=${hostOs}`, ...extraArgs, url];
+      "--fingerprint-gpu-host", `--fingerprint-platform=${hostOs}`, ...headlessDrawingArgs(hostOs), ...extraArgs, url];
   }
   return [executable, "-headless", "-no-remote", "-profile", profileDir, url];
 }
