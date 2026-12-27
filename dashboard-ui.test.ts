@@ -1196,5 +1196,7 @@ test("Create and Save check a new proxy first, and stop with a type hint when it
   expect(app).toContain("if (!verdict.ok) { setEditProxyHint(verdict); return; }");
   expect(app).toContain("onSaveAnyway={() => void submitCreate(true)}");
   expect(app).toContain("onSaveAnyway={() => void saveEdit(true)}");
+  // Without another type that works, the hint gives the reason of the check, such as a wrong password.
+  expect(app).toContain("proxyFailureMessage(t, hint.result.reason)");
 });
 

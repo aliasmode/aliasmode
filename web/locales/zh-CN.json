@@ -1329,7 +1329,6 @@
   "Pay with crypto": "使用加密货币支付",
   "Proxy did not connect as {type}.": "代理无法以 {type} 方式连接。",
   "It works as {other}.": "以 {other} 方式可以连接。",
-  "Check the type, or try {other}.": "请检查类型，或改用 {other}。",
   "Check the proxy details.": "请检查代理信息。",
   "Use {type}": "使用 {type}",
   "Save anyway": "仍然保存",
