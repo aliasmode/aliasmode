@@ -420,6 +420,10 @@ export function firefoxLaunchConfig(
   if (profile.timezone) config.timezone = canonicalTimezone(profile.timezone);
   else if (typeof config.timezone === "string" && config.timezone.trim()) config.timezone = canonicalTimezone(config.timezone);
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
+  // The engine gives a locale the language list of Firefox's own build of it: "de, en-US, en". Profiles
+  // store the pair "de-DE, de", which no build has; a longer list is the user's.
+  const locale = firefoxStartupLocale(profile);
+  if (config["locale:all"] === [...new Set([locale, new Intl.Locale(locale).language])].join(", ")) delete config["locale:all"];
   // The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). An engine
   // without the key ignores it; it is a launch value of this run and never stored.
   if (closedLoopbackPorts) config["aliasmode:closedLoopbackPorts"] = closedLoopbackPorts;
@@ -443,14 +447,14 @@ export function firefoxLaunchConfig(
   // Pages that run workers in parallel measure this computer's count, so more is a tell. Chromium 155 caps it the same way.
   if (Number(config["navigator.hardwareConcurrency"]) > hostCores) config["navigator.hardwareConcurrency"] = hostCores;
   // With the stock list every profile of one OS shows the same fonts.
-  if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir, firefoxStartupLocale(profile));
+  if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir, locale);
   // The voices of a stock Windows or macOS in the profile's language. Those installed on this computer
   // would be the same in all its profiles, and Russian in a US profile on a Russian Windows. A listed
   // voice that this computer has speaks through it. The voices of every Linux are speech-dispatcher's,
   // so a Linux computer shows its own and another one the grid measured on Ubuntu.
   if (config.voices === undefined && config["voices:speechd"] === undefined) {
     if (os !== "linux") {
-      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"), os === hostOs ? hostOsRelease() : undefined);
+      config.voices = firefoxVoices(os, locale, seed("voices"), os === hostOs ? hostOsRelease() : undefined);
       config["voices:blockIfNotDefined"] ??= true;
     } else if (os !== hostOs) config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
   }
