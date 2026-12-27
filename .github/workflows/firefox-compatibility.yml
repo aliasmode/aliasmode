@@ -103,7 +103,7 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 52163074345 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
           if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
           else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
           sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
@@ -309,7 +309,7 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 51759125557 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 52163074345 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d"; ls "$d"
           if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
           else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
           sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
