@@ -598,14 +598,17 @@ const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_F
  * (Noto Color Emoji first) and Arial, Courier New and Times New Roman (fontconfig's aliases) in
  * these. Without the names a page saw a `serif` that no font it could name draws, and emoji came
  * from Twemoji Mozilla. A family this computer does not have stays absent, as in stock Firefox.
- * The last seven are the interface fonts of Ubuntu and GNOME desktops: `font: caption`, buttons and
- * `system-ui` read the desktop's font, and a listed one draws where a page names it.
+ * The seven after those are the interface fonts of Ubuntu and GNOME desktops: `font: caption`, buttons and
+ * `system-ui` read the desktop's font, and a listed one draws where a page names it. Chinese, Japanese
+ * and Korean text draws in the last eighteen, which the distributions install.
  * The Linux font pack has none of them, so on another OS these names stay out.
  */
 const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
   linux: ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
-    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"],
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono",
+    ...["JP", "KR", "SC", "TC", "HK"].flatMap((region) => [`Noto Sans CJK ${region}`, `Noto Sans Mono CJK ${region}`, `Noto Serif CJK ${region}`]),
+    "Droid Sans Fallback", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei"],
 };
 
 /**
@@ -620,7 +623,8 @@ function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: 
   const groups = os === "linux" ? LINUX_FONT_GROUPS.filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts) : [];
   const hidden = (font: string) => (os === "macos" && !ownOs && MACOS_HIDDEN_FONTS.has(font))
     || (font !== "Noto Serif Yezidi" && groups.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern));
-  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : PACK_FONTS[os] ?? [])])].filter((font) => !hidden(font));
+  const shown = [...stored, ...(ownOs ? MISSING_STOCK_FONTS : PACK_FONTS)[os] ?? []].filter((font) => !hidden(font));
+  return [...new Set([...shown, ...(ownOs ? OWN_OS_FONTS[os] ?? [] : [])])];
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
