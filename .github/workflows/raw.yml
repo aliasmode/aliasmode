@@ -1,0 +1,18 @@
+name: Mathematics (test only)
+on: { push: { branches: [tmp/apple-pow] } }
+permissions: { contents: read }
+jobs:
+  raw:
+    strategy: { fail-fast: false, matrix: { runner: [macos-26] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - run: |
+          set +e; mkdir -p out; cc -O1 -fno-builtin -o raw scripts/apow/raw.c -lm && ./raw > out/raw.txt 2>&1; true
+      - run: bun install --frozen-lockfile > /dev/null 2>&1 && bun scripts/gates/lab.mjs seal out raw-${{ matrix.runner }}.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: "raw-${{ matrix.runner }}", path: "raw-${{ matrix.runner }}.enc" }
