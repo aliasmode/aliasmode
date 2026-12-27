@@ -11,7 +11,8 @@
 import { createHash } from "node:crypto";
 import { availableParallelism, totalmem } from "node:os";
 import tables from "./chromium-data/machines.json";
-import { hostPlatformOs, platformFromUA } from "./fingerprint.ts";
+import { hostPlatformOs, needsOfficeMachine, platformFromUA } from "./fingerprint.ts";
+import { hostGpu } from "./host-gpu.ts";
 import type { Profile } from "./types.ts";
 
 type Weighted<T> = Array<[value: T, weight: number]>;
@@ -23,9 +24,14 @@ export interface HostMachine {
   cores: number;
   memory: number;
   arch: string;
+  os?: string;
+  /** The vendor of its graphics card; none without a card. */
+  gpu?: string;
 }
 
-const thisComputer = (): HostMachine => ({ cores: availableParallelism(), memory: totalmem() / 1024 ** 3, arch: process.arch });
+const thisComputer = (): HostMachine => ({
+  cores: availableParallelism(), memory: totalmem() / 1024 ** 3, arch: process.arch, os: hostPlatformOs(), gpu: hostGpu()?.vendor,
+});
 
 /** The nearest power of two, as navigator.deviceMemory rounds. */
 function nearestPowerOfTwo(value: number): number {
@@ -79,7 +85,8 @@ const made = new Map<string, string>();
 /**
  * A new profile from `make` with a machine that no other profile has, or the one that the fewest have out
  * of 32 tries. Its GPU is one that was sold with as few threads and as little memory as this computer has:
- * with any other the engine shows this computer's own, for example an Apple M4 Max with 8 threads. `others`
+ * with any other the engine shows this computer's own, for example an Apple M4 Max with 8 threads. Where the
+ * profile needs an office computer (fingerprint.ts), it has 4 threads and 8 GB at most. `others`
  * are the profiles stored on this computer. For a new identity they hold the profile itself, so it leaves
  * its old machine too.
  */
@@ -88,10 +95,11 @@ export function withOwnMachine(make: () => Profile, others: Profile[], host = th
   if (!best.chromiumRuntime) return best;
   const machines = new Map(made);
   for (const other of others) if (other.chromiumRuntime) machines.set(other.id, machineKey(other, host));
+  const office = needsOfficeMachine(best.platformOs, host.os, host.gpu);
   const cost = (profile: Profile) => {
     const { cores, memory } = drawnMachine(profile, host);
     const machine = machineKey(profile, host);
-    return (cores && memory ? 0 : 1e6) + [...machines.values()].filter((other) => other === machine).length;
+    return (cores && memory ? 0 : 1e6) + (office && (cores! > 4 || memory! > 8) ? 1e3 : 0) + [...machines.values()].filter((other) => other === machine).length;
   };
   let lowest = cost(best);
   for (let tries = 1; lowest > 0 && tries < 32; tries++) {

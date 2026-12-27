@@ -172,6 +172,11 @@ jobs:
           codesign --verify "-R=anchor apple generic and certificate leaf[subject.OU] = EQHXZ8M8AV" "$RUNNER_TEMP/chmnt/$app.app"
           mkdir -p "$RUNNER_TEMP/chrome" && cp -R "$RUNNER_TEMP/chmnt/$app.app" "$RUNNER_TEMP/chrome/"
           hdiutil detach "$RUNNER_TEMP/chmnt"
+          # At its first start Chrome installs an updater, which put the next major in this version's place
+          # between the two stock runs. Files where the updater's folders go keep it out.
+          for d in "Application Support/Google/GoogleUpdater" Google/GoogleSoftwareUpdate; do
+            rm -rf "$HOME/Library/$d"; mkdir -p "$(dirname "$HOME/Library/$d")"; touch "$HOME/Library/$d"
+          done
           bin="$RUNNER_TEMP/chrome/$app.app/Contents/MacOS/$app"
           version=$(defaults read "$RUNNER_TEMP/chrome/$app.app/Contents/Info.plist" CFBundleShortVersionString)
           echo "Chrome $CHROME_CHANNEL $version"
@@ -194,6 +199,8 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/ffmnt" "$RUNNER_TEMP/ff.dmg"
           mkdir -p "$RUNNER_TEMP/firefox-$FIREFOX_VERSION" && cp -R "$RUNNER_TEMP/ffmnt/Firefox.app" "$RUNNER_TEMP/firefox-$FIREFOX_VERSION/"
           hdiutil detach "$RUNNER_TEMP/ffmnt"
+          # As on Windows: with its updater, version 159 was 162 in the second stock run.
+          rm -r "$RUNNER_TEMP/firefox-$FIREFOX_VERSION/Firefox.app/Contents/MacOS/updater.app"
           echo "FIREFOX_BIN=$RUNNER_TEMP/firefox-$FIREFOX_VERSION/Firefox.app/Contents/MacOS/firefox" >> "$GITHUB_ENV"
       # Gate A opens our profile with this screen and time zone: with both on the runner, stock shows them too.
       - name: Screen and time zone of the Gate A profile (Windows)
