@@ -181,6 +181,14 @@ test("a Firefox launch shows the window label and badge and starts in the profil
   expect(firefoxStartupPrefs(profile(5))["intl.locale.requested"]).toBe("en-US");
 });
 
+test("a Firefox launch leaves the list of languages to the engine, unless the profile stores its own", () => {
+  const german = (list: string) => ({ ...profile(5, { "locale:language": "de", "locale:region": "DE", "navigator.language": "de-DE", "locale:all": list }), locale: "de-DE" });
+  // The pair that profiles store: Firefox's own German build asks for "de, en-US, en".
+  expect(firefoxLaunchConfig(german("de-DE, de"))).not.toHaveProperty("locale:all");
+  expect(firefoxLaunchConfig(german("de-DE, de"))).toMatchObject({ "navigator.language": "de-DE", "locale:language": "de", "locale:region": "DE" });
+  expect(firefoxLaunchConfig(german("de-DE, de, fr"))["locale:all"]).toBe("de-DE, de, fr");
+});
+
 test("a Firefox profile with blockMedia blocks images and video autoplay, and others do not", () => {
   expect(firefoxStartupPrefs({ ...profile(5), blockMedia: true })).toMatchObject({ "permissions.default.image": 2, "media.autoplay.default": 5 });
   const off = firefoxStartupPrefs(profile(5));
