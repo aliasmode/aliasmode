@@ -119,10 +119,19 @@ export const CHROMIUM_HOST_GPU_ANCHOR = "host";
 export const CHROMIUM_HOST_GPU_ARG = "--fingerprint-gpu-host";
 
 /**
+ * A Linux computer without a graphics card draws every page in software. In a Windows profile strong
+ * checkers take that for tampering beside a strong card, many threads or much memory, but not beside
+ * the Intel graphics, 4 threads and 8 GB of an office computer.
+ */
+export const needsOfficeMachine = (platformOs: string | undefined, hostOs: string | undefined, vendor: string | undefined): boolean =>
+  platformOs === "windows" && hostOs === "linux" && !vendor;
+
+/**
  * The GPU decision of a new AliasMode Chromium profile (GPU-family rule), for a profile with this
  * computer's system only: the engine family of this computer's GPU vendor, or the host-GPU switch
  * where the engine has no family. None for another system, a computer without a known GPU, or a
  * vendor with neither: the engine then draws a GPU from the seed, as for every profile made before.
+ * Only a profile that needs an office computer (needsOfficeMachine) gets the Intel family there.
  * A macOS profile made on an Intel Mac always gets the host-GPU switch, also when the GPU read
  * fails: without it the engine shows an Apple Silicon Mac.
  */
@@ -132,6 +141,7 @@ export function newProfileGpuIdentity(
   if (platformOs === "macos" && hostOs === "macos" && hostArch === "x64" && !switchOff("gpu-family", env)) {
     return { vendor: vendor || "unknown", anchor: CHROMIUM_HOST_GPU_ANCHOR };
   }
+  if (needsOfficeMachine(platformOs, hostOs, vendor) && !switchOff("gpu-family", env)) return { vendor: "intel", anchor: CHROMIUM_GPU_ANCHORS["windows-intel"]! };
   if (!vendor || platformOs !== hostOs) return undefined;
   const key = `${platformOs}-${vendor}`;
   const anchor = CHROMIUM_GPU_ANCHORS[key] ?? (CHROMIUM_HOST_GPU_FAMILIES.has(key) ? CHROMIUM_HOST_GPU_ANCHOR : undefined);

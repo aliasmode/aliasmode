@@ -56,6 +56,16 @@ test("a new Mac profile names a chip that was sold with the threads and the memo
   }
 });
 
+test("a Windows profile on a Linux computer without a graphics card has 4 threads and 8 GB at most", () => {
+  const server = { cores: 32, memory: 125.6, arch: "x64", os: "linux" };
+  const machines = (gpu?: string) => {
+    const make = chromium(INTEL);
+    return Array.from({ length: 12 }, () => drawnMachine(withOwnMachine(make, [], { ...server, gpu }), server));
+  };
+  for (const { cores, memory } of machines()) expect([cores! <= 4, memory! <= 8]).toEqual([true, true]);
+  expect(machines("nvidia").some(({ cores, memory }) => cores! > 4 || memory! > 8)).toBe(true);
+});
+
 test("a new identity leaves the machine of the old one", () => {
   const make = chromium(NVIDIA);
   const old = withOwnMachine(make, [], pc);
