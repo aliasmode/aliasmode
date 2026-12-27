@@ -1,0 +1,1 @@
+[["webgpu:api,operation,render_pipeline,sample_mask", 0, false], ["webgpu:api,operation,sampling,filter_mode", 0, false], ["webgpu:shader,execution,shader_io,fragment_builtins", 0, false]]
