@@ -631,6 +631,21 @@ test("most Windows Firefox profiles list voices beyond the stock set, the same o
   expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
 });
 
+test("a Windows profile on Windows names the fonts that Windows installs with its language", () => {
+  const list = (locale: string, fontsDir?: string) =>
+    firefoxLaunchConfig(completeProfileFingerprint({ ...profile(1, { "navigator.platform": "Win32" }), locale }), undefined, fontsDir).fonts as string[];
+  const english = list("en-US");
+  const added = (locale: string) => list(locale).filter((font) => !english.includes(font));
+  expect(added("zh-CN")).toEqual(["DengXian", "DengXian Light", "等线", "等线 Light", "FangSong", "仿宋", "KaiTi", "楷体", "SimHei", "黑体"]);
+  for (const locale of ["zh-TW", "zh-HK", "zh-Hant-TW"]) expect(added(locale)).toContain("PMingLiU");
+  expect(added("ko-KR")).toContain("Gulim");
+  expect(added("ja")).toContain("Meiryo");
+  expect(added("ar-SA")).toContain("Arabic Typesetting");
+  expect(added("de-DE")).toEqual([]);
+  // The font pack of Windows on another OS has none of them.
+  expect(list("zh-CN", "/data/runtimes/firefox-fonts/windows-3/fonts")).not.toContain("SimHei");
+});
+
 test("a macOS profile on another computer keeps its Hiragino faces: the font pack holds them", () => {
   // A listed family that never loads is a tell: without Hiragino Sans a page found 16 of the 18 macOS
   // families a common probe tries, the count Camoufox shows.

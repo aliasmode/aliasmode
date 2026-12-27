@@ -424,7 +424,7 @@ export function firefoxLaunchConfig(
   // Pages that run workers in parallel measure this computer's count, so more is a tell. Chromium 155 caps it the same way.
   if (Number(config["navigator.hardwareConcurrency"]) > hostCores) config["navigator.hardwareConcurrency"] = hostCores;
   // With the stock list every profile of one OS shows the same fonts.
-  if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir);
+  if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir, firefoxStartupLocale(profile));
   // The voices of a stock Windows or macOS in the profile's language. Those installed on this computer
   // would be the same in all its profiles, and Russian in a US profile on a Russian Windows. A listed
   // voice that this computer has speaks through it. The voices of every Linux are speech-dispatcher's,
@@ -593,19 +593,45 @@ const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
 };
 
 /**
+ * The fonts that Windows installs together with a language, by their names in English and in that language.
+ * Nearly every Chinese Windows has SimHei, so a Chinese profile without it stands out. The engine gives the
+ * same fonts to Chromium profiles (its patch 0270).
+ */
+const WINDOWS_LANGUAGE_FONTS: Array<[languages: string, fonts: string]> = [
+  ["zh-Hans", "DengXian,DengXian Light,等线,等线 Light,FangSong,仿宋,KaiTi,楷体,SimHei,黑体"],
+  ["zh-Hant", "DFKai-SB,標楷體,MingLiU,細明體,MingLiU_HKSCS,細明體_HKSCS,PMingLiU,新細明體"],
+  ["ja", "BIZ UDGothic,BIZ UDゴシック,BIZ UDMincho,BIZ UD明朝,BIZ UDMincho Medium,BIZ UD明朝 Medium,BIZ UDPGothic,BIZ UDPゴシック,BIZ UDPMincho,BIZ UDP明朝,BIZ UDPMincho Medium,BIZ UDP明朝 Medium,"
+    + "Meiryo,メイリオ,Meiryo UI,MS Mincho,ＭＳ 明朝,MS PMincho,ＭＳ Ｐ明朝,Yu Mincho,游明朝,Yu Mincho Demibold,游明朝 Demibold,Yu Mincho Light,游明朝 Light,"
+    + ["N-B", "N-R", "NK-B", "NK-R", "NP-B", "NP-R"].flatMap((style) => [`UD Digi Kyokasho ${style}`, `UD デジタル 教科書体 ${style}`]).join()],
+  ["ko", "Batang,바탕,BatangChe,바탕체,Dotum,돋움,DotumChe,돋움체,Gulim,굴림,GulimChe,굴림체,Gungsuh,궁서,GungsuhChe,궁서체"],
+  ["th", "Angsana New,AngsanaUPC,Browallia New,BrowalliaUPC,Cordia New,CordiaUPC,DilleniaUPC,EucrosiaUPC,FreesiaUPC,IrisUPC,JasmineUPC,KodchiangUPC,Leelawadee,LilyUPC"],
+  ["he iw", "Aharoni,David,FrankRuehl,Gisha,Levenim MT,Miriam,Miriam Fixed,Narkisim,Rod"],
+  ["ar ckb fa ku prs ps sd ug ur", "Aldhabi,Andalus,Arabic Typesetting,Microsoft Uighur,Sakkal Majalla,Simplified Arabic,Simplified Arabic Fixed,Traditional Arabic,Urdu Typesetting"],
+  ["as bn gu hi kn kok ml mr ne or pa sa si ta te",
+    "Aparajita,Gautami,Iskoola Pota,Kalinga,Kartika,Kokila,Latha,Mangal,Raavi,Sanskrit Text,Shonar Bangla,Shruti,Tunga,Utsaah,Vani,Vijaya,Vrinda"],
+  ["am chr iu km lo syr ti", "DaunPenh,DokChampa,Estrangelo Edessa,Euphemia,Khmer UI,Lao UI,MoolBoran,Nyala,Plantagenet Cherokee"],
+];
+
+function windowsLanguageFonts(locale: string): string[] {
+  const [language, ...parts] = locale.split("-");
+  const key = language !== "zh" ? language! : parts.some((part) => /^(TW|HK|MO|Hant)$/.test(part)) ? "zh-Hant" : "zh-Hans";
+  return WINDOWS_LANGUAGE_FONTS.find(([languages]) => languages.split(" ").includes(key))?.[1].split(",") ?? [];
+}
+
+/**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
  * stock families that list lacks (MISSING_STOCK_FONTS on that OS itself, PACK_FONTS on another one),
- * less the groups a Linux profile does not draw and the fonts macOS keeps to itself. A list the user
- * changed is shown as stored.
+ * less the groups a Linux profile does not draw and the fonts macOS keeps to itself. A family that
+ * this computer does not have stays absent. A list the user changed is shown as stored.
  */
-function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean): string[] {
+function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean, locale: string): string[] {
   const stock = fonts[OS_FONT_KEYS[os]] as string[];
   if (stored.length !== stock.length || !stock.every((font) => stored.includes(font))) return stored;
   const groups = os === "linux" ? LINUX_FONT_GROUPS.filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts) : [];
   const hidden = (font: string) => (os === "macos" && !ownOs && MACOS_HIDDEN_FONTS.has(font))
     || (font !== "Noto Serif Yezidi" && groups.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern));
   const shown = [...stored, ...(ownOs ? MISSING_STOCK_FONTS : PACK_FONTS)[os] ?? []].filter((font) => !hidden(font));
-  return [...new Set([...shown, ...(ownOs ? OWN_OS_FONTS[os] ?? [] : [])])];
+  return [...new Set([...shown, ...(ownOs ? OWN_OS_FONTS[os] ?? [] : []), ...(ownOs && os === "windows" ? windowsLanguageFonts(locale) : [])])];
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
