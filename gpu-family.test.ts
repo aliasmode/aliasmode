@@ -134,6 +134,14 @@ test("a new profile stores its GPU decision: the engine's family where it has on
   expect(newProfileGpuIdentity("macos", "macos", undefined, "arm64")).toBeUndefined();
 });
 
+test("a Windows profile made on a Linux computer without a graphics card claims Intel graphics", () => {
+  expect(newProfileGpuIdentity("windows", "linux", undefined, "x64", {})).toEqual({ vendor: "intel", anchor: "windows-d3d11-intel-79dfeb5b4f99" });
+  // With a card, for another system and with the switch off everything stays as it was.
+  expect(newProfileGpuIdentity("windows", "linux", "nvidia", "x64", {})).toBeUndefined();
+  for (const os of ["macos", "linux"]) expect(newProfileGpuIdentity(os, "linux", undefined, "x64", {})).toBeUndefined();
+  expect(newProfileGpuIdentity("windows", "linux", undefined, "x64", { ALIASMODE_SWITCHES_OFF: "gpu-family" })).toBeUndefined();
+});
+
 test("a macOS profile made on an Intel Mac always stores the host GPU switch, so the engine never shows Apple Silicon", () => {
   for (const vendor of ["intel", "amd", "nvidia", undefined]) {
     expect(newProfileGpuIdentity("macos", "macos", vendor, "x64", {})).toEqual({ vendor: vendor ?? "unknown", anchor: "host" });
@@ -394,7 +402,7 @@ test("a GPU catalogue travels in Cloud schema V6, and a profile without it keeps
   const made = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, "");
   const payload = encodePortableProfile({ ...made, identity: { ...made.identity, osRelease: 11 } });
   expect(payload.schemaVersion).toBe(6);
-  expect(decodePortableProfile(payload).profile.identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, osRelease: 11 });
+  expect(decodePortableProfile(payload).profile.identity).toEqual({ ...made.identity, gpuCatalogue: 2, osRelease: 11 });
   const old = encodePortableProfile({ ...made, identity: { mediaCatalogue: 2 } });
   expect(old.schemaVersion).toBe(5);
   expect(old.profile).toMatchObject({ identity: { mediaCatalogue: 2 } });
