@@ -25,12 +25,12 @@ permissions:
 # whose archive the installer bundles. The release carries that run's archives, which hold no
 # fonts of other operating systems; the app downloads those as font packs when a profile needs them.
 env:
-  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-5
-  ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256: 79bb029e9b2214cf98a068ae541df08ab095d47c861d287de78252713a8176d2
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "52000213340"
+  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-6
+  ALIASMODE_FIREFOX_RELEASE_ARCHIVE_SHA256: f2a1b7c17252b49be9eead0129fb9f5b1035ba2ee01cbab4cb438db305212e0c
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "52081090471"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
   ALIASMODE_FIREFOX_BUILD_BRANCH: tmp/ff163
-  ALIASMODE_FIREFOX_BUILD_SHA: 48d5a24772ce062121075e7d7b5c38012c51c59d
+  ALIASMODE_FIREFOX_BUILD_SHA: 3171424169367c9bd87503b3757f2ab8b6df7b5b
 
 concurrency:
   group: >-
