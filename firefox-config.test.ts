@@ -561,16 +561,19 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     MacIntel: ["Helvetica", "Helvetica Neue", "Geneva", "Luminari", "Galvji", "STIX Two Math", "Noto Sans Gunjala Gondi", "Noto Serif Yezidi"],
     "Linux x86_64": ["Arimo", "Tinos", "Cousine", "Noto Sans SC", "Noto Serif Yezidi", "Twemoji Mozilla"],
   };
-  // Named on a Linux computer, which draws its generic families, emoji and metric aliases in them.
+  // Named on a Linux computer, which draws its generic families, emoji, metric aliases and CJK text in them.
   const linuxOwn = ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
-    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"];
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono",
+    "Noto Sans CJK JP", "Noto Sans Mono CJK JP", "Noto Serif CJK JP", "Noto Sans CJK KR", "Noto Sans Mono CJK KR", "Noto Serif CJK KR",
+    "Noto Sans CJK SC", "Noto Sans Mono CJK SC", "Noto Serif CJK SC", "Noto Sans CJK TC", "Noto Sans Mono CJK TC", "Noto Serif CJK TC",
+    "Noto Sans CJK HK", "Noto Sans Mono CJK HK", "Noto Serif CJK HK", "Droid Sans Fallback", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei"];
   const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
   const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, "Linux x86_64")).fonts as string[]);
   expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);
   expect(lists.some((list) => list.length < linuxStock.length)).toBe(true);
   for (const list of lists) {
-    for (const font of core["Linux x86_64"]!) expect(list).toContain(font);
+    for (const font of [...core["Linux x86_64"]!, ...linuxOwn]) expect(list).toContain(font);
     expect(list.every((font) => linuxStock.includes(font) || linuxOwn.includes(font))).toBe(true);
   }
   expect(firefoxLaunchConfig(stocked(1, "Linux x86_64")).fonts).toEqual(lists[0]!);
