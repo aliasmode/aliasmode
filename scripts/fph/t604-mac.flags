@@ -1,0 +1,24 @@
+--window-size=2000,1282
+--window-position=315,45
+--disable-background-mode
+--disable-renderer-backgrounding
+--disk-cache-size=20971520
+--fingerprint=604
+--fingerprint-screen-width=3440
+--fingerprint-screen-height=1440
+--fingerprint-platform=macos
+--fingerprint-timezone=America/Chicago
+--fingerprint-locale=en-US
+--fingerprint-noise=2,fonts=0,webgl=0
+--fingerprint-media-catalogue=2
+--fingerprint-gpu-catalogue=2
+--aliasmode-mac-fonts=/tmp/eng/macf/newpack2/fonts
+--password-store=basic
+--aliasmode-window-label=x · #1 —
+--aliasmode-window-badge=1
+--force-webrtc-ip-handling-policy=default_public_interface_only
+--aliasmode-closed-loopback-ports=50400,19400-19499,3389,5900-5903,5938-5939,7070
+--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none
+--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching
+--allow-browser-signin=false
+--force-prefers-no-reduced-motion
