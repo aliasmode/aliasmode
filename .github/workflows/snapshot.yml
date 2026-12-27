@@ -1,9 +1,9 @@
 name: start snapshot
-on: { push: { branches: [tmp/mac-snapshot] } }
+on: { push: { branches: [tmp/mac-snapshot2] } }
 permissions: { contents: read }
 jobs:
   snapshot:
-    strategy: { fail-fast: false, matrix: { include: [ { arch: arm64, os: macos-15 } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { arch: arm64, os: macos-26 } ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
