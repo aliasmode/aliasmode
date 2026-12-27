@@ -209,8 +209,8 @@ test("Linux x64 installs AliasMode's own 160 build from its zstd tar archive", a
     "https://github.com/aliasmode/aliasmode-chromium/releases/download/v160.0.8195.83-aliasmode.1/aliasmode-chromium-160.0.8195.83-linux-x64.tar.zst",
   ]);
   expect([linux.archiveSha256, linux.executableSha256]).toEqual([
-    "155c9b8ec82a55849cc3a958df676739944bf45296139aebe683a42a55e731bd",
-    "2332372979d721145b6546eae99c5c2cc0e256cb885427a47498f911330aac4b",
+    "13c278f8103373848abeb34ff7d1051cd70dee3af83ad05e81274cd9092a9d20",
+    "1d5fabc838d08f4647c103acc37b885a539a0aa092321cc725fd7d18ee5726f5",
   ]);
   expect(readdirSync(root)).toEqual(["chromium-160.0.8195.83-aliasmode.1"]);
 });
