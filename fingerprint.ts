@@ -153,16 +153,19 @@ export function newProfileGpuIdentity(
  * without a stored anchor get none. A stored family is sent only while the profile has that family's
  * system, and the host switch only on a computer of the profile's system, so a system changed after
  * creation, or a Cloud profile opened on another system, never shows a GPU of another system.
+ * Every Linux profile on Linux shows this computer's GPU: until beta.82 the app took all Linux
+ * computers for software hosts, which do, so also profiles without a stored decision keep it.
  */
 export function chromiumGpuArgs(
   profile: Pick<Profile, "chromiumRuntime" | "identity"> & Partial<Pick<Profile, "platformOs" | "ua">>,
   env: NodeJS.ProcessEnv = process.env,
   hostOs: string = hostPlatformOs(),
 ): string[] {
-  const anchor = profile.chromiumRuntime ? profile.identity?.gpu?.anchor : undefined;
-  if (!anchor || switchOff("gpu-family", env)) return [];
+  if (!profile.chromiumRuntime || switchOff("gpu-family", env)) return [];
   // Without a platform flag the engine shows macOS on a Mac and Windows elsewhere.
   const platform = profile.platformOs || platformFromUA(profile.ua ?? "") || (hostOs === "macos" ? "macos" : "windows");
+  const anchor = platform === "linux" && hostOs === "linux" ? CHROMIUM_HOST_GPU_ANCHOR : profile.identity?.gpu?.anchor;
+  if (!anchor) return [];
   if (anchor === CHROMIUM_HOST_GPU_ANCHOR) return platform === hostOs ? [CHROMIUM_HOST_GPU_ARG] : [];
   return anchor.startsWith(`${platform}-`) ? [`${CHROMIUM_ANCHOR_SWITCH}=${anchor}`] : [];
 }
@@ -410,7 +413,9 @@ export function convertMobilePersonaToDesktop(profile: Profile): MobilePersonaCo
  * kernel version because its APIs, renderer, codecs and network behavior do
  * not change with that cosmetic flag.
  */
-export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2"): string[] {
+export function deriveFingerprintFlags(
+  profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2", hostOs: string = hostPlatformOs(),
+): string[] {
   const flags = [
     `--fingerprint=${profile.fingerprintSeed}`,
     `--fingerprint-screen-width=${profile.screenWidth}`,
@@ -452,7 +457,7 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   // so each profile keeps its own image on every launch. Version 2 (engine 160) keeps grey
   // pixels grey. `noise` is the build's value (chromiumNoise).
   if (profile.chromiumRuntime) flags.push(`--fingerprint-noise=${noise}`);
-  flags.push(...chromiumGpuArgs(profile));
+  flags.push(...chromiumGpuArgs(profile, process.env, hostOs));
   return flags;
 }
 

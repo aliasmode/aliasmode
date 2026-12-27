@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { isSoftwareRenderer, probeArgs, resetSoftwareRenderingForTest, softwareRendering, stopTree } from "./software-host.ts";
+import { headlessDrawingArgs, isSoftwareRenderer, probeArgs, resetSoftwareRenderingForTest, softwareRendering, stopTree } from "./software-host.ts";
 
 afterEach(() => resetSoftwareRenderingForTest());
 
@@ -28,6 +28,11 @@ test("the probe launch is headless and shows the host's own GPU for this compute
   expect(chromium).toContain("--fingerprint-platform=linux");
   expect(chromium).toContain("--no-sandbox");
   expect(chromium.at(-1)).toBe("http://127.0.0.1:1/");
+  // Without it headless Chromium on Linux draws in software on every computer, and one with a GPU reads as one without.
+  expect(chromium).toContain(headlessDrawingArgs("linux")[0]!);
+  expect(headlessDrawingArgs("linux", { DISPLAY: ":0" })).toEqual(["--use-angle=gl"]);
+  expect(headlessDrawingArgs("linux", {})).toEqual(["--use-angle=gl-egl"]);
+  expect(probeArgs("chromium", "/x/chrome", "/tmp/p", "http://127.0.0.1:1/", "windows").join(" ")).not.toContain("--use-angle");
   expect(probeArgs("firefox", "/x/aliasmode", "/tmp/p", "http://127.0.0.1:1/", "windows"))
     .toEqual(["/x/aliasmode", "-headless", "-no-remote", "-profile", "/tmp/p", "http://127.0.0.1:1/"]);
 });

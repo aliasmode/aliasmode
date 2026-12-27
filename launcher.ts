@@ -69,7 +69,7 @@ import {
 } from "./firefox-fonts.ts";
 import { realProgramPath, renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, personaText, textBucket, writeTextBucketFontconfig, type TextBucket } from "./real-variation.ts";
-import type { EngineKind } from "./software-host.ts";
+import { headlessDrawingArgs, type EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
   ALIASMODE_CHROMIUM_HOST_SCALE,
@@ -1564,7 +1564,7 @@ export class Launcher {
       // and across thousands of Cloud profiles that reached 166 GB on one operator's
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
-      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost, chromiumNoise(this.hostPlatform)),
+      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost, chromiumNoise(this.hostPlatform), hostPersonaOs(this.hostPlatform)),
       // How this profile draws text on Windows; on a computer that draws in software, its text bucket (real-variation.ts).
       ...(this.hostPlatform !== "win32" || !profile.chromiumRuntime ? []
         : softwareHost ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : chromiumTextCurveArgs(profile.fingerprintSeed)),
@@ -1623,6 +1623,8 @@ export class Launcher {
     if (headless) args.push("--headless=new");
     // Without it a headless display has 800x600, and pop-ups and fullscreen pages get no larger.
     if (headless && profile.chromiumRuntime) args.push(`--screen-info={${profile.screenWidth}x${profile.screenHeight}}`);
+    // The same drawing with and without a window: strong checkers know SwiftShader's pictures.
+    if (headless && profile.chromiumRuntime) args.push(...headlessDrawingArgs(hostPersonaOs(this.hostPlatform)));
     if (restoreLastSession) args.push("--restore-last-session");
     // Only AliasMode's own builds keep running after the last window closes with a usable browser
     // context. On macOS the process stays without it, but reading cookies then fails.
