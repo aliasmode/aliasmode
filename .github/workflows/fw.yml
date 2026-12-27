@@ -1,0 +1,36 @@
+name: Firewall questions of a call (test only)
+on: { push: { branches: [tmp/fwt] } }
+permissions: { contents: read }
+jobs:
+  fw:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env: { GH_TOKEN: "${{ github.token }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q playwright==1.62.0
+      - shell: bash
+        run: |
+          set -e; mkdir -p x/new x/pub x/cft
+          gh release download gates-candidate-chromium-160-53 -R aliasmode/aliasmode-chromium -p '*windows-x64.zip' -D x; (cd x/new; 7z x -y ../*.zip > /dev/null); rm x/*.zip
+          gh release download v159.0.8154.113-aliasmode.1 -R aliasmode/aliasmode-chromium -p '*windows-x64.zip' -D x; (cd x/pub; 7z x -y ../*.zip > /dev/null); rm x/*.zip
+          curl -fsSL --retry 4 -o x/c.zip https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip; (cd x/cft; 7z x -y ../c.zip > /dev/null)
+          find x -name chrome.exe
+      - shell: pwsh
+        run: |
+          Set-NetFirewallProfile -All -Enabled True -NotifyOnListen True -DefaultInboundAction Block
+          $log='Microsoft-Windows-Windows Firewall With Advanced Security/Firewall'
+          foreach ($b in 'cft','new','pub') { $exe=(Get-ChildItem "x/$b" -Recurse -Filter chrome.exe)[0].FullName; $env:OURS = $(if ($b -eq 'cft') { '0' } else { '1' })
+            icacls (Split-Path $exe) /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T | Out-Null
+            foreach ($c in 'start','call','callproxy') {
+              $t=Get-Date; $o = & python scripts/fwt/crfw.py $exe $c 2>&1 | Select-Object -Last 2; Start-Sleep 3
+              $e=@(Get-WinEvent -LogName $log -ErrorAction SilentlyContinue | Where-Object { $_.TimeCreated -ge $t -and $_.Message -like '*chrome.exe*' })
+              $r=@(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*chrome.exe' })
+              "$b $c : asked $(@($e | Where-Object Id -eq 2097).Count) (events $($e.Count)), rules $($r.Count), window $(@(Get-Process | Where-Object ProcessName -eq 'PickerHost').Count) | $($o -join ' ')"
+              $r | ForEach-Object { $_ | Get-NetFirewallRule } | ForEach-Object { "   rule $($_.DisplayName) $($_.Direction) $($_.Action) $(($_ | Get-NetFirewallPortFilter).Protocol) $(($_ | Get-NetFirewallPortFilter).LocalPort)" } | Select-Object -First 4
+              $r | Get-NetFirewallRule | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+              Get-Process | Where-Object { $_.ProcessName -eq 'PickerHost' } | Stop-Process -Force -ErrorAction SilentlyContinue
+            } }
+          exit 0
