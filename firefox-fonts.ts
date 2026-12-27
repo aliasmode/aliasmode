@@ -41,8 +41,8 @@ export const FIREFOX_FONT_PACKS: Readonly<Record<FontPackOs, FirefoxFontPack>> =
     sha256: "c9934421706363ac6b296f9b0b54ad54f709c827b9a2b73931bef4241bae7c92",
   },
   macos: {
-    os: "macos", asset: "aliasmode-fonts-macos-3.zip", size: 422706763, files: 375,
-    sha256: "fb06b1a39db14f09c94ffd04f3fc4dc4173b516e21433ad2cc3aedb8a72680e4",
+    os: "macos", asset: "aliasmode-fonts-macos-3.zip", size: 422706768, files: 375,
+    sha256: "dfec7fbb3ad4f5419e259122d9ca2ba0d107c9f524a1c2c7dcecf6d04aed1409",
   },
   linux: {
     os: "linux", asset: "aliasmode-fonts-linux-2.zip", size: 29123241, files: 143,
