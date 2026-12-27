@@ -1,0 +1,19 @@
+name: Public WebGPU pages, build (test only)
+on:
+  push: { branches: [tmp/wgcts-build] }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: gpuweb/cts, ref: 35a743acd85a42427e5e54cd525a49b87745bc9c, fetch-depth: 0, filter: "blob:none" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts 2>&1 | tail -n 3
+      - run: npx grunt standalone 2>&1 | tail -n 15
+      - run: |
+          ls; ls out | head -40; du -sh out; tar -czf cts-out.tgz out; ls -l cts-out.tgz
+      - uses: actions/upload-artifact@v4
+        with: { name: webgpu-cts-out, path: cts-out.tgz }
