@@ -37,9 +37,9 @@ const PINS = {
   },
   macosX64: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "3e240cdac5ebb9e9ae42fa46292b8ae3f2fae0ac943edb45e1572c8dad40af15",
+    size: 177984132,
+    executableSha256: "8d6c21c88dd79906870fac439892e3a879fe9a1f0957fb1e078e8fc607a13302",
   },
   linux: {
     version: "160.0.8195.83",
