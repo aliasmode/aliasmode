@@ -32,6 +32,18 @@ test("the probe launch is headless and shows the host's own GPU for this compute
     .toEqual(["/x/aliasmode", "-headless", "-no-remote", "-profile", "/tmp/p", "http://127.0.0.1:1/"]);
 });
 
+test("only Windows Chromium probes disable the Autofill checks that cause failed logons (#351)", () => {
+  const probe = (os: string, extra?: string[]) => probeArgs("chromium", "chrome", "profile", "url", os, extra);
+  const disabled = (args: string[]) => args.filter((arg) => arg.startsWith("--disable-features="));
+  const guard = "--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill";
+  expect(disabled(probe("windows"))).toEqual([guard]);
+  const extra = ["--no-sandbox", "--disable-features=Foo,Bar"];
+  const windows = probe("windows", extra);
+  expect(disabled(windows)).toEqual([`${guard},Foo,Bar`]);
+  expect(windows).toContain("--no-sandbox");
+  for (const os of ["linux", "macos"]) expect(probe(os, extra).slice(-3)).toEqual([...extra, "url"]);
+});
+
 test("one probe per engine executable and run; an unanswered probe is read again", async () => {
   const answers: Array<string | null | undefined> = ["llvmpipe, or similar", undefined, "Apple M1, or similar", null];
   const calls: string[] = [];
