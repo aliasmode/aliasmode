@@ -1,0 +1,51 @@
+name: Answers of another page (temporary)
+on: { push: { branches: [tmp/whox] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: 1, os: windows-2025, cft: win64/chrome-win64, pairs: "stock,stock,chromium:windows,chromium:windows,chromium:windows,chromium:macos,chromium:linux" }
+          - { n: 2, os: windows-2025, cft: win64/chrome-win64, pairs: "firefox:windows,firefox:windows,firefox:macos,firefox:linux" }
+          - { n: 3, os: macos-26, cft: mac-arm64/chrome-mac-arm64, pairs: "stock,stock,chromium:macos,chromium:macos,chromium:windows,firefox:macos,firefox:windows" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: cd new && bun install --frozen-lockfile
+      - name: Font packs of the next release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; d="$T/packs-served"; gh run download 52163074345 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+          py=$(command -v python3 || command -v python); nohup "$py" -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 &
+          sleep 2
+      - name: Screen and time zone (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          Set-TimeZone -Id "Central Standard Time"
+      - name: Time zone (Mac)
+        if: runner.os == 'macOS'
+        run: sudo systemsetup -settimezone America/Chicago > /dev/null 2>&1 || true
+      - name: Normal Chrome
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; curl -fsSL --retry 6 --retry-all-errors -o "$T/cft.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/${{ matrix.cft }}.zip"; mkdir -p "$T/cft"
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y "-o$(cygpath -w "$T/cft")" "$(cygpath -w "$T/cft.zip")" > /dev/null; c=$(cygpath -m "$(ls "$T"/cft/*/chrome.exe)"); MSYS_NO_PATHCONV=1 icacls "$(cygpath -w "$(dirname "$c")")" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T > /dev/null; else ditto -x -k "$T/cft.zip" "$T/cft"; c=$(ls "$T"/cft/*/*.app/Contents/MacOS/* | head -1); fi
+          test -f "$c"; echo "STOCK=$c" >> "$GITHUB_ENV"
+      - name: Look
+        env: { ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733" }
+        run: |
+          set +e; cd new; bun scripts/whox/whox.ts . ${{ matrix.n }} "${{ matrix.pairs }}" ../result 2>&1 | grep -E "^visited|^FAIL" | cut -c1-200; ls -la ../result | cut -c1-120; bun scripts/gates/lab.mjs seal ../result ../whox-${{ matrix.n }}.enc; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "whox-${{ matrix.n }}", path: "whox-${{ matrix.n }}.enc", retention-days: 5 }
