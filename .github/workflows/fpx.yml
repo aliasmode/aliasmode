@@ -1,0 +1,37 @@
+name: Answers of a page (temporary)
+on: { push: { branches: [tmp/fpx] } }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: 1, os: macos-26, pairs: "firefox:windows,firefox:windows,firefox:macos" }
+          - { n: 2, os: macos-15-intel, pairs: "firefox:windows,firefox:macos" }
+          - { n: 3, os: windows-latest, pairs: "firefox:windows,firefox:macos,firefox:macos,firefox:linux" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: cd new && bun install --frozen-lockfile
+      - name: Font packs of the next release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; d="$T/packs-served"; gh run download 52163074345 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+          py=$(command -v python3 || command -v python); nohup "$py" -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 &
+          sleep 2
+      - name: Look
+        env: { ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733" }
+        run: |
+          set +e; cd new; bun scripts/fpx/fpx.ts . ${{ matrix.n }} "${{ matrix.pairs }}" ../result 2>&1 | grep -E "^visited|^FAIL" | cut -c1-200; ls -la ../result | cut -c1-120; bun scripts/gates/lab.mjs seal ../result ../fpx-${{ matrix.n }}.enc; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "fpx-${{ matrix.n }}", path: "fpx-${{ matrix.n }}.enc", retention-days: 5 }
