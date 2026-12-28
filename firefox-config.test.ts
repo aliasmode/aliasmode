@@ -259,11 +259,12 @@ test("a profile of another OS gets that OS's stock fonts; one of this computer's
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
     "font.name-list.monospace.x-tamil": "Menlo, InaiMathi", "font.name-list.serif.x-geor": "", "font.default.x-devanagari": "serif",
   });
-  // Windows gives letters coloured edges, macOS none; the text of the other profiles is drawn as this computer draws it.
-  const colouredEdges = "gfx.font_rendering.cleartype_params.cleartype_level";
-  expect(macOnWindows).toHaveProperty([colouredEdges], 0);
-  for (const prefs of [onLinux, windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
-    expect(prefs).not.toHaveProperty([colouredEdges]);
+  // Letters: coloured edges and wider bold ones are of Windows, and only Linux puts them on whole pixels. The other profiles have what this computer has.
+  const letters = (prefs: Record<string, JsonValue>) => Object.fromEntries(Object.entries(prefs).filter(([key]) => /cleartype_level|bold_simulation|subpixel-position/.test(key)));
+  expect(letters(macOnWindows)).toEqual({ "gfx.font_rendering.cleartype_params.cleartype_level": 0, "gfx.font_rendering.directwrite.bold_simulation": 0 });
+  expect(letters(onLinux)).toEqual({ "gfx.text.subpixel-position.force-enabled": true });
+  for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
+    expect(letters(prefs)).toEqual({});
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }

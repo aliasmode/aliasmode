@@ -950,7 +950,10 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   // Core Text calls Impact a bold font and macOS does not make it bolder; Windows does.
   if (os === "windows" && host === "macos") prefs["font.weight-override.Impact"] = 400;
   // macOS gives letters no coloured edges, Windows does on an opaque canvas. On Linux fontconfig says it (personaText in real-variation.ts).
-  if (os === "macos" && host === "windows") prefs["gfx.font_rendering.cleartype_params.cleartype_level"] = 0;
+  // Bold letters of a font without them are several strikes on macOS, DirectWrite makes them wider.
+  if (os === "macos" && host === "windows") Object.assign(prefs, { "gfx.font_rendering.cleartype_params.cleartype_level": 0, "gfx.font_rendering.directwrite.bold_simulation": 0 });
+  // Windows draws letters at quarters of a pixel, Linux only at whole ones with the full hinting that personaText gives them.
+  if (os === "windows" && host === "linux") prefs["gfx.text.subpixel-position.force-enabled"] = true;
   // Windows and macOS have the tabs in the title bar; a Linux desktop can put a title bar of its own above them.
   if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
   // Firefox plays protected video and encodes H.264 on Windows and macOS. On Linux both wait for a setting.
