@@ -1,0 +1,36 @@
+name: checker on Macs (temporary)
+on: { push: { branches: [tmp/chkmac] } }
+permissions: { contents: read }
+jobs:
+  chk:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: kit }
+      - uses: actions/checkout@v4
+        with: { ref: test/xclaims, path: new }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: cd new && bun install --frozen-lockfile
+      - name: Font packs of the next release and stock Chrome
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; d="$RUNNER_TEMP/packs-served"; gh run download 52163074345 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber
+          nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 &
+          S=$([ "$(uname -m)" = arm64 ] && echo mac-arm64 || echo mac-x64); mkdir "$RUNNER_TEMP/s"; curl -sSfL --retry 4 -o "$RUNNER_TEMP/s.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/$S/chrome-$S.zip"
+          ditto -x -k "$RUNNER_TEMP/s.zip" "$RUNNER_TEMP/s"; xattr -cr "$RUNNER_TEMP/s"; echo "ST=$(find "$RUNNER_TEMP/s" -path '*.app/Contents/MacOS/Google Chrome for Testing' | head -1)" >> "$GITHUB_ENV"
+      - name: Look
+        env: { ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8733", GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+        run: |
+          set +e; mkdir -p result; (
+          bun kit/scripts/chkmac/stock.ts "$ST" stock-chrome
+          bun kit/scripts/chkmac/app.ts new new chromium:macos,chromium:windows,firefox:macos,firefox:windows result
+          ) > result/log.txt 2>&1; bun new/scripts/gates/lab.mjs seal result chk.enc | tail -1; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "chkmac-${{ matrix.os }}", path: chk.enc }
