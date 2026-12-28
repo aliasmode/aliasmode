@@ -1,0 +1,21 @@
+name: Font library questions (test only)
+on:
+  push:
+    branches: [tmp/varfonts]
+jobs:
+  ask:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ask
+        run: |
+          set -e; cd scripts/ctq; tar xzf f.tgz; sw_vers -productVersion
+          clang -O1 -fobjc-arc -framework Foundation -framework CoreText -framework CoreGraphics -o ctq ctq.m
+          ./ctq ask.tsv f out.json; wc -l out.json; gzip -9 out.json
+      - uses: actions/upload-artifact@v4
+        with: { name: "ctq-${{ matrix.runner }}", path: scripts/ctq/out.json.gz }
