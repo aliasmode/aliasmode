@@ -1687,6 +1687,8 @@ export class Launcher {
       args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
         + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
       const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
+      // On Windows these Autofill checks can trigger failed logons (event 4625) on fresh profiles.
+      if (this.hostPlatform === "win32") features.push("AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill");
       // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
       // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
       // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.
