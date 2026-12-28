@@ -222,9 +222,9 @@ test("Windows, Linux and macOS pin AliasMode's own 160.0.8195.83 build", () => {
   expect(aliasmodeChromiumExecutable("/runtimes", "linux")).toBe(join("/runtimes", "chromium-160.0.8195.83-aliasmode.1", "chrome"));
   const mac = aliasmodeChromiumArchive("darwin", "arm64");
   expect(mac.url)
-    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-22/aliasmode-chromium-160.0.8195.83-macos-arm64.zip");
+    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-30/aliasmode-chromium-160.0.8195.83-macos-arm64.zip");
   expect([mac.archiveSha256, mac.executableSha256]).toEqual([
-    "7aaef22549d8cc8ece27c496b40b12d24a13167d16cfafd2ec908ad1377b8c9a",
+    "8bf4bbaaa2f78a7fe8baaa9ba23908d4afb20aea9f31a24e92448aa1e3ddda1b",
     "5ba8f34b9c08c6f78a9d46f1003fb08b0ef52bf2433b33fde8a2861b2167ed6e",
   ]);
   expect(supportsChromium155Host("darwin", "arm64")).toBe(true);
@@ -232,9 +232,9 @@ test("Windows, Linux and macOS pin AliasMode's own 160.0.8195.83 build", () => {
   expect(supportsChromium155Host("darwin", "x64")).toBe(true);
   expect(aliasmodeChromiumExecutable("/runtimes", "darwin", "x64")).toBe(aliasmodeChromiumExecutable("/runtimes", "darwin", "arm64"));
   expect(aliasmodeChromiumArchive("darwin", "x64").url)
-    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-23/aliasmode-chromium-160.0.8195.83-macos-x64.zip");
+    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-31/aliasmode-chromium-160.0.8195.83-macos-x64.zip");
   expect([aliasmodeChromiumArchive("darwin", "x64").archiveSha256, aliasmodeChromiumArchive("darwin", "x64").executableSha256]).toEqual([
-    "1b1e4f6596a656040a47a0d6e51fb6d2c4cef8c1b94f2174129f15e6bea90d39",
+    "2fd9b073a0e9c35c49a66b08b11ea5c6f4dd62ff7a4c3d2cffd46d7a8b4bf168",
     "8d6c21c88dd79906870fac439892e3a879fe9a1f0957fb1e078e8fc607a13302",
   ]);
 });
