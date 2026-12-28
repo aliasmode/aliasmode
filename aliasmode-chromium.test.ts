@@ -65,10 +65,10 @@ test("installs AliasMode's own 160 build once, beside any earlier runtime", asyn
   expect(executable).toBe(aliasmodeChromiumExecutable(root, "win32"));
   expect(release.downloads).toEqual([WINDOWS_155.url]);
   expect(WINDOWS_155.url).toBe(
-    "https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-63/aliasmode-chromium-160.0.8195.83-windows-x64.zip",
+    "https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-64/aliasmode-chromium-160.0.8195.83-windows-x64.zip",
   );
   expect([WINDOWS_155.archiveSha256, WINDOWS_155.executableSha256]).toEqual([
-    "fb0ed8967ec26f65934f150046961e755f8e9b56869e4a48d88b57475845bcda",
+    "80fd29a132ef8407c60e9719b9a40de0a837915b2d18dc778500312463182825",
     "de91f585e8dbfc9fa7f9fb1a029a7da4474b6121aa54cf1a1cb5216da86b467b",
   ]);
   expect(executable).toBe(join(root, "chromium-160.0.8195.83-aliasmode.1", "chrome.exe"));
@@ -177,7 +177,7 @@ test("a download in progress reports the bytes of its part against the pinned ar
     },
   }, "win32");
   await running;
-  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 219138173 }]);
+  expect(runtimeDownloads()).toEqual([{ runtime: "aliasmode", receivedBytes: 5, totalBytes: 219138048 }]);
   finish();
   await installed;
   expect(runtimeDownloads()).toEqual([]);
