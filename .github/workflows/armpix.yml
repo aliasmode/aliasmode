@@ -1,0 +1,16 @@
+name: JPEG XL on several processors (test only)
+on:
+  push: { branches: [tmp/jxlcpu] }
+permissions: { contents: read }
+jobs:
+  cpu:
+    strategy: { fail-fast: false, matrix: { n: [1,2,3,4,5,6,7,8,9,10], runner: [ubuntu-24.04] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          lscpu | grep "Model name"; grep -o -w "avx2\|avx512f\|avx512vbmi\|fma" /proc/cpuinfo | sort | uniq -c | tr '\n' ' '; echo; cd jxlcpu; mkdir p; tar -xzf p.tgz -C p; chmod +x t; ls p/*.jxl | wc -l
+          mkdir -p out; ./t p/*.jxl > out/plain; ./t fuse p/*.jxl > out/fuse; F16=1 ./t p/*.jxl > out/plain16; F16=1 ./t fuse p/*.jxl > out/fuse16; md5sum out/*; lscpu > out/cpu
+      - uses: actions/upload-artifact@v4
+        with: { name: "cpu-${{ matrix.n }}", path: jxlcpu/out }
