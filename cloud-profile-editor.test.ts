@@ -206,6 +206,43 @@ test("a Firefox Cloud screen edit saves the screen with its usable area and a wi
   expect(updated.payload.session).toEqual(authoritative.payload.session);
 });
 
+test("a blank Cloud screen edit saves the automatic screen, and a malformed one changes nothing", async () => {
+  const saved = { screen: process.env.ALIASMODE_HOST_SCREEN, scale: process.env.ALIASMODE_HOST_SCALE };
+  try {
+    // A 1920x1080 display at 125%, as pages measure it: 1536x864.
+    Object.assign(process.env, { ALIASMODE_HOST_SCREEN: "1920x1080", ALIASMODE_HOST_SCALE: "1.25" });
+    for (const engine of ["chromium", "firefox"] as const) {
+      let updated: any;
+      const editor = new CloudProfileEditor({
+        getProfile: async () => ({ ...response(), payload: engine === "firefox" ? firefoxPayload() : payload() }),
+        updateProfile: async (_id: string, request: unknown) => { updated = request; },
+      } as any, readOnlyStore());
+      await editor.save("cloud1", 7, { resolution: "" });
+      const profile = updated.payload.profile;
+      // Never smaller than the display, so a maximized window fits it.
+      expect(profile.screenWidth).toBeGreaterThanOrEqual(1536);
+      expect(profile.screenHeight).toBeGreaterThanOrEqual(864);
+      if (engine === "firefox") {
+        // A real Firefox reports the display it runs on.
+        expect([profile.screenWidth, profile.screenHeight]).toEqual([1536, 864]);
+        expect(profile.firefox.config).toMatchObject({ "screen.width": 1536, "screen.height": 864 });
+      }
+    }
+    const writes: string[] = [];
+    const editor = new CloudProfileEditor({
+      getProfile: async () => ({ ...response(), payload: firefoxPayload() }),
+      updateProfile: async () => { writes.push("update"); },
+    } as any, readOnlyStore());
+    await expect(editor.save("cloud1", 7, { resolution: "1920xnope" })).rejects.toThrow("invalid resolution");
+    expect(writes).toEqual([]);
+  } finally {
+    for (const [key, value] of [["ALIASMODE_HOST_SCREEN", saved.screen], ["ALIASMODE_HOST_SCALE", saved.scale]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("Firefox Cloud edits reject conversion and unsupported identity edits before moving", async () => {
   for (const set of [{ engine: "chromium" }, { platformOs: "macos" }]) {
     const writes: string[] = [];

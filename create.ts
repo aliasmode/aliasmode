@@ -99,6 +99,16 @@ export function defaultScreen(floor: { width: number; height: number } | null, r
 }
 
 /**
+ * The screen of a profile that names none. A real Firefox reports the display it runs on, and its
+ * window then fits that display; every other profile gets a random realistic resolution no smaller
+ * than that display.
+ */
+export function automaticScreen(engine: ProfileEngine, chromiumRuntime: string | undefined): { width: number; height: number } {
+  const display = hostScreenFloor(engine, chromiumRuntime);
+  return engine === "firefox" && display ? display : defaultScreen(display);
+}
+
+/**
  * The engine of a new profile that names none: AliasMode Chromium on Windows and AliasMode
  * Firefox on macOS and Linux. CloakBrowser profiles on one computer can be linked to each other.
  */
@@ -139,9 +149,7 @@ export function buildNewProfile(
     ? normalizeChromiumRuntime(input.chromiumRuntime, engine)
     : engine === "chromium" ? defaultChromiumRuntime() : undefined;
   const screen = (input.screen || "").trim();
-  // A real Firefox reports the display it runs on, and its window then fits that display.
-  const display = hostScreenFloor(engine, chromiumRuntime);
-  const selected = screen ? parseStrictResolution(screen) : engine === "firefox" && display ? display : defaultScreen(display);
+  const selected = screen ? parseStrictResolution(screen) : automaticScreen(engine, chromiumRuntime);
   const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
   const firefox = engine === "firefox"
     ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor)

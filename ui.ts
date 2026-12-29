@@ -41,7 +41,7 @@ import { ipCheckAfterOpen, openIpCheck, type IpCheckOpener, type OpenedTabs } fr
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
-import { buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./create.ts";
+import { automaticScreen, buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import { firefoxGraphicsRenderer } from "./firefox-config.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation, type FetchLike } from "./geoip.ts";
@@ -566,7 +566,9 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
   if ("emailPassword" in set) p.emailPassword = String(set.emailPassword ?? "");
   if ("twofa" in set) p.twofa = String(set.twofa ?? "");
   if ("resolution" in set) {
-    const r = parseStrictResolution(set.resolution);
+    // A blank screen goes back to the automatic choice of a new profile.
+    const blank = !String(set.resolution ?? "").trim();
+    const r = blank ? automaticScreen(profileEngine(p), p.chromiumRuntime) : parseStrictResolution(set.resolution);
     if (profileEngine(p) === "firefox" && (p.screenWidth !== r.width || p.screenHeight !== r.height)) {
       setFirefoxScreen(p, r.width, r.height);
     }

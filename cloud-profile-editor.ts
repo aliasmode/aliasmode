@@ -1,5 +1,6 @@
 import { CloudApiError, type CloudClient } from "./cloud-client.ts";
 import type { PortableProfile } from "./contracts/cloud-v1.ts";
+import { automaticScreen } from "./create.ts";
 import { convertMobilePersonaToDesktop, editedProfileHardware, isMobileUserAgent } from "./fingerprint.ts";
 import { lookupExitLocation, type FetchLike } from "./geoip.ts";
 import { mergeCookies, parseStrictCores, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictSeed, parseStrictTimezone } from "./parse.ts";
@@ -123,7 +124,9 @@ export function applyProfileEdits(profile: Profile, set: Record<string, unknown>
   if ("emailPassword" in set) profile.emailPassword = String(set.emailPassword ?? "");
   if ("twofa" in set) profile.twofa = String(set.twofa ?? "");
   if ("resolution" in set) {
-    const resolution = parseStrictResolution(set.resolution);
+    // A blank screen goes back to the automatic choice of a new profile.
+    const blank = !String(set.resolution ?? "").trim();
+    const resolution = blank ? automaticScreen(profile.engine ?? "chromium", profile.chromiumRuntime) : parseStrictResolution(set.resolution);
     if (profile.engine === "firefox" && (resolution.width !== profile.screenWidth || resolution.height !== profile.screenHeight)) {
       setFirefoxScreen(profile, resolution.width, resolution.height);
     }

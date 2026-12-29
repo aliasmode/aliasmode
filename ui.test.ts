@@ -1376,7 +1376,7 @@ test("bulk proxy edits resolve changed timezones", async () => {
 });
 
 test("single edits reject malformed resolutions without changing stored identity", async () => {
-  for (const resolution of ["", "0x0", "319x1080", "99999x1080", "1920xnope"]) {
+  for (const resolution of ["0x0", "319x1080", "99999x1080", "1920xnope"]) {
     const s = store();
     const before = s.getProfile("k1d0cd11")!;
     const res = await handleUiRequest(
@@ -1392,6 +1392,49 @@ test("single edits reject malformed resolutions without changing stored identity
     const after = s.getProfile("k1d0cd11")!;
     expect([after.screenWidth, after.screenHeight]).toEqual([before.screenWidth, before.screenHeight]);
     s.close();
+  }
+});
+
+test("a blank screen edit saves the automatic screen, which a Firefox profile takes from this computer's display", async () => {
+  const saved = { screen: process.env.ALIASMODE_HOST_SCREEN, scale: process.env.ALIASMODE_HOST_SCALE };
+  try {
+    // A 1920x1080 display at 125%, as pages measure it: 1536x864.
+    Object.assign(process.env, { ALIASMODE_HOST_SCREEN: "1920x1080", ALIASMODE_HOST_SCALE: "1.25" });
+    for (const cloud of [false, true]) {
+      for (const engine of ["chromium", "firefox"] as const) {
+        const s = store();
+        const id = engine === "firefox" ? "firefox-blank-screen" : "k1d0cd11";
+        if (engine === "firefox") s.upsertProfile(firefoxProfile(s, id));
+        // A Cloud profile open on this device is edited live through its local copy.
+        const options = cloud ? { cloudBrowser: {
+          canEditLive: () => true,
+          commitLiveEdit: async (profile: Profile) => { s.upsertProfile(profile); return true; },
+        } as any } : {};
+        for (const blank of ["", "   "]) {
+          const res = await handleUiRequest(new Request(`http://x/ui/api/profiles/${id}/update`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ set: { resolution: blank } }),
+          }), {} as any, s, null, options);
+          expect(res!.status).toBe(200);
+          expect(await res!.json()).toMatchObject({ ok: true });
+          const profile = s.getProfile(id)!;
+          // Never smaller than the display, so a maximized window fits it.
+          expect(profile.screenWidth).toBeGreaterThanOrEqual(1536);
+          expect(profile.screenHeight).toBeGreaterThanOrEqual(864);
+          if (engine === "firefox") {
+            // A real Firefox reports the display it runs on.
+            expect([profile.screenWidth, profile.screenHeight]).toEqual([1536, 864]);
+            expect(profile.firefox!.config).toMatchObject({ "screen.width": 1536, "screen.height": 864 });
+          }
+        }
+        s.close();
+      }
+    }
+  } finally {
+    for (const [key, value] of [["ALIASMODE_HOST_SCREEN", saved.screen], ["ALIASMODE_HOST_SCALE", saved.scale]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 
