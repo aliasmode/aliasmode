@@ -266,7 +266,8 @@ async function openCdp(endpoint: string, timeout: number): Promise<CdpConnection
   return connection;
 }
 
-const FINGERPRINT_URL = "https://fingerprint.aliasmode.invalid/?__aliasmode_fingerprint__=1";
+/** A page of the browser itself: a secure context where no extension runs and that the history leaves out. */
+const FINGERPRINT_URL = "chrome://version/";
 
 /**
  * The launch-time fingerprint capture of a Chromium browser, in its own background tab. Playwright's
@@ -281,20 +282,11 @@ export async function chromiumFingerprint<T>(endpoint: string, script: string, t
     ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true }));
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
     const page = (method: string, params?: object) => cdp.send(method, params, sessionId);
-    let intercepted = false;
-    cdp.on("Fetch.requestPaused", sessionId, ({ requestId, request }) => {
-      if (request.url !== FINGERPRINT_URL) return void page("Fetch.failRequest", { requestId, errorReason: "Aborted" }).catch(() => {});
-      intercepted = true;
-      const body = Buffer.from("<!doctype html><title>Fingerprint</title>").toString("base64");
-      void page("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/html" }], body }).catch(() => {});
-    });
-    await page("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     await page("Page.enable");
     const loaded = cdp.once("Page.domContentEventFired", sessionId);
     loaded.catch(() => {});
     if ((await page("Page.navigate", { url: FINGERPRINT_URL })).errorText) throw new Error("fingerprint navigation failed");
     await loaded;
-    if (!intercepted) throw new Error("fingerprint document was not fulfilled locally");
     const { result, exceptionDetails } = await page("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error("fingerprint probe failed");
     return result?.value;

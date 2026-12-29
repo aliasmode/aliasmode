@@ -52,8 +52,7 @@ function validConfig(value) {
 export function observedFirefoxCaptureUrl(value) {
   try {
     const url = new URL(value);
-    if ((url.protocol !== "http:" && url.protocol !== "https:")
-      || url.searchParams.has("__aliasmode_fingerprint__")) return undefined;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
     return url;
   } catch {}
 }

@@ -268,6 +268,8 @@ export async function fingerprintProbe(): Promise<FingerprintSample> {
     err("webgl", e);
   }
   const sha = async (s: string) => {
+    // An empty page is no secure context and has no crypto.subtle: fingerprint-capture.ts hashes the text.
+    if (!crypto.subtle) return `raw:${s}`;
     const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
     return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
   };
