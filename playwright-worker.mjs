@@ -457,6 +457,16 @@ async function readLiveLocalStorage(context, page, origin, isFirefox) {
   return page.evaluate(readOwnLocalStorage, origin);
 }
 
+async function readPageStorage(context, page, origin, isFirefox) {
+  const own = await readLiveLocalStorage(context, page, origin, isFirefox);
+  if (own?.origin !== origin) return undefined;
+  if (origin === TELEGRAM_ORIGIN
+    && (!localStorageHasTelegramAuth(own.localStorage) || await passcodeDatabasePresent(page))) {
+    return collectPasscodeStorage(page, isFirefox);
+  }
+  return { localStorage: own.localStorage };
+}
+
 async function captureLiveOrigin(context, origin, isFirefox = false) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const page = context.pages().find((candidate) => {
@@ -469,15 +479,8 @@ async function captureLiveOrigin(context, origin, isFirefox = false) {
     });
     if (!page) return null;
     try {
-      const live = await readLiveLocalStorage(context, page, origin, isFirefox);
-      if (live?.origin !== origin) continue;
-      let storage = { localStorage: live.localStorage };
-      if (origin === TELEGRAM_ORIGIN) {
-        let capturePasscode = !localStorageHasTelegramAuth(storage.localStorage);
-        if (!capturePasscode) capturePasscode = await passcodeDatabasePresent(page);
-        if (capturePasscode) storage = await collectPasscodeStorage(page, isFirefox);
-      }
-      return storage;
+      const storage = await readPageStorage(context, page, origin, isFirefox);
+      if (storage) return storage;
     } catch {}
   }
   return null;
@@ -623,8 +626,23 @@ async function collectTelegramIndexedDB(cdp, origin) {
   return databases;
 }
 
-/** A page that is no tab (no extension sees one open, the history leaves it out) and that no service worker answers. */
-async function createHiddenPage(browser, context) {
+/**
+ * A page that is no tab: no window opens, no extension can put another page there, and the history leaves
+ * it out. In Chromium no service worker answers it either.
+ */
+async function createHiddenPage(browser, context, isFirefox) {
+  if (isFirefox) {
+    // Playwright makes such a page only for its own storage state.
+    const native = context._connection?.toImpl?.(context);
+    const newPage = native?.newPage;
+    if (newPage) native.newPage = (progress) => newPage.call(native, progress, true);
+    try {
+      const page = await context.newPage();
+      return { page, close: () => page.close().catch(() => {}) };
+    } finally {
+      if (newPage) delete native.newPage;
+    }
+  }
   if (typeof context.newCDPSession !== "function" || typeof browser.newBrowserCDPSession !== "function") {
     throw new Error("hidden page target is unavailable");
   }
@@ -711,10 +729,47 @@ async function createHiddenPage(browser, context) {
   return { page, cdp, close };
 }
 
-async function createReadOnlyStorageReader(browser, context) {
-  const { page, cdp, close } = await createHiddenPage(browser, context);
+/**
+ * Opens the page that reads or writes the storage of a site, which the app answers itself. False when the
+ * browser does not open the site there: an ad blocker refuses it, or only its https address opens.
+ */
+async function openStoragePage(page, origin, timeout) {
+  const url = `${origin}${STORAGE_PATH}`;
+  const { host } = new URL(origin);
+  const isStoragePage = (target) => target.host === host && target.pathname === STORAGE_PATH;
+  const answer = (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
+  const loaded = { waitUntil: "domcontentloaded", timeout };
+  await page.route(isStoragePage, answer);
   try {
-    await cdp.send("DOMStorage.enable");
+    if (origin.startsWith("https:")) await page.goto(url, loaded);
+    else {
+      // For the address of a site without encryption, browsers try https first or show a warning. They send
+      // a form to it as it is, and warn only when the form leaves an encrypted page.
+      await page.goto("about:blank", loaded);
+      await Promise.all([
+        page.waitForURL((target) => isStoragePage(target) || target.protocol === "chrome-extension:", loaded),
+        page.evaluate((action) => {
+          const form = document.createElement("form");
+          form.method = "post";
+          form.action = action;
+          document.documentElement.append(form);
+          form.submit();
+        }, url).catch(() => {}),
+      ]);
+    }
+    return new URL(page.url()).origin === origin;
+  } catch (error) {
+    if (/ERR_BLOCKED_BY_|NS_ERROR_ABORT|NS_BINDING_ABORTED/.test(error?.message)) return false;
+    throw error;
+  } finally {
+    await page.unroute(isStoragePage, answer).catch(() => {});
+  }
+}
+
+async function createStorageReader(browser, context, isFirefox) {
+  const { page, cdp, close } = await createHiddenPage(browser, context, isFirefox);
+  try {
+    await cdp?.send("DOMStorage.enable");
   } catch (error) {
     await close();
     throw error;
@@ -722,76 +777,27 @@ async function createReadOnlyStorageReader(browser, context) {
 
   return {
     async read(origin) {
-      const url = `${origin}${STORAGE_PATH}`;
-      let intercepted = false;
-      const handler = (route) => {
-        intercepted = true;
-        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
-      };
-      await sessionStep("navigation", () => context.route(url, handler));
-      try {
-        await sessionStep("navigation", async () => {
-          await page.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
-          if (!intercepted) throw new Error("Capture navigation was not intercepted");
-          if (new URL(page.url()).origin !== origin) throw new Error("Wrong capture origin");
-        });
-        const response = await cdp.send("DOMStorage.getDOMStorageItems", {
-          storageId: { securityOrigin: origin, isLocalStorage: true },
-        });
-        const localStorage = (response.entries ?? []).map(([name, value]) => ({ name, value }));
-        const collected = origin === TELEGRAM_ORIGIN ? await collectTelegramIndexedDB(cdp, origin) : [];
-        // As for a live Telegram page: a normal A/K login is in localStorage; only a passcode login needs IndexedDB.
-        const indexedDB = localStorageHasTelegramAuth(localStorage) && !indexedDBHasTelegramAuth(collected) ? [] : collected;
-        return { localStorage, ...(indexedDB.length ? { indexedDB } : {}) };
-      } finally {
-        await context.unroute(url, handler).catch(() => {});
-      }
+      await sessionStep("navigation", async () => {
+        if (!await openStoragePage(page, origin, 10_000)) throw new Error("the browser does not open this site");
+      });
+      if (isFirefox) return readPageStorage(context, page, origin, true);
+      const response = await cdp.send("DOMStorage.getDOMStorageItems", {
+        storageId: { securityOrigin: origin, isLocalStorage: true },
+      });
+      const localStorage = (response.entries ?? []).map(([name, value]) => ({ name, value }));
+      const collected = origin === TELEGRAM_ORIGIN ? await collectTelegramIndexedDB(cdp, origin) : [];
+      // As for a live Telegram page: a normal A/K login is in localStorage; only a passcode login needs IndexedDB.
+      const indexedDB = localStorageHasTelegramAuth(localStorage) && !indexedDBHasTelegramAuth(collected) ? [] : collected;
+      return { localStorage, ...(indexedDB.length ? { indexedDB } : {}) };
     },
     close,
   };
-}
-
-async function nativeOriginStorage(context, origin) {
-  const native = context?._connection?.toImpl?.(context);
-  const trackedOrigins = native?._origins;
-  const savedOrigins = trackedOrigins instanceof Set ? [...trackedOrigins] : undefined;
-  try {
-    if (savedOrigins) {
-      trackedOrigins.clear();
-      trackedOrigins.add(origin);
-    }
-    const state = await context.storageState({ indexedDB: origin === TELEGRAM_ORIGIN });
-    const found = state?.origins?.find((candidate) => candidate?.origin === origin);
-    if (!found) {
-      if (!savedOrigins) return undefined;
-      return { localStorage: [] };
-    }
-    return {
-      localStorage: Array.isArray(found.localStorage) ? found.localStorage : [],
-      ...(origin === TELEGRAM_ORIGIN && Array.isArray(found.indexedDB)
-        ? { indexedDB: filterTelegramIndexedDB(found.indexedDB) }
-        : {}),
-    };
-  } finally {
-    if (savedOrigins) {
-      const observedDuringCapture = [...trackedOrigins];
-      trackedOrigins.clear();
-      for (const savedOrigin of savedOrigins) trackedOrigins.add(savedOrigin);
-      for (const observedOrigin of observedDuringCapture) trackedOrigins.add(observedOrigin);
-    }
-  }
 }
 
 function hasOriginPage(context, origin) {
   return context.pages().some((page) => {
     try { return new URL(page.url()).origin === origin; } catch { return false; }
   });
-}
-
-function registerNativeOrigins(context, origins) {
-  const native = context?._connection?.toImpl?.(context);
-  if (typeof native?.addVisitedOrigin !== "function") return;
-  for (const origin of origins) native.addVisitedOrigin(origin);
 }
 
 export async function captureSession(browser, payload, options = {}) {
@@ -828,22 +834,17 @@ export async function captureSession(browser, payload, options = {}) {
     } catch {}
   }
 
-  if (options.nativeStorage) registerNativeOrigins(context, origins);
   // One hidden page reads every closed origin. A failed start fails each later read at once.
   let reader;
   const readOrigin = async (origin) => {
     const live = await captureLiveOrigin(context, origin, !!options.nativeStorage);
     // Without a live tab, an open-tab capture leaves the origin to the caller's saved copy.
     if (live || seed?.openTabsOnly) return live;
-    if (!options.nativeStorage) {
-      reader ??= createReadOnlyStorageReader(browser, context);
-      return (await reader).read(origin);
-    }
     // Closed-origin storage cannot change until that origin loads again, which clears its cache entry.
     let storage = options.storageCache?.get(origin);
     if (storage) return storage;
-    storage = await nativeOriginStorage(context, origin);
-    if (!storage) throw sessionError("origin_storage");
+    reader ??= createStorageReader(browser, context, !!options.nativeStorage);
+    storage = await (await reader).read(origin);
     if (!hasOriginPage(context, origin)) options.storageCache?.set(origin, storage);
     return storage;
   };
@@ -894,14 +895,6 @@ export async function captureSession(browser, payload, options = {}) {
   } finally {
     if (reader) await closeWithin(() => reader.then((opened) => opened.close(), () => {}));
   }
-}
-
-// Loads a document in a page with no new entry in the Back history of its window.
-async function replaceDocument(page, target, timeout) {
-  await Promise.all([
-    page.waitForURL(target, { waitUntil: "domcontentloaded", timeout }),
-    page.evaluate((next) => { globalThis.location.replace(next); }, target).catch(() => {}),
-  ]);
 }
 
 function isInternalNewTabUrl(url) {
@@ -1029,68 +1022,23 @@ export async function restoreSession(browser, context, payload, options = {}) {
   const storageSource = origins.some((target) => target.indexedDB?.length)
     ? await sessionStep("origin_storage", storageScriptSource)
     : undefined;
-  // One page serves all origins. In Chromium it is no tab. In Firefox a new page is a new window,
-  // so the empty first window serves when there is one.
-  let shared;
-  let closeShared;
-  let refused = false;
-  const openShared = async () => {
-    if (!options.nativeStorage) {
-      const hidden = await createHiddenPage(browser, context);
-      closeShared = hidden.close;
-      return hidden.page;
-    }
-    const empty = refused ? undefined : context.pages().find((candidate) => {
-      try { return candidate.url() === "about:blank"; } catch { return false; }
-    });
-    const page = empty ?? await context.newPage();
-    closeShared = empty ? () => replaceDocument(page, "about:blank", 5_000).catch(() => {}) : () => page.close().catch(() => {});
-    return page;
-  };
-  // Gives no page when an extension such as an ad blocker refuses the site. Chromium then shows an error
-  // or a page of the extension. Firefox stops the load and shows that page where Playwright cannot reach
-  // it, so the next load gets a new page.
-  const load = async (url) => {
-    const page = shared ??= await openShared();
-    try {
-      if (options.nativeStorage) await replaceDocument(page, url, RESTORE_NAVIGATION_TIMEOUT_MS);
-      else await page.goto(url, { waitUntil: "domcontentloaded", timeout: RESTORE_NAVIGATION_TIMEOUT_MS });
-      return page.url().startsWith("chrome-extension:") ? undefined : page;
-    } catch (error) {
-      if (!/ERR_BLOCKED_BY_|NS_ERROR_ABORT|NS_BINDING_ABORTED/.test(error?.message)) throw error;
-      if (!options.nativeStorage) return undefined;
-      await (refused ? page.close() : page.goto("about:blank", { timeout: 5_000 })).catch(() => {});
-      refused = true;
-      shared = closeShared = undefined;
-      return undefined;
-    }
-  };
+  // One hidden page serves all origins.
+  let hidden;
   try {
   for (const target of origins) {
     await sessionStep("origin_storage", async () => {
       const existing = context.pages();
       for (const page of existing) {
-        if (page === shared) continue;
         try {
           if (new URL(page.url()).origin !== target.origin) continue;
           if (isInternalNewTabUrl(await shownPageUrl(context, page, !!options.nativeStorage))) continue;
           await page.goto("about:blank", { waitUntil: "domcontentloaded", timeout: 5_000 });
         } catch {}
       }
-      const restoreUrl = `${target.origin}${STORAGE_PATH}`;
-      let intercepted = false;
-      const handler = (route) => {
-        intercepted = true;
-        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
-      };
-      try {
-        await context.route(restoreUrl, handler);
-        // The save cannot read a refused site either, and keeps the copy that it has. The second try is
-        // for a site that only met the refusal of the site before it.
-        const page = await load(restoreUrl) ?? await load(restoreUrl);
-        if (!page) return;
-        if (!intercepted) throw new Error("Restore navigation was not intercepted");
-        if (new URL(page.url()).origin !== target.origin) throw new Error("wrong restore origin");
+      hidden ??= await createHiddenPage(browser, context, !!options.nativeStorage);
+      const { page } = hidden;
+      // The save cannot open such a site either, and keeps the copy that it has.
+      if (!await openStoragePage(page, target.origin, RESTORE_NAVIGATION_TIMEOUT_MS)) return;
       await page.evaluate(async ({ entries, databases, source, isFirefox, databaseRules }) => {
         const removeDatabase = (name) => new Promise((resolve, reject) => {
           const request = globalThis.indexedDB.deleteDatabase(name);
@@ -1128,12 +1076,9 @@ export async function restoreSession(browser, context, payload, options = {}) {
           isFirefox: !!options.nativeStorage,
           databaseRules: target.origin === TELEGRAM_ORIGIN ? TELEGRAM_AUTH_INDEXEDDB_RULES : [],
         });
-      } finally {
-        await context.unroute(restoreUrl, handler).catch(() => {});
-      }
     });
   }
-  } finally { await closeShared?.(); }
+  } finally { await hidden?.close(); }
   await sessionStep("cookie_clear", () => context.clearCookies());
   if (cookies.length) await sessionStep("cookie_add", () => context.addCookies(cookies));
   await sessionStep("navigation", () => navigatePages(context, payload.urls, !!payload.replacePages, !!options.nativeStorage));
