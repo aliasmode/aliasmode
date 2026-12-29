@@ -174,6 +174,7 @@ test("a Firefox launch shows the window label and badge and starts in the profil
     // Site caches stay across closes, up to 35 MB.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": 35 * 1024,
+    "dom.quotaManager.temporaryStorage.fixedLimit": expect.any(Number),
     // No OS or network location provider.
     "geo.provider.use_corelocation": false, "geo.provider.ms-windows-location": false, "geo.provider.use_geoclue": false,
     "geo.provider.network.url": "",
@@ -187,6 +188,21 @@ test("a Firefox launch leaves the list of languages to the engine, unless the pr
   expect(firefoxLaunchConfig(german("de-DE, de"))).not.toHaveProperty("locale:all");
   expect(firefoxLaunchConfig(german("de-DE, de"))).toMatchObject({ "navigator.language": "de-DE", "locale:language": "de", "locale:region": "DE" });
   expect(firefoxLaunchConfig(german("de-DE, de, fr"))["locale:all"]).toBe("de-DE, de, fr");
+});
+
+test("a Firefox profile shows a disk of its own, not this computer's", () => {
+  const disk = (seed: number, platformOs?: "macos") => Number(firefoxStartupPrefs({ ...profile(seed), ...(platformOs && { platformOs }) })["dom.quotaManager.temporaryStorage.fixedLimit"]) * 2048;
+  const seeds = Array.from({ length: 40 }, (_, seed) => seed);
+  const disks = seeds.map((seed) => disk(seed));
+  expect(disks).toEqual(seeds.map((seed) => disk(seed)));
+  expect(new Set(disks).size).toBe(40);
+  // Below 100 GB a page reads a tenth of the disk, and a preference of Firefox holds 31 bits.
+  for (const bytes of disks) {
+    expect(bytes).toBeGreaterThan(250e9);
+    expect(bytes / 2048).toBeLessThan(2 ** 31);
+    expect((bytes + 4096) % 2 ** 20).toBe(0);
+  }
+  expect(new Set(seeds.map((seed) => disk(seed, "macos")))).toEqual(new Set([245_107_195_904, 494_384_795_648, 994_662_584_320]));
 });
 
 test("a Firefox profile with blockMedia blocks images and video autoplay, and others do not", () => {

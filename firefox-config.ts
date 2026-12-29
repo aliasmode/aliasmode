@@ -663,6 +663,20 @@ function firefoxStartupLocale(profile: Profile): string {
 }
 
 /**
+ * Half the disk of the profile's computer, in KB: Firefox's limit for all that sites store. In
+ * navigator.storage.estimate() a page reads a tenth of a disk below 100 GB, and half of any disk where the
+ * user lets the site keep its data, so this computer's own disk would link its profiles. A Mac with 256 GB,
+ * 512 GB or 1 TB has one number for each size; a PC has what its other partitions leave.
+ */
+function halfDisk(fingerprintSeed: number, os: PersonaOs): number {
+  const draw = (name: string) => seedFraction(deterministicSeed(`${fingerprintSeed}:disk:${name}`));
+  const size = Math.floor(draw("size") * 3);
+  if (os === "macos") return [245_107_195_904, 494_384_795_648, 994_662_584_320][size]! / 2048;
+  const mebibytes = [244_198, 488_386, 953_869][size]! - 600 - Math.floor(draw("partitions") * 3000);
+  return mebibytes * 512 - 2; // A Windows volume ends one cluster before its partition.
+}
+
+/**
  * Preferences the engine applies at startup (CAMOU_PREFS_n). Without intl.locale.requested the
  * 156 engine keeps an English interface and Intl locale whatever the profile's language.
  * navigator.gpu shows where stock Firefox 156 has it: Windows and Apple graphics on macOS
@@ -716,6 +730,7 @@ export function firefoxStartupPrefs(
     // A fixed cache size (in KB) instead of one sized from free disk; pages cannot read it.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
+    "dom.quotaManager.temporaryStorage.fixedLimit": halfDisk(profile.fingerprintSeed, os),
     ...(host && host !== os ? personaOsPrefs(os, host) : {}),
     ...(host ? stockSettingPrefs(os, host, hostRelease) : {}),
     // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
