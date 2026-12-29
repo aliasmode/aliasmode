@@ -798,13 +798,14 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-timezone=America/New_York",
     "--fingerprint-locale=en-US",
     "--fingerprint-noise=2,fonts=0,webgl=0",
+    "--fingerprint-gpu-host",
     "--password-store=basic",
     "--aliasmode-window-label=Old 2 · #5 —",
     "--aliasmode-window-badge=5",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,AllowSwiftShaderFallback",
     "--allow-browser-signin=false",
     "--force-prefers-no-reduced-motion",
   ],
@@ -885,6 +886,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-timezone=America/New_York",
     "--fingerprint-locale=en-US",
     "--fingerprint-noise=2,fonts=0,webgl=0",
+    "--fingerprint-gpu-host",
     "--password-store=basic",
     "--aliasmode-window-label=Old 5 · #11 —",
     "--aliasmode-window-badge=11",
@@ -893,7 +895,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,AllowSwiftShaderFallback",
     "--allow-browser-signin=false",
     "--force-prefers-no-reduced-motion",
   ],
@@ -1824,6 +1826,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2180388072,
     "aliasmode:windowLabel": "Old 0",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -1974,6 +1977,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 4286864833,
     "aliasmode:windowLabel": "Old 1",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -2975,6 +2979,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2446687054,
     "aliasmode:windowLabel": "Old 2",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -3711,6 +3716,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2983539432,
     "aliasmode:windowLabel": "Old 3",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -3805,6 +3811,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 3601329143,
     "aliasmode:windowLabel": "Old 4",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -4812,6 +4819,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2926349783,
     "aliasmode:windowLabel": "Old 5",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -5550,6 +5558,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 3533995758,
     "aliasmode:windowLabel": "Old 6",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",

@@ -1496,14 +1496,13 @@ function ProxyTypeHint({ hint, busy, onUseType, onSaveAnyway }: {
   const box = useRef<HTMLDivElement>(null);
   // A block body: scrollIntoView returns a promise in current Chromium, and React would call it as the cleanup.
   useEffect(() => { void box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [hint]);
-  const type = proxyTypeLabel(hint.type);
-  const other = hint.alternative ? proxyTypeLabel(hint.alternative.type) : hint.type === "socks5" ? "HTTP" : hint.type === "http" ? "SOCKS5" : null;
+  const other = hint.alternative && proxyTypeLabel(hint.alternative.type);
   return (
     <div ref={box} className="modal-err proxy-type-hint" role="alert">
       <Icon name="alert" className="sm" />
       <span>
-        <strong>{t("Proxy did not connect as {type}.", { type })}</strong>{" "}
-        {hint.alternative ? t("It works as {other}.", { other: other! }) : other ? t("Check the type, or try {other}.", { other }) : t("Check the proxy details.")}
+        <strong>{other ? t("Proxy did not connect as {type}.", { type: proxyTypeLabel(hint.type) }) : proxyFailureMessage(t, hint.result.reason)}</strong>{" "}
+        {other ? t("It works as {other}.", { other }) : t("Check the proxy details.")}
       </span>
       <span className="proxy-type-actions">
         {hint.alternative && (
@@ -1517,7 +1516,7 @@ function ProxyTypeHint({ hint, busy, onUseType, onSaveAnyway }: {
   );
 }
 
-function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: ProxyCheckUiState }) {
+function ProxyCheckFeedback({ hasProxy, state, hinted }: { hasProxy: boolean; state: ProxyCheckUiState; hinted: boolean }) {
   const { t } = useTranslation();
   if (!hasProxy) return <ProxyProviderOffer placement="profile-dialog" />;
   if (state.error) {
@@ -1566,10 +1565,12 @@ function ProxyCheckFeedback({ hasProxy, state }: { hasProxy: boolean; state: Pro
   if (result.status === "failed") {
     return (
       <>
-        <div className="proxy-check-result failed" role="status">
-          <Icon name="alert" className="sm" />
-          <span>{proxyFailureMessage(t, result.reason)}</span>
-        </div>
+        {!hinted && (
+          <div className="proxy-check-result failed" role="status">
+            <Icon name="alert" className="sm" />
+            <span>{proxyFailureMessage(t, result.reason)}</span>
+          </div>
+        )}
         <ProxyProviderOffer placement="profile-dialog-check-failed" replacement />
       </>
     );
@@ -3732,6 +3733,7 @@ function App() {
   };
   const checkCreateProxy = async () => {
     const generation = ++createProxyCheckGeneration.current;
+    setCreateProxyHint(null);
     if (form.proxyType === "https") {
       setCreateProxyCheck({ checking: false, result: null, error: "unavailable" });
       return;
@@ -3972,6 +3974,7 @@ function App() {
   };
   const checkEditedProxy = async () => {
     const generation = ++editProxyCheckGeneration.current;
+    setEditProxyHint(null);
     const value = editForm.proxy ?? "";
     if (editForm.proxyType === "https" || /^\s*https:\/\//i.test(value)) {
       setEditProxyCheck({ checking: false, result: null, error: "unavailable" });
@@ -6510,7 +6513,7 @@ function App() {
                   onUseType={(type, result) => { setF("proxyType", type); setCreateProxyCheck({ checking: false, result, error: null }); }}
                   onSaveAnyway={() => void submitCreate(true)} />
               )}
-              <ProxyCheckFeedback hasProxy={createHasProxy} state={createProxyCheck} />
+              <ProxyCheckFeedback hasProxy={createHasProxy} state={createProxyCheck} hinted={!!createProxyHint} />
               {!appMode?.legacyRemote && (
                 <FingerprintPresetPicker
                   presets={presets}
@@ -6727,7 +6730,7 @@ function App() {
                       }}
                       onSaveAnyway={() => void saveEdit(true)} />
                   )}
-                  <ProxyCheckFeedback hasProxy={editHasProxy} state={editProxyCheck} />
+                  <ProxyCheckFeedback hasProxy={editHasProxy} state={editProxyCheck} hinted={!!editProxyHint} />
                   {!isCloudMode && !appMode?.legacyRemote && (
                     <>
                       <div className="proxy-check-actions">

@@ -274,6 +274,50 @@ describe("Playwright CDP compatibility patch", () => {
     }
   });
 
+  test("a service worker of the site does not answer a Firefox storage helper", async () => {
+    const { FFPage } = require(firefoxPagePath);
+    const { FFNetworkManager } = require(firefoxNetworkPath);
+    for (const isStorageStatePage of [true, false]) {
+      const sent: Array<{ method: string; params: unknown }> = [];
+      const _networkManager = Object.create(FFNetworkManager.prototype);
+      _networkManager._session = { async send(method: string, params: unknown) { sent.push({ method, params }); } };
+      await FFPage.prototype.updateRequestInterception.call({
+        _page: { isStorageStatePage, needsRequestInterception: () => true }, _networkManager,
+      });
+      expect(sent[0]).toEqual({
+        method: "Network.setRequestInterception", params: { enabled: true, bypassServiceWorker: isStorageStatePage },
+      });
+    }
+  });
+
+  test("a Firefox cookie keeps the site that embeds it", async () => {
+    const { FFBrowserContext } = require(fileURLToPath(new URL(
+      "./node_modules/playwright-core/lib/server/firefox/ffBrowser.js", import.meta.url,
+    )));
+    const own = { name: "id", value: "own", domain: "site.example", path: "/", expires: -1, httpOnly: false, secure: true, sameSite: "None" };
+    const embedded = { ...own, value: "embedded", partitionKey: { topLevelSite: "https://around.example", hasCrossSiteAncestor: true } };
+    let written: any[] = [];
+    const context = Object.create(FFBrowserContext.prototype);
+    Object.assign(context, {
+      _browser: {
+        session: {
+          async send(method: string, params: any) {
+            if (method === "Browser.getCookies") return { cookies: [own, embedded] };
+            if (method === "Browser.setCookies") written = params.cookies;
+          },
+        },
+      },
+    });
+    const cookies = await context.doGetCookies([]);
+    expect(cookies).toEqual([own, { ...embedded, partitionKey: "https://around.example", _crHasCrossSiteAncestor: true }]);
+    await context.addCookies(cookies);
+    // An engine that does not know partitions refuses the field, so only an embedded cookie has it.
+    expect(written.map(({ value, partitionKey }) => ({ value, partitionKey }))).toEqual([
+      { value: "own", partitionKey: undefined }, { value: "embedded", partitionKey: embedded.partitionKey },
+    ]);
+    expect(written[0]).not.toHaveProperty("partitionKey");
+  });
+
   test("unfiltered cookie clearing skips the unnecessary cookie read", async () => {
     const { BrowserContext } = require(browserContextPath);
     const events: string[] = [];

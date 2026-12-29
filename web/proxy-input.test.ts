@@ -253,6 +253,12 @@ test("a proxy that fails as both types stops the save without an offer", async (
   expect(await proxyPreflight({ ...proxy, type: "http" }, check)).toEqual({ ok: false, type: "http", result: failed });
 });
 
+test("a refused login is the reason that Save shows, also when only the other type gives it", async () => {
+  const refused: ProxyCheckResult = { ...failed, reason: "authentication_failed" };
+  expect(await proxyPreflight({ ...proxy, type: "http" }, checker({ http: refused, socks5: failed }).check)).toEqual({ ok: false, type: "http", result: refused });
+  expect(await proxyPreflight({ ...proxy, type: "http" }, checker({ http: failed, socks5: refused }).check)).toEqual({ ok: false, type: "http", result: refused });
+});
+
 test("a working proxy, a check that cannot run, or an unresolvable host behave as before", async () => {
   expect(await proxyPreflight(proxy, checker({ socks5: working }).check)).toEqual({ ok: true });
   expect(await proxyPreflight(proxy, checker({ socks5: new Error("unavailable") }).check)).toEqual({ ok: true });

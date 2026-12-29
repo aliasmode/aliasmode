@@ -108,7 +108,7 @@ test("a profile of the computer's own OS lists a stock system's voices, not thos
   }
   for (const key of ["voices", "voices:blockIfNotDefined", "voices:speechd"]) expect(launch("Linux x86_64", "linux")).not.toHaveProperty(key);
   // On a Mac the list is that of its own macOS version.
-  for (const [macos, stock] of [[15, "15.7.9"], [26, "26.6.2"]] as const) for (let seed = 1; seed <= 12; seed++) {
+  for (const [macos, stock] of [[15, "15.7.9"], [26, "26.6.2"], [27, "26.6.2"]] as const) for (let seed = 1; seed <= 12; seed++) {
     const names = (firefoxVoices("macos", "en-US", seed, macos) as Array<{ name: string }>).map((voice) => voice.name).sort();
     expect(names).toEqual(macVoiceLists.find((list) => list.macos === stock)!.voices.map(([name]) => name!).sort());
   }
@@ -167,6 +167,8 @@ test("a Firefox launch shows the window label and badge and starts in the profil
   expect(firefoxLaunchConfig(german, { text: "Shop · #3", badge: "3" })).toMatchObject({ "aliasmode:windowLabel": "Shop · #3", "aliasmode:windowBadge": "3" });
   // A profile with no number known has a label and no badge.
   expect(firefoxLaunchConfig(german, { text: "Shop" })).not.toHaveProperty("aliasmode:windowBadge");
+  // An add-on may open a tab, as in Firefox.
+  expect(firefoxLaunchConfig(german)["allowAddonNewtab"]).toBe(true);
   expect(firefoxStartupPrefs(german)).toEqual({
     "intl.locale.requested": "de-DE", "dom.webgpu.enabled": true, "dom.webgpu.service-workers.enabled": true, "gfx.blacklist.webgpu": 4, "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
@@ -174,11 +176,35 @@ test("a Firefox launch shows the window label and badge and starts in the profil
     // Site caches stay across closes, up to 35 MB.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": 35 * 1024,
+    "dom.quotaManager.temporaryStorage.fixedLimit": expect.any(Number),
     // No OS or network location provider.
     "geo.provider.use_corelocation": false, "geo.provider.ms-windows-location": false, "geo.provider.use_geoclue": false,
     "geo.provider.network.url": "",
   });
   expect(firefoxStartupPrefs(profile(5))["intl.locale.requested"]).toBe("en-US");
+});
+
+test("a Firefox launch leaves the list of languages to the engine, unless the profile stores its own", () => {
+  const german = (list: string) => ({ ...profile(5, { "locale:language": "de", "locale:region": "DE", "navigator.language": "de-DE", "locale:all": list }), locale: "de-DE" });
+  // The pair that profiles store: Firefox's own German build asks for "de, en-US, en".
+  expect(firefoxLaunchConfig(german("de-DE, de"))).not.toHaveProperty("locale:all");
+  expect(firefoxLaunchConfig(german("de-DE, de"))).toMatchObject({ "navigator.language": "de-DE", "locale:language": "de", "locale:region": "DE" });
+  expect(firefoxLaunchConfig(german("de-DE, de, fr"))["locale:all"]).toBe("de-DE, de, fr");
+});
+
+test("a Firefox profile shows a disk of its own, not this computer's", () => {
+  const disk = (seed: number, platformOs?: "macos") => Number(firefoxStartupPrefs({ ...profile(seed), ...(platformOs && { platformOs }) })["dom.quotaManager.temporaryStorage.fixedLimit"]) * 2048;
+  const seeds = Array.from({ length: 40 }, (_, seed) => seed);
+  const disks = seeds.map((seed) => disk(seed));
+  expect(disks).toEqual(seeds.map((seed) => disk(seed)));
+  expect(new Set(disks).size).toBe(40);
+  // Below 100 GB a page reads a tenth of the disk, and a preference of Firefox holds 31 bits.
+  for (const bytes of disks) {
+    expect(bytes).toBeGreaterThan(250e9);
+    expect(bytes / 2048).toBeLessThan(2 ** 31);
+    expect((bytes + 4096) % 2 ** 20).toBe(0);
+  }
+  expect(new Set(seeds.map((seed) => disk(seed, "macos")))).toEqual(new Set([245_107_195_904, 494_384_795_648, 994_662_584_320]));
 });
 
 test("a Firefox profile with blockMedia blocks images and video autoplay, and others do not", () => {
@@ -251,11 +277,12 @@ test("a profile of another OS gets that OS's stock fonts; one of this computer's
     "font.name-list.fantasy.x-western": "Papyrus", "font.name-list.emoji": "Apple Color Emoji",
     "font.name-list.monospace.x-tamil": "Menlo, InaiMathi", "font.name-list.serif.x-geor": "", "font.default.x-devanagari": "serif",
   });
-  // Windows gives letters coloured edges, macOS none; the text of the other profiles is drawn as this computer draws it.
-  const colouredEdges = "gfx.font_rendering.cleartype_params.cleartype_level";
-  expect(macOnWindows).toHaveProperty([colouredEdges], 0);
-  for (const prefs of [onLinux, windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
-    expect(prefs).not.toHaveProperty([colouredEdges]);
+  // Letters: coloured edges and wider bold ones are of Windows, and only Linux puts them on whole pixels. The other profiles have what this computer has.
+  const letters = (prefs: Record<string, JsonValue>) => Object.fromEntries(Object.entries(prefs).filter(([key]) => /cleartype_level|bold_simulation|subpixel-position/.test(key)));
+  expect(letters(macOnWindows)).toEqual({ "gfx.font_rendering.cleartype_params.cleartype_level": 0, "gfx.font_rendering.directwrite.bold_simulation": 0 });
+  expect(letters(onLinux)).toEqual({ "gfx.text.subpixel-position.force-enabled": true });
+  for (const prefs of [windowsOnMac, firefoxStartupPrefs(linux, "win32", "x64"), firefoxStartupPrefs(windows, "win32", "x64"), firefoxStartupPrefs(macos, "darwin", "arm64")])
+    expect(letters(prefs)).toEqual({});
   for (const [persona, platform] of [[windows, "win32"], [macos, "darwin"], [linux, "linux"], [linux, undefined], [windows, undefined]] as const) {
     expect(crossOs(firefoxStartupPrefs(persona, platform, "x64"))).toEqual([]);
   }
@@ -561,16 +588,19 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     MacIntel: ["Helvetica", "Helvetica Neue", "Geneva", "Luminari", "Galvji", "STIX Two Math", "Noto Sans Gunjala Gondi", "Noto Serif Yezidi"],
     "Linux x86_64": ["Arimo", "Tinos", "Cousine", "Noto Sans SC", "Noto Serif Yezidi", "Twemoji Mozilla"],
   };
-  // Named on a Linux computer, which draws its generic families, emoji and metric aliases in them.
+  // Named on a Linux computer, which draws its generic families, emoji, metric aliases and CJK text in them.
   const linuxOwn = ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
-    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"];
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono",
+    "Noto Sans CJK JP", "Noto Sans Mono CJK JP", "Noto Serif CJK JP", "Noto Sans CJK KR", "Noto Sans Mono CJK KR", "Noto Serif CJK KR",
+    "Noto Sans CJK SC", "Noto Sans Mono CJK SC", "Noto Serif CJK SC", "Noto Sans CJK TC", "Noto Sans Mono CJK TC", "Noto Serif CJK TC",
+    "Noto Sans CJK HK", "Noto Sans Mono CJK HK", "Noto Serif CJK HK", "Droid Sans Fallback", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei"];
   const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
   const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, "Linux x86_64")).fonts as string[]);
   expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);
   expect(lists.some((list) => list.length < linuxStock.length)).toBe(true);
   for (const list of lists) {
-    for (const font of core["Linux x86_64"]!) expect(list).toContain(font);
+    for (const font of [...core["Linux x86_64"]!, ...linuxOwn]) expect(list).toContain(font);
     expect(list.every((font) => linuxStock.includes(font) || linuxOwn.includes(font))).toBe(true);
   }
   expect(firefoxLaunchConfig(stocked(1, "Linux x86_64")).fonts).toEqual(lists[0]!);
@@ -626,6 +656,21 @@ test("most Windows Firefox profiles list voices beyond the stock set, the same o
   expect(share).toBeGreaterThan(0.5);
   expect(share).toBeLessThan(0.75);
   expect(onLinux(profile(9)).voices).toEqual(onLinux(profile(9)).voices!);
+});
+
+test("a Windows profile on Windows names the fonts that Windows installs with its language", () => {
+  const list = (locale: string, fontsDir?: string) =>
+    firefoxLaunchConfig(completeProfileFingerprint({ ...profile(1, { "navigator.platform": "Win32" }), locale }), undefined, fontsDir).fonts as string[];
+  const english = list("en-US");
+  const added = (locale: string) => list(locale).filter((font) => !english.includes(font));
+  expect(added("zh-CN")).toEqual(["DengXian", "DengXian Light", "等线", "等线 Light", "FangSong", "仿宋", "KaiTi", "楷体", "SimHei", "黑体"]);
+  for (const locale of ["zh-TW", "zh-HK", "zh-Hant-TW"]) expect(added(locale)).toContain("PMingLiU");
+  expect(added("ko-KR")).toContain("Gulim");
+  expect(added("ja")).toContain("Meiryo");
+  expect(added("ar-SA")).toContain("Arabic Typesetting");
+  expect(added("de-DE")).toEqual([]);
+  // The font pack of Windows on another OS has none of them.
+  expect(list("zh-CN", "/data/runtimes/firefox-fonts/windows-3/fonts")).not.toContain("SimHei");
 });
 
 test("a macOS profile on another computer keeps its Hiragino faces: the font pack holds them", () => {

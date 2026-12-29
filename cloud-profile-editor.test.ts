@@ -91,6 +91,19 @@ test("Cloud fingerprint edits round-trip manual timezone and OS without changing
   }
 });
 
+test("a Cloud profile that gets another system gets a release of that system", async () => {
+  const windows = payload() as any;
+  let saved = { ...windows, schemaVersion: 6, profile: { ...windows.profile, platformOs: "windows", chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2, osRelease: 11 } } };
+  const editor = new CloudProfileEditor({
+    getProfile: async () => ({ ...response(), payload: saved }),
+    updateProfile: async (_id: string, request: any) => { saved = request.payload; },
+  } as any, readOnlyStore());
+  await editor.save("cloud1", 7, { platformOs: "windows" });
+  expect(saved.profile.identity).toEqual({ gpuCatalogue: 2, osRelease: 11 });
+  await editor.save("cloud1", 7, { platformOs: "macos" });
+  expect(saved.profile.identity.osRelease).toBeGreaterThan(12);
+});
+
 test("a typed Cloud timezone and CPU count travel to every device and survive a proxy change", async () => {
   const authoritative = { ...response(), payload: payload() as any };
   const calls: string[][] = [];

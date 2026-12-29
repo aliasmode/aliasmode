@@ -400,6 +400,10 @@ export function firefoxLaunchConfig(
   if (profile.timezone) config.timezone = canonicalTimezone(profile.timezone);
   else if (typeof config.timezone === "string" && config.timezone.trim()) config.timezone = canonicalTimezone(config.timezone);
   for (const key of DROPPED_LAUNCH_KEYS) delete config[key];
+  // The engine gives a locale the language list of Firefox's own build of it: "de, en-US, en". Profiles
+  // store the pair "de-DE, de", which no build has; a longer list is the user's.
+  const locale = firefoxStartupLocale(profile);
+  if (config["locale:all"] === [...new Set([locale, new Intl.Locale(locale).language])].join(", ")) delete config["locale:all"];
   // The loopback ports this launch's pages must find closed (ports.ts closedLoopbackPorts). An engine
   // without the key ignores it; it is a launch value of this run and never stored.
   if (closedLoopbackPorts) config["aliasmode:closedLoopbackPorts"] = closedLoopbackPorts;
@@ -424,14 +428,14 @@ export function firefoxLaunchConfig(
   // Pages that run workers in parallel measure this computer's count, so more is a tell. Chromium 155 caps it the same way.
   if (Number(config["navigator.hardwareConcurrency"]) > hostCores) config["navigator.hardwareConcurrency"] = hostCores;
   // With the stock list every profile of one OS shows the same fonts.
-  if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir);
+  if (isStrings(config.fonts)) config.fonts = firefoxProfileFonts(os, config.fonts, (group) => seedFraction(seed(`fonts:${group}`)), !fontsDir, locale);
   // The voices of a stock Windows or macOS in the profile's language. Those installed on this computer
   // would be the same in all its profiles, and Russian in a US profile on a Russian Windows. A listed
   // voice that this computer has speaks through it. The voices of every Linux are speech-dispatcher's,
   // so a Linux computer shows its own and another one the grid measured on Ubuntu.
   if (config.voices === undefined && config["voices:speechd"] === undefined) {
     if (os !== "linux") {
-      config.voices = firefoxVoices(os, firefoxStartupLocale(profile), seed("voices"), os === hostOs ? hostOsRelease() : undefined);
+      config.voices = firefoxVoices(os, locale, seed("voices"), os === hostOs ? hostOsRelease() : undefined);
       config["voices:blockIfNotDefined"] ??= true;
     } else if (os !== hostOs) config["voices:speechd"] = firefoxSpeechdGrid(seed("voices"));
   }
@@ -444,6 +448,9 @@ export function firefoxLaunchConfig(
   }
   // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
   if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
+  // The engine refuses an add-on that opens a tab unless told otherwise. A wallet opens its first page
+  // in one, and its settings.
+  config["allowAddonNewtab"] = true;
   // The engine shows the label in the native window title, adding its own separator, and next to the
   // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
   // icon. An engine without the badge ignores the key.
@@ -579,34 +586,78 @@ const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_F
  * (Noto Color Emoji first) and Arial, Courier New and Times New Roman (fontconfig's aliases) in
  * these. Without the names a page saw a `serif` that no font it could name draws, and emoji came
  * from Twemoji Mozilla. A family this computer does not have stays absent, as in stock Firefox.
- * The last seven are the interface fonts of Ubuntu and GNOME desktops: `font: caption`, buttons and
- * `system-ui` read the desktop's font, and a listed one draws where a page names it.
+ * The seven after those are the interface fonts of Ubuntu and GNOME desktops: `font: caption`, buttons and
+ * `system-ui` read the desktop's font, and a listed one draws where a page names it. Chinese, Japanese
+ * and Korean text draws in the last eighteen, which the distributions install.
  * The Linux font pack has none of them, so on another OS these names stay out.
  */
 const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
   linux: ["Noto Color Emoji", "DejaVu Sans", "DejaVu Sans Mono", "DejaVu Serif", "Liberation Sans", "Liberation Mono", "Liberation Serif",
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
-    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono"],
+    "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono",
+    ...["JP", "KR", "SC", "TC", "HK"].flatMap((region) => [`Noto Sans CJK ${region}`, `Noto Sans Mono CJK ${region}`, `Noto Serif CJK ${region}`]),
+    "Droid Sans Fallback", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei"],
 };
+
+/**
+ * The fonts that Windows installs together with a language, by their names in English and in that language.
+ * Nearly every Chinese Windows has SimHei, so a Chinese profile without it stands out. The engine gives the
+ * same fonts to Chromium profiles (its patch 0270).
+ */
+const WINDOWS_LANGUAGE_FONTS: Array<[languages: string, fonts: string]> = [
+  ["zh-Hans", "DengXian,DengXian Light,等线,等线 Light,FangSong,仿宋,KaiTi,楷体,SimHei,黑体"],
+  ["zh-Hant", "DFKai-SB,標楷體,MingLiU,細明體,MingLiU_HKSCS,細明體_HKSCS,PMingLiU,新細明體"],
+  ["ja", "BIZ UDGothic,BIZ UDゴシック,BIZ UDMincho,BIZ UD明朝,BIZ UDMincho Medium,BIZ UD明朝 Medium,BIZ UDPGothic,BIZ UDPゴシック,BIZ UDPMincho,BIZ UDP明朝,BIZ UDPMincho Medium,BIZ UDP明朝 Medium,"
+    + "Meiryo,メイリオ,Meiryo UI,MS Mincho,ＭＳ 明朝,MS PMincho,ＭＳ Ｐ明朝,Yu Mincho,游明朝,Yu Mincho Demibold,游明朝 Demibold,Yu Mincho Light,游明朝 Light,"
+    + ["N-B", "N-R", "NK-B", "NK-R", "NP-B", "NP-R"].flatMap((style) => [`UD Digi Kyokasho ${style}`, `UD デジタル 教科書体 ${style}`]).join()],
+  ["ko", "Batang,바탕,BatangChe,바탕체,Dotum,돋움,DotumChe,돋움체,Gulim,굴림,GulimChe,굴림체,Gungsuh,궁서,GungsuhChe,궁서체"],
+  ["th", "Angsana New,AngsanaUPC,Browallia New,BrowalliaUPC,Cordia New,CordiaUPC,DilleniaUPC,EucrosiaUPC,FreesiaUPC,IrisUPC,JasmineUPC,KodchiangUPC,Leelawadee,LilyUPC"],
+  ["he iw", "Aharoni,David,FrankRuehl,Gisha,Levenim MT,Miriam,Miriam Fixed,Narkisim,Rod"],
+  ["ar ckb fa ku prs ps sd ug ur", "Aldhabi,Andalus,Arabic Typesetting,Microsoft Uighur,Sakkal Majalla,Simplified Arabic,Simplified Arabic Fixed,Traditional Arabic,Urdu Typesetting"],
+  ["as bn gu hi kn kok ml mr ne or pa sa si ta te",
+    "Aparajita,Gautami,Iskoola Pota,Kalinga,Kartika,Kokila,Latha,Mangal,Raavi,Sanskrit Text,Shonar Bangla,Shruti,Tunga,Utsaah,Vani,Vijaya,Vrinda"],
+  ["am chr iu km lo syr ti", "DaunPenh,DokChampa,Estrangelo Edessa,Euphemia,Khmer UI,Lao UI,MoolBoran,Nyala,Plantagenet Cherokee"],
+];
+
+function windowsLanguageFonts(locale: string): string[] {
+  const [language, ...parts] = locale.split("-");
+  const key = language !== "zh" ? language! : parts.some((part) => /^(TW|HK|MO|Hant)$/.test(part)) ? "zh-Hant" : "zh-Hans";
+  return WINDOWS_LANGUAGE_FONTS.find(([languages]) => languages.split(" ").includes(key))?.[1].split(",") ?? [];
+}
 
 /**
  * The fonts one launch shows: a stored list that is the stock list of the profile's OS, with the
  * stock families that list lacks (MISSING_STOCK_FONTS on that OS itself, PACK_FONTS on another one),
- * less the groups a Linux profile does not draw and the fonts macOS keeps to itself. A list the user
- * changed is shown as stored.
+ * less the groups a Linux profile does not draw and the fonts macOS keeps to itself. A family that
+ * this computer does not have stays absent. A list the user changed is shown as stored.
  */
-function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean): string[] {
+function firefoxProfileFonts(os: PersonaOs, stored: string[], fraction: (group: string) => number, ownOs: boolean, locale: string): string[] {
   const stock = fonts[OS_FONT_KEYS[os]] as string[];
   if (stored.length !== stock.length || !stock.every((font) => stored.includes(font))) return stored;
   const groups = os === "linux" ? LINUX_FONT_GROUPS.filter((group) => fraction(group.id) >= group.presence).flatMap((group) => group.fonts) : [];
   const hidden = (font: string) => (os === "macos" && !ownOs && MACOS_HIDDEN_FONTS.has(font))
     || (font !== "Noto Serif Yezidi" && groups.some((pattern) => pattern.endsWith("*") ? font.startsWith(pattern.slice(0, -1)) : font === pattern));
-  return [...new Set([...stored, ...(ownOs ? [...MISSING_STOCK_FONTS[os] ?? [], ...OWN_OS_FONTS[os] ?? []] : PACK_FONTS[os] ?? [])])].filter((font) => !hidden(font));
+  const shown = [...stored, ...(ownOs ? MISSING_STOCK_FONTS : PACK_FONTS)[os] ?? []].filter((font) => !hidden(font));
+  return [...new Set([...shown, ...(ownOs ? OWN_OS_FONTS[os] ?? [] : []), ...(ownOs && os === "windows" ? windowsLanguageFonts(locale) : [])])];
 }
 
 /** The profile's language for the browser interface, Intl and form messages (as upstream Camoufox sets it). */
 function firefoxStartupLocale(profile: Profile): string {
   return configuredFirefoxLocale(profile.firefox!.config) ?? normalizeProfileLocale(profile.locale) ?? "en-US";
+}
+
+/**
+ * Half the disk of the profile's computer, in KB: Firefox's limit for all that sites store. In
+ * navigator.storage.estimate() a page reads a tenth of a disk below 100 GB, and half of any disk where the
+ * user lets the site keep its data, so this computer's own disk would link its profiles. A Mac with 256 GB,
+ * 512 GB or 1 TB has one number for each size; a PC has what its other partitions leave.
+ */
+function halfDisk(fingerprintSeed: number, os: PersonaOs): number {
+  const draw = (name: string) => seedFraction(deterministicSeed(`${fingerprintSeed}:disk:${name}`));
+  const size = Math.floor(draw("size") * 3);
+  if (os === "macos") return [245_107_195_904, 494_384_795_648, 994_662_584_320][size]! / 2048;
+  const mebibytes = [244_198, 488_386, 953_869][size]! - 600 - Math.floor(draw("partitions") * 3000);
+  return mebibytes * 512 - 2; // A Windows volume ends one cluster before its partition.
 }
 
 /**
@@ -663,6 +714,7 @@ export function firefoxStartupPrefs(
     // A fixed cache size (in KB) instead of one sized from free disk; pages cannot read it.
     "browser.cache.disk.smart_size.enabled": false,
     "browser.cache.disk.capacity": SITE_CACHE_CAP_BYTES / 1024,
+    "dom.quotaManager.temporaryStorage.fixedLimit": halfDisk(profile.fingerprintSeed, os),
     ...(host && host !== os ? personaOsPrefs(os, host) : {}),
     ...(host ? stockSettingPrefs(os, host, hostRelease) : {}),
     // Never this computer's location: no OS or network provider. A profile behind a proxy gets the
@@ -897,7 +949,10 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   // Core Text calls Impact a bold font and macOS does not make it bolder; Windows does.
   if (os === "windows" && host === "macos") prefs["font.weight-override.Impact"] = 400;
   // macOS gives letters no coloured edges, Windows does on an opaque canvas. On Linux fontconfig says it (personaText in real-variation.ts).
-  if (os === "macos" && host === "windows") prefs["gfx.font_rendering.cleartype_params.cleartype_level"] = 0;
+  // Bold letters of a font without them are several strikes on macOS, DirectWrite makes them wider.
+  if (os === "macos" && host === "windows") Object.assign(prefs, { "gfx.font_rendering.cleartype_params.cleartype_level": 0, "gfx.font_rendering.directwrite.bold_simulation": 0 });
+  // Windows draws letters at quarters of a pixel, Linux only at whole ones with the full hinting that personaText gives them.
+  if (os === "windows" && host === "linux") prefs["gfx.text.subpixel-position.force-enabled"] = true;
   // Windows and macOS have the tabs in the title bar; a Linux desktop can put a title bar of its own above them.
   if (!linux && host === "linux") prefs["browser.tabs.inTitlebar"] = 1;
   // Firefox plays protected video and encodes H.264 on Windows and macOS. On Linux both wait for a setting.

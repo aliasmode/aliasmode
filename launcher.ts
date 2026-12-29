@@ -32,7 +32,6 @@ import { lstat, readdir, rm } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dlopen, ptr } from "bun:ffi";
 import type { CookieRecord, LaunchInfo, LaunchPersona, Profile, ProxySpec } from "./types.ts";
-import { cookiesForEngine } from "./parse.ts";
 import type { ProfileStore } from "./store.ts";
 import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type ProfileGeolocation } from "./geoip.ts";
 import { proxyId } from "./proxy-pool.ts";
@@ -42,8 +41,8 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  CHROMIUM_HOST_GPU_ARG, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
-  platformFromUA, proxyServerFlag, WINDOWS_FONT_PACK_RELEASE,
+  CHROMIUM_HOST_GPU_ARG, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, FONT_PACK_RELEASE, isMobileUserAgent, launchWindow,
+  platformFromUA, proxyServerFlag,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
 import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
@@ -69,7 +68,7 @@ import {
 } from "./firefox-fonts.ts";
 import { realProgramPath, renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, personaText, textBucket, writeTextBucketFontconfig, type TextBucket } from "./real-variation.ts";
-import type { EngineKind } from "./software-host.ts";
+import { headlessDrawingArgs, type EngineKind } from "./software-host.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
   ALIASMODE_CHROMIUM_HOST_SCALE,
@@ -1564,7 +1563,7 @@ export class Launcher {
       // and across thousands of Cloud profiles that reached 166 GB on one operator's
       // machine. Cookies/site data are separate stores; this only trims asset caching.
       `--disk-cache-size=${20 * 1024 * 1024}`,
-      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost, chromiumNoise(this.hostPlatform)),
+      ...deriveFingerprintFlags(fingerprintProfile, undefined, softwareHost, chromiumNoise(this.hostPlatform), hostPersonaOs(this.hostPlatform)),
       // How this profile draws text on Windows; on a computer that draws in software, its text bucket (real-variation.ts).
       ...(this.hostPlatform !== "win32" || !profile.chromiumRuntime ? []
         : softwareHost ? chromiumTextBucketArgs(textBucket(profile.fingerprintSeed, "windows")) : chromiumTextCurveArgs(profile.fingerprintSeed)),
@@ -1572,7 +1571,8 @@ export class Launcher {
       ...chromiumMediaArgs(profile),
       ...chromiumGpuCatalogueArgs(profile),
       // A Windows or Mac profile on another system: the font files of its system, which the engine shows as that system does.
-      ...chromiumOsReleaseArgs(profile, fonts?.os === "windows" ? WINDOWS_FONT_PACK_RELEASE : undefined),
+      // An older Mac profile keeps the release that its seed drew: no Mac goes back from 26 to 15.
+      ...chromiumOsReleaseArgs(profile, fonts?.os === "windows" ? FONT_PACK_RELEASE.windows : undefined),
       ...(fonts ? [`--aliasmode-${fonts.os === "macos" ? "mac" : "windows"}-fonts=${fonts.dir}`] : []),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,
@@ -1623,6 +1623,8 @@ export class Launcher {
     if (headless) args.push("--headless=new");
     // Without it a headless display has 800x600, and pop-ups and fullscreen pages get no larger.
     if (headless && profile.chromiumRuntime) args.push(`--screen-info={${profile.screenWidth}x${profile.screenHeight}}`);
+    // The same drawing with and without a window: strong checkers know SwiftShader's pictures.
+    if (headless && profile.chromiumRuntime) args.push(...headlessDrawingArgs(hostPersonaOs(this.hostPlatform)));
     if (restoreLastSession) args.push("--restore-last-session");
     // Only AliasMode's own builds keep running after the last window closes with a usable browser
     // context. On macOS the process stays without it, but reading cookies then fails.
@@ -1826,7 +1828,7 @@ export class Launcher {
     if (!pending.length) return;
     const current = pending.filter(cookieIsCurrent);
     try {
-      if (current.length) await this.setCookiesFn(ws, cookiesForEngine(current, this.store.getProfile(profileId)?.engine === "firefox" ? "firefox" : "chromium"));
+      if (current.length) await this.setCookiesFn(ws, current);
       this.store.clearPendingCookies(profileId, pending);
       this.log(`${profileId}: set ${current.length} cookie(s) added while it was closed`);
     } catch (err) {
@@ -2863,6 +2865,9 @@ export class Launcher {
     // Read before spawn: Firefox replaces its session files soon after it starts.
     const sessionCookies = nativeSessionLoaded && !restoreLastSession ? firefoxSessionCookies(userDataDir) : [];
     writeFirefoxStartupPage(userDataDir, restoreLastSession);
+    // Another copy of the session is then written over this folder. A service worker that a site left
+    // here would answer the pages that write it: the site would see them, and the write would fail.
+    if (!nativeSessionLoaded) rmSync(join(userDataDir, "serviceworker.txt"), { force: true });
     this.syncFirefoxAddons(profile, userDataDir);
     const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64";
     // On a display smaller than the profile's screen the window opens inside the display (firefoxLaunchConfig).

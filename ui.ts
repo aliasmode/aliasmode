@@ -42,13 +42,13 @@ import { ipCheckAfterOpen, openIpCheck, type IpCheckOpener, type OpenedTabs } fr
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
-import { buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./create.ts";
+import { buildNewProfile, changeSystem, defaultProfileEngine, type NewProfileInput } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import { firefoxGraphicsRenderer } from "./firefox-config.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation, type FetchLike } from "./geoip.ts";
 import { creationFingerprintEdits, normalizePresetName, normalizePresetSettings } from "./fingerprint-presets.ts";
 import { localeAfterProxyExit, localeForCountry, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
-import { parseUpdateFile, rowsToUpdates, serializeCsv, serializeAdsTxt, serializeXlsxRows, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictTimezone, parseStrictCustomNo, parseStrictCores, parseStrictSeed, decodeText, parseCookieText, cookiesForEngine } from "./parse.ts";
+import { parseUpdateFile, rowsToUpdates, serializeCsv, serializeAdsTxt, serializeXlsxRows, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictTimezone, parseStrictCustomNo, parseStrictCores, parseStrictSeed, decodeText, parseCookieText } from "./parse.ts";
 import type { ProfileExport } from "./parse.ts";
 import { writeXlsx, readXlsx } from "./xlsx.ts";
 import { generateTotp } from "./totp.ts";
@@ -578,7 +578,7 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
     if (profileEngine(p) === "firefox" && platformOs !== (p.platformOs ?? "")) {
       throw new Error("Firefox operating system cannot be changed");
     }
-    p.platformOs = platformOs;
+    changeSystem(p, platformOs);
   }
   if ("locale" in set) {
     const locale = normalizeProfileLocale(set.locale);
@@ -2632,9 +2632,8 @@ export async function handleUiRequest(
             errors.push({ id, error: "profile browser is not open", status: 409 });
             continue;
           }
-          const engine = launch.engine === "firefox" || profileEngine(store.getProfile(id)) === "firefox" ? "firefox" : "chromium";
           try {
-            await setCookies(store.getLaunch(id)!.ws, cookiesForEngine(cookies, engine));
+            await setCookies(store.getLaunch(id)!.ws, cookies);
           } catch {
             // The worker error can quote the cookie value.
             errors.push({ id, error: "cookie could not be added", status: 500 });

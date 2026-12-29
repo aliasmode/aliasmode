@@ -153,16 +153,19 @@ export function newProfileGpuIdentity(
  * without a stored anchor get none. A stored family is sent only while the profile has that family's
  * system, and the host switch only on a computer of the profile's system, so a system changed after
  * creation, or a Cloud profile opened on another system, never shows a GPU of another system.
+ * Every Linux profile on Linux shows this computer's GPU: until beta.82 the app took all Linux
+ * computers for software hosts, which do, so also profiles without a stored decision keep it.
  */
 export function chromiumGpuArgs(
   profile: Pick<Profile, "chromiumRuntime" | "identity"> & Partial<Pick<Profile, "platformOs" | "ua">>,
   env: NodeJS.ProcessEnv = process.env,
   hostOs: string = hostPlatformOs(),
 ): string[] {
-  const anchor = profile.chromiumRuntime ? profile.identity?.gpu?.anchor : undefined;
-  if (!anchor || switchOff("gpu-family", env)) return [];
+  if (!profile.chromiumRuntime || switchOff("gpu-family", env)) return [];
   // Without a platform flag the engine shows macOS on a Mac and Windows elsewhere.
   const platform = profile.platformOs || platformFromUA(profile.ua ?? "") || (hostOs === "macos" ? "macos" : "windows");
+  const anchor = platform === "linux" && hostOs === "linux" ? CHROMIUM_HOST_GPU_ANCHOR : profile.identity?.gpu?.anchor;
+  if (!anchor) return [];
   if (anchor === CHROMIUM_HOST_GPU_ANCHOR) return platform === hostOs ? [CHROMIUM_HOST_GPU_ARG] : [];
   return anchor.startsWith(`${platform}-`) ? [`${CHROMIUM_ANCHOR_SWITCH}=${anchor}`] : [];
 }
@@ -180,12 +183,12 @@ export const NEW_PROFILE_GPU_CATALOGUE = 2;
 /** Selects the release of the profile's system. */
 export const CHROMIUM_OS_RELEASE_SWITCH = "--fingerprint-os-release";
 
-/** The release of this computer's system, as the engine names it: 10 or 11 for Windows, 15 or 26 for macOS. */
+/** The release of this computer's system, as the engine names it: 10 or 11 for Windows, 13 to 27 for macOS. */
 export function hostOsRelease(platform: NodeJS.Platform = process.platform, release: string = systemRelease()): number | undefined {
   const [major = 0, , build = 0] = release.split(".").map(Number);
   if (platform === "win32") return build >= 22000 ? 11 : 10;
-  // Darwin 20 is macOS 11, Darwin 24 is macOS 15 and Darwin 25 is macOS 26.
-  if (platform === "darwin" && major >= 20) return major >= 25 ? major + 1 : major - 9;
+  // Darwin 20 is macOS 11, Darwin 24 is macOS 15, Darwin 25 is macOS 26 and Darwin 27 is macOS 27.
+  if (platform === "darwin" && major >= 20) return major > 25 ? major : major === 25 ? 26 : major - 9;
   return undefined;
 }
 
@@ -220,8 +223,8 @@ export function chromiumGpuCatalogueArgs(profile: Pick<Profile, "chromiumRuntime
   return profile.chromiumRuntime && profile.identity?.gpuCatalogue === 2 ? [`${CHROMIUM_GPU_CATALOGUE_SWITCH}=2`] : [];
 }
 
-/** The Windows release that the app's Windows font pack comes from. */
-export const WINDOWS_FONT_PACK_RELEASE = 11;
+/** The releases of Windows and macOS that the app's font packs come from. */
+export const FONT_PACK_RELEASE: Record<string, number | undefined> = { windows: 11, macos: 15 };
 
 /**
  * The system release flag of one AliasMode Chromium launch: the one that the profile stores, else
@@ -410,7 +413,9 @@ export function convertMobilePersonaToDesktop(profile: Profile): MobilePersonaCo
  * kernel version because its APIs, renderer, codecs and network behavior do
  * not change with that cosmetic flag.
  */
-export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2"): string[] {
+export function deriveFingerprintFlags(
+  profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2", hostOs: string = hostPlatformOs(),
+): string[] {
   const flags = [
     `--fingerprint=${profile.fingerprintSeed}`,
     `--fingerprint-screen-width=${profile.screenWidth}`,
@@ -452,7 +457,7 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   // so each profile keeps its own image on every launch. Version 2 (engine 160) keeps grey
   // pixels grey. `noise` is the build's value (chromiumNoise).
   if (profile.chromiumRuntime) flags.push(`--fingerprint-noise=${noise}`);
-  flags.push(...chromiumGpuArgs(profile));
+  flags.push(...chromiumGpuArgs(profile, process.env, hostOs));
   return flags;
 }
 

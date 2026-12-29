@@ -32,6 +32,10 @@
   ; a still-running browser holds stay until a later update.
   RMDir /r "$INSTDIR\cloakbrowser"
 
+  ; The Firefox engine of earlier versions put this entry into the Start menu. It opens
+  ; the engine alone: without a profile, its fingerprint and its proxy.
+  Delete "$SMPROGRAMS\AliasMode Private Browsing.lnk"
+
   Push $R0
   Push $R1
   Push $R2

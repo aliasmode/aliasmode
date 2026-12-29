@@ -141,9 +141,9 @@ export function firefoxSpeechdGrid(seed: number): JsonValue {
   return releases[Math.floor(draws(seed)() * releases.length)]!.speechd;
 }
 
-/** The voices of a Mac in this display language: the stock list of one macOS version, on a Mac that of its own. */
+/** The voices of a Mac in this display language: the stock list of one macOS version, on a Mac that of its own (macOS 27 has the list of 26). */
 function macVoiceList(locale: string, random: () => number, macos?: number): Voice[] {
-  const own = MAC_VOICE_LISTS.filter((list) => Number.parseInt(list.macos) === macos);
+  const own = MAC_VOICE_LISTS.filter((list) => Number.parseInt(list.macos) === Math.min(macos ?? 0, 26));
   const stock = pick(random, own.length ? own : MAC_VOICE_LISTS, (list) => list.weight);
   const voices = stock.voices.map(([name, lang, id]) => ({ name, lang, voiceUri: `urn:moz-tts:osx:${id}`, isDefault: false, isLocalService: true }));
   const first = voices[macDefaultVoice(voices, locale, stock.localeFirst ? "ES" : "MX")]!;

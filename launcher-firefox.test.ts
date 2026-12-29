@@ -159,7 +159,7 @@ test("Firefox sets cookies added while closed before its first page, and an edit
   });
   await launcher.start(f.profile.id, ["https://x.com/home"]);
   expect(steps).toEqual([
-    `cookies:firefox://:${JSON.stringify([{ name: "auth_token", value: "new", domain: ".x.com", path: "/" }])}`,
+    `cookies:firefox://:${JSON.stringify([{ name: "auth_token", value: "new", domain: ".x.com", path: "/", partitionKey: "https://x.com" }])}`,
     "navigate:https://x.com/home",
   ]);
   expect(f.store.getPendingCookies(f.profile.id)).toEqual([]);
@@ -730,12 +730,15 @@ test("Firefox leaves session cookies to Firefox or the Cloud copy when it does n
     writeFileSync(join(root, "sessionstore.jsonlz4"), mozLz4({
       windows: [{ tabs: [{ entries: [{ url: "https://app.example/" }], index: 1 }] }], cookies,
     }));
+    writeFileSync(join(root, "serviceworker.txt"), "9\n");
     const ensured: unknown[] = [];
     const launcher = new Launcher({ ...f.options, addNativeSessionCookies: async (_ws, added) => { ensured.push(added); return { injected: true }; } });
     const opened = await launcher.start(f.profile.id, [], { autoNavigate: false, ...options });
     expect(ensured).toEqual([]);
     // Startup page 3 loads this device's session; the Cloud coordinator's request for its copy does not.
     expect(opened.nativeSessionLoaded).toBe(options.restoreLastSession === false ? undefined : true);
+    // A site's service worker would answer the page that writes the Cloud copy.
+    expect(existsSync(join(root, "serviceworker.txt"))).toBe(options.restoreLastSession !== false);
     expect(await launcher.stop(f.profile.id)).toBe(true);
   }
 });
