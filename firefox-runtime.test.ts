@@ -96,6 +96,7 @@ test("Firefox owner sends the config and ASCII-only startup preferences in chunk
     .map((key) => process.env[key]!).join("");
   try {
     process.env.CAMOU_PREFS_3 = "stale";
+    process.env.SESSION_MANAGER = "local/x";
     const config = { voices: Array.from({ length: 120 }, (_, i) => ({ name: `Amélie ${i}`, lang: "fr-CA" })) };
     camouEnvironment(config, { "intl.locale.requested": "fr-CA", label: "Zoë" });
     expect(chunks("CAMOU_CONFIG")).toMatch(/^[\x00-\x7f]*$/);
@@ -105,6 +106,7 @@ test("Firefox owner sends the config and ASCII-only startup preferences in chunk
     expect(prefs).toMatch(/^[\x00-\x7f]*$/);
     expect(JSON.parse(prefs)).toEqual({ "intl.locale.requested": "fr-CA", label: "Zoë" });
     expect(process.env.CAMOU_PREFS_3).toBeUndefined();
+    expect(process.env.SESSION_MANAGER).toBeUndefined();
     camouEnvironment({}, undefined);
     expect(Object.keys(process.env).filter((key) => key.startsWith("CAMOU_PREFS"))).toEqual([]);
   } finally {

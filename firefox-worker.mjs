@@ -80,6 +80,8 @@ function asciiJson(value) {
 export function camouEnvironment(config, prefs) {
   setChunkedEnv("CAMOU_CONFIG", asciiJson(config));
   setChunkedEnv("CAMOU_PREFS", prefs && Object.keys(prefs).length ? asciiJson(prefs) : "");
+  // A session manager of Linux would start the program again after the next sign-in, without this configuration.
+  delete process.env.SESSION_MANAGER;
 }
 
 async function readConfig() {

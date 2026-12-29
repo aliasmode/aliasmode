@@ -168,6 +168,10 @@ test("a Firefox launch shows the window label and badge and starts in the profil
     // No OS or network location provider.
     "geo.provider.use_corelocation": false, "geo.provider.ms-windows-location": false, "geo.provider.use_geoclue": false,
     "geo.provider.network.url": "",
+    // Windows never starts the program without this configuration and the proxy.
+    "browser.taskbar.lists.enabled": false, "browser.taskbarTabs.enabled": false, "browser.privateWindowSeparation.enabled": false,
+    "toolkit.winRegisterApplicationRestart": false, "browser.startup.windowsLaunchOnLogin.enabled": false,
+    "alerts.useSystemBackend.windows.notificationserver.enabled": false,
   });
   expect(firefoxStartupPrefs(profile(5))["intl.locale.requested"]).toBe("en-US");
 });
