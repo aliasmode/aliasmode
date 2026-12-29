@@ -1010,6 +1010,30 @@ async function navigatePages(context, urls, replacePages = false, tabsInOneWindo
   if (firstError) throw firstError;
 }
 
+/**
+ * Adds cookies. The browser refuses a whole list for one cookie that it does not accept, so only that one is
+ * left out. It also keeps no cookie for more than 400 days, and Firefox drops one that asks for more.
+ */
+async function addCookies(context, cookies) {
+  const latest = Date.now() / 1000 + 400 * 86_400;
+  let added = 0;
+  let refusal;
+  const add = async (list) => {
+    try {
+      await context.addCookies(list);
+      added += list.length;
+    } catch (error) {
+      refusal ??= error;
+      if (list.length < 2) return;
+      const half = list.length >> 1;
+      await add(list.slice(0, half));
+      await add(list.slice(half));
+    }
+  };
+  await add(cookies.map((cookie) => (cookie.expires > latest ? { ...cookie, expires: latest } : cookie)));
+  if (refusal && !added) throw refusal;
+}
+
 export async function restoreSession(browser, context, payload, options = {}) {
   let bundle;
   try { bundle = JSON.parse(payload.bundle); } catch { throw sessionError("invalid_bundle"); }
@@ -1080,7 +1104,7 @@ export async function restoreSession(browser, context, payload, options = {}) {
   }
   } finally { await hidden?.close(); }
   await sessionStep("cookie_clear", () => context.clearCookies());
-  if (cookies.length) await sessionStep("cookie_add", () => context.addCookies(cookies));
+  if (cookies.length) await sessionStep("cookie_add", () => addCookies(context, cookies));
   await sessionStep("navigation", () => navigatePages(context, payload.urls, !!payload.replacePages, !!options.nativeStorage));
   return null;
 }
@@ -1237,7 +1261,7 @@ export async function operatePersistentContext(browser, context, operation, payl
   }
   if (operation === "session-restore") return restoreSession(browser, context, payload, { nativeStorage: !!options.nativeStorage });
   if (operation === "cookie-add") {
-    await context.addCookies(payload.cookies);
+    await addCookies(context, payload.cookies);
     return null;
   }
   if (operation === "cookie-harvest") return context.cookies(Array.isArray(payload.urls) && payload.urls.length ? payload.urls : SESSION_URLS);
@@ -1272,7 +1296,7 @@ export async function operatePersistentContext(browser, context, operation, payl
     ]);
     const present = new Set((await context.cookies()).map(key));
     const missing = payload.cookies.filter((cookie) => !present.has(key(cookie)));
-    if (missing.length) await context.addCookies(missing);
+    if (missing.length) await addCookies(context, missing);
     return { injected: missing.length > 0 };
   }
   if (operation === "diagnostics") {
@@ -1337,7 +1361,7 @@ async function operate(chromium, operation, payload) {
     if (operation === "session-capture") return captureSession(browser, payload);
     if (operation === "session-restore") return restoreSession(browser, context, payload);
     if (operation === "cookie-add") {
-      await context.addCookies(payload.cookies);
+      await addCookies(context, payload.cookies);
       return null;
     }
     if (operation === "cookie-harvest") return context.cookies(Array.isArray(payload.urls) && payload.urls.length ? payload.urls : SESSION_URLS);
@@ -1420,7 +1444,7 @@ async function operate(chromium, operation, payload) {
       ]);
       const present = new Set((await context.cookies()).map(key));
       const missing = payload.cookies.filter((cookie) => !present.has(key(cookie)));
-      if (missing.length) await context.addCookies(missing);
+      if (missing.length) await addCookies(context, missing);
       return { injected: missing.length > 0 };
     }
     if (operation === "diagnostics") {
