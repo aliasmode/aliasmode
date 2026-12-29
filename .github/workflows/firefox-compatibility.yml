@@ -73,15 +73,15 @@ permissions:
   actions: read
   contents: read
 
-# The aliasmode/aliasmode-firefox build.yml run under test (release gates-candidate-firefox-163-13).
+# The aliasmode/aliasmode-firefox build.yml run under test (release gates-candidate-firefox-163-17).
 # The macOS and Linux jobs install the archive of the release that the app pins; its archives are
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
 env:
-  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-13
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "52398992688"
+  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-17
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "52583206439"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
   ALIASMODE_FIREFOX_BUILD_BRANCH: tmp/ff163
-  ALIASMODE_FIREFOX_BUILD_SHA: c31ad00883ec2a7f2e53839e7e153c20b6829ec8
+  ALIASMODE_FIREFOX_BUILD_SHA: 51041c1886dd6f62f00a67a5b9340a74b6ddfef1
 
 jobs:
   windows:
