@@ -747,7 +747,7 @@ async function openStoragePage(page, origin, timeout) {
       // a form to it as it is, and warn only when the form leaves an encrypted page.
       await page.goto("about:blank", loaded);
       await Promise.all([
-        page.waitForURL((target) => isStoragePage(target) || target.protocol === "chrome-extension:", loaded),
+        page.waitForURL((target) => isStoragePage(target) || target.protocol.endsWith("-extension:"), loaded),
         page.evaluate((action) => {
           const form = document.createElement("form");
           form.method = "post";
