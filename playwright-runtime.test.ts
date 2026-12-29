@@ -109,6 +109,45 @@ test("Firefox and Chromium captures distinguish a closed window from a live blan
   }
 });
 
+test("a Firefox save keeps the cookie that a site gets itself, not one that it set inside another site", async () => {
+  const cookie = (name: string, value: string, domain = ".one.example") => ({ name, value, domain, path: "/" });
+  let jar = [
+    cookie("id", "embedded"), cookie("id", "own"), cookie("ad", "in one site"), cookie("ad", "in another"), cookie("single", "1"),
+    cookie("unknown", "a", "blocked.example"), cookie("unknown", "b", "blocked.example"),
+  ];
+  const asked: string[] = [];
+  const context = {
+    pages: () => [],
+    cookies: async () => jar,
+    async newPage() {
+      let answer: any;
+      return {
+        async route(_matches: unknown, handler: unknown) { answer = handler; },
+        async unroute() {},
+        async goto(url: string) {
+          asked.push(url);
+          if (url.includes("blocked")) throw new Error("page.goto: NS_BINDING_ABORTED");
+          await answer({ request: () => ({ headers: () => ({ cookie: "single=1; id=own" }) }), fulfill: async () => {} });
+        },
+        async close() {},
+      };
+    },
+  };
+  const storageCache = new Map();
+  const save = async () => JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true, storageCache }))
+    .cookies.map(({ name, value }: { name: string; value: string }) => `${name}=${value}`);
+  expect(await save()).toEqual(["id=own", "single=1", "unknown=a", "unknown=b"]);
+  expect(asked).toEqual(["https://one.example/", "https://blocked.example/"]);
+  // A changed embedded cookie asks for nothing again, because the site's own one is known.
+  jar = jar.map((saved) => (saved.value === "embedded" ? { ...saved, value: "embedded again" } : saved));
+  expect(await save()).toEqual(["id=own", "single=1", "unknown=a", "unknown=b"]);
+  expect(asked).toHaveLength(2);
+  // A new own cookie is asked for.
+  jar = jar.map((saved) => (saved.value === "own" ? { ...saved, value: "changed" } : saved));
+  expect(await save()).not.toContain("id=embedded again");
+  expect(asked).toHaveLength(3);
+});
+
 test("uses packaged Node bootstrap and keeps requests off argv", () => {
   const runtime = "C:\\AliasMode\\playwright";
   const command = playwrightWorkerCommand(runtime);

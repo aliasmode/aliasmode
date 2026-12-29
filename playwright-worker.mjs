@@ -790,8 +790,53 @@ async function createStorageReader(browser, context, isFirefox) {
       const indexedDB = localStorageHasTelegramAuth(localStorage) && !indexedDBHasTelegramAuth(collected) ? [] : collected;
       return { localStorage, ...(indexedDB.length ? { indexedDB } : {}) };
     },
+    /** The cookies that the browser sends to this address itself. Undefined when it does not open the site. */
+    async cookiesSentTo(address) {
+      let sent;
+      const { href } = new URL(address);
+      const matches = (target) => target.href === href;
+      const answer = (route) => {
+        sent = (route.request().headers().cookie ?? "").split("; ");
+        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
+      };
+      await page.route(matches, answer);
+      try { await page.goto(href, { waitUntil: "domcontentloaded", timeout: 10_000 }); } catch {}
+      await page.unroute(matches, answer).catch(() => {});
+      return sent;
+    },
     close,
   };
+}
+
+/**
+ * Firefox keeps the cookies of an embedded site apart from those that the same site set on its own pages.
+ * This engine reports both without a mark, and a restore would keep one of the two by chance. So of cookies
+ * that exist more than once, only the one that the browser sends to the site itself stays.
+ */
+async function withoutEmbeddedCookies(cookies, cookiesSentTo, cache) {
+  const twins = new Map();
+  for (const cookie of cookies) {
+    const key = JSON.stringify([cookie.domain, cookie.path, cookie.name]);
+    twins.set(key, [...(twins.get(key) ?? []), cookie]);
+  }
+  const embedded = new Set();
+  const sent = new Map();
+  for (const [key, same] of twins) {
+    if (same.length < 2) continue;
+    const values = JSON.stringify(same.map(({ value }) => value));
+    let known = cache.get(key);
+    // An embedded cookie can change often. The site's own one is asked for again only when it is gone.
+    if (!known || (known.values !== values && !same.some(({ value }) => value === known.own))) {
+      const [{ domain, path, name }] = same;
+      const address = `https://${domain.replace(/^\./, "")}${path}`;
+      if (!sent.has(address)) sent.set(address, await cookiesSentTo(address));
+      const own = same.find(({ value }) => sent.get(address)?.includes(`${name}=${value}`))?.value;
+      known = { values, own, answered: !!sent.get(address) };
+      cache.set(key, known);
+    }
+    if (known.answered) for (const cookie of same) if (cookie.value !== known.own) embedded.add(cookie);
+  }
+  return cookies.filter((cookie) => !embedded.has(cookie));
 }
 
 function hasOriginPage(context, origin) {
@@ -872,7 +917,7 @@ export async function captureSession(browser, payload, options = {}) {
       if (storage) byOrigin.set(origin, storage);
     }
 
-    const cookies = await sessionStep("cookies", async () => typeof context.cookies === "function"
+    let cookies = await sessionStep("cookies", async () => typeof context.cookies === "function"
       ? await context.cookies()
       : (await context.storageState()).cookies);
     if (!Array.isArray(cookies) || cookies.some((cookie) =>
@@ -885,6 +930,15 @@ export async function captureSession(browser, payload, options = {}) {
       (cookie._crHasCrossSiteAncestor !== undefined && typeof cookie._crHasCrossSiteAncestor !== "boolean") ||
       (cookie.sameSite !== undefined && !["Strict", "Lax", "None"].includes(cookie.sameSite))
     )) throw sessionError("validation");
+    if (options.nativeStorage) {
+      cookies = await withoutEmbeddedCookies(cookies, async (address) => {
+        try {
+          if (stalled || Date.now() >= deadline) return undefined;
+          reader ??= createStorageReader(browser, context, true);
+          return await within(reader.then((opened) => opened.cookiesSentTo(address)), readTimeoutMs, () => { stalled = true; });
+        } catch { return undefined; }
+      }, options.storageCache ?? new Map());
+    }
     return JSON.stringify({
       cookies,
       origins: [...byOrigin.values()],
