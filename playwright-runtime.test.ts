@@ -706,12 +706,12 @@ for (const nativeStorage of [false, true]) {
   };
 
   // uBlock Origin stops the load, and uBlock Origin Lite shows its own page instead.
-  for (const refusal of nativeStorage ? ["page.goto: NS_ERROR_ABORT", "page.goto: NS_BINDING_ABORTED"] : ["page.goto: net::ERR_BLOCKED_BY_CLIENT", ""]) {
+  for (const refusal of nativeStorage ? ["page.goto: NS_ERROR_ABORT", "page.goto: NS_BINDING_ABORTED", ""] : ["page.goto: net::ERR_BLOCKED_BY_CLIENT", ""]) {
     test(`a ${engine} restore goes on when an extension refuses one site: ${refusal || "its own page"}`, async () => {
       expect(await restored(["https://one.example", "https://ads.example", "http://ads.example", "https://two.example"], (url) => {
         if (!url.includes("ads.example")) return url;
         if (refusal) throw new Error(refusal);
-        return "chrome-extension://blocker/refused.html";
+        return `${nativeStorage ? "moz" : "chrome"}-extension://blocker/refused.html`;
       })).toEqual(["https://one.example", "https://two.example"]);
     });
   }
