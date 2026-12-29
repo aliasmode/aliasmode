@@ -1,0 +1,36 @@
+name: Letters in plain browsers (test only)
+on:
+  push: { branches: [tmp/dirs4] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac15, runner: macos-15, zip: mac-arm64/chrome-mac-arm64 }
+          - { name: mac26, runner: macos-26, zip: mac-arm64/chrome-mac-arm64 }
+          - { name: mac15x, runner: macos-15-intel, zip: mac-x64/chrome-mac-x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Plain browsers
+        shell: bash
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; V=163.0b7; B=https://archive.mozilla.org/pub/firefox/releases/$V; mkdir -p "$T/cft" "$T/stock"
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/cft.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/${{ matrix.zip }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x "$T/cft.zip" "-o$T/cft" -y > /dev/null; chrome=$(ls $T/cft/*/chrome.exe); real="C:/Program Files/Google/Chrome/Application/chrome.exe"
+            curl -fsSL --retry 6 --retry-all-errors -o "$T/ff.exe" "$B/win64/en-US/Firefox%20Setup%20$V.exe"; 7z x "$T/ff.exe" "-o$T/stock" -y > /dev/null; stock=$T/stock/core/firefox.exe
+          else
+            ditto -x -k "$T/cft.zip" "$T/cft"; chrome=$(ls -d $T/cft/*/*.app)/Contents/MacOS/"Google Chrome for Testing"; real="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            curl -fsSL --retry 6 --retry-all-errors -o "$T/ff.dmg" "$B/mac/en-US/Firefox%20$V.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1; cp -R "$T/ffmnt/Firefox.app" "$T/stock/"; stock=$T/stock/Firefox.app/Contents/MacOS/firefox
+          fi
+          mkdir -p out; for k in dirs; do for x in "chrome|$chrome|chromium" "real|$real|chromium" "firefox|$stock|firefox"; do IFS='|' read -r n p e <<< "$x"; if [ -f "$p" ]; then node kit/$k/col.mjs "out/$k-${{ matrix.name }}-$n.json" "$p" $e || true; else echo "no $n"; fi; done; done; ls -la out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "col-${{ matrix.name }}", path: out, if-no-files-found: warn }
