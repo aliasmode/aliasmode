@@ -1,7 +1,7 @@
 diff --git a/lib/server/firefox/ffBrowser.js b/lib/server/firefox/ffBrowser.js
 --- a/lib/server/firefox/ffBrowser.js
 +++ b/lib/server/firefox/ffBrowser.js
-@@ -221,7 +221,8 @@ class FFBrowserContext extends import_browserContext.BrowserContext {
+@@ -221,7 +221,8 @@
    }
    async doCreateNewPage() {
      const { targetId } = await this._browser.session.send("Browser.newPage", {
@@ -11,6 +11,42 @@ diff --git a/lib/server/firefox/ffBrowser.js b/lib/server/firefox/ffBrowser.js
      }).catch((e) => {
        if (e.message.includes("Failed to override timezone"))
          throw new Error(`Invalid timezone ID: ${this._options.timezoneId}`);
+@@ -232,7 +233,7 @@
+   async doGetCookies(urls) {
+     const { cookies } = await this._browser.session.send("Browser.getCookies", { browserContextId: this._browserContextId });
+     return network.filterCookies(cookies.map((c) => {
+-      const { name, value, domain, path, expires, httpOnly, secure, sameSite } = c;
++      const { name, value, domain, path, expires, httpOnly, secure, sameSite, partitionKey } = c;
+       return {
+         name,
+         value,
+@@ -241,13 +242,14 @@
+         expires,
+         httpOnly,
+         secure,
+-        sameSite
++        sameSite,
++        ...partitionKey ? { partitionKey: partitionKey.topLevelSite, _crHasCrossSiteAncestor: partitionKey.hasCrossSiteAncestor } : {}
+       };
+     }), urls);
+   }
+   async addCookies(cookies) {
+     const cc = network.rewriteCookies(cookies).map((c) => {
+-      const { name, value, url, domain, path, expires, httpOnly, secure, sameSite } = c;
++      const { name, value, url, domain, path, expires, httpOnly, secure, sameSite, partitionKey, _crHasCrossSiteAncestor } = c;
+       return {
+         name,
+         value,
+@@ -257,7 +259,8 @@
+         expires: expires === -1 ? void 0 : expires,
+         httpOnly,
+         secure,
+-        sameSite
++        sameSite,
++        ...partitionKey ? { partitionKey: { topLevelSite: partitionKey, hasCrossSiteAncestor: _crHasCrossSiteAncestor ?? true } } : {}
+       };
+     });
+     await this._browser.session.send("Browser.setCookies", { browserContextId: this._browserContextId, cookies: cc });
 diff --git a/lib/server/firefox/ffNetworkManager.js b/lib/server/firefox/ffNetworkManager.js
 --- a/lib/server/firefox/ffNetworkManager.js
 +++ b/lib/server/firefox/ffNetworkManager.js

@@ -32,7 +32,6 @@ import { lstat, readdir, rm } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dlopen, ptr } from "bun:ffi";
 import type { CookieRecord, LaunchInfo, LaunchPersona, Profile, ProxySpec } from "./types.ts";
-import { cookiesForEngine } from "./parse.ts";
 import type { ProfileStore } from "./store.ts";
 import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type ProfileGeolocation } from "./geoip.ts";
 import { proxyId } from "./proxy-pool.ts";
@@ -1828,7 +1827,7 @@ export class Launcher {
     if (!pending.length) return;
     const current = pending.filter(cookieIsCurrent);
     try {
-      if (current.length) await this.setCookiesFn(ws, cookiesForEngine(current, this.store.getProfile(profileId)?.engine === "firefox" ? "firefox" : "chromium"));
+      if (current.length) await this.setCookiesFn(ws, current);
       this.store.clearPendingCookies(profileId, pending);
       this.log(`${profileId}: set ${current.length} cookie(s) added while it was closed`);
     } catch (err) {

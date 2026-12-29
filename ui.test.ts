@@ -487,8 +487,7 @@ test("bulk cookie route sets open browsers now and keeps cookies for closed prof
   expect(await response!.json()).toEqual({ ok: true, count: 2, live: 2, nextStart: 1, errors: [] });
   expect(calls.map((call) => call.ws)).toEqual(["ws://chromium", "firefox://live"]);
   expect(calls[0]!.cookies[0]).toMatchObject({ name: "auth_token", sameSite: "None", secure: true, partitionKey: "https://x.com", expires: 1_800_000_000 });
-  // Firefox has no Chromium cookie partitions.
-  expect(calls[1]!.cookies[0].partitionKey).toBeUndefined();
+  expect(calls[1]!.cookies).toEqual(calls[0]!.cookies);
   expect(s.getPendingCookies("k1closed").map((cookie) => cookie.name)).toEqual(["auth_token", "ct0"]);
 
   // cookies.txt replaces a pending cookie with the same name, domain and path.
