@@ -616,6 +616,26 @@ test("native restore writes every origin in one hidden page and leaves the first
   expect([opened, closed]).toEqual([1, 1]);
 });
 
+test("a capture reads an entry whose name is a member of Storage", async () => {
+  // Such an entry is no property of the object, so Object.keys does not know it.
+  const entries = new Map([["key", "a"], ["clear", "b"], ["token", "c"]]);
+  const localStorage = {
+    length: entries.size,
+    key: (index: number) => [...entries.keys()][index],
+    getItem: (name: string) => entries.get(name),
+    token: "c",
+  };
+  const page = {
+    url: () => "https://site.example/",
+    async evaluate(script: unknown, input: unknown) {
+      return runInNewContext(`(${script})(input)`, { input, localStorage, location: { origin: "https://site.example" } });
+    },
+  };
+  const context = { pages: () => [page], cookies: async () => [] };
+  const [site] = JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true })).origins;
+  expect(site.localStorage).toEqual([...entries].map(([name, value]) => ({ name, value })));
+});
+
 test("native restore applies an explicit empty localStorage capture", async () => {
   const localStorage = { stale: "value" } as Record<string, unknown>;
   Object.defineProperties(localStorage, {

@@ -425,10 +425,10 @@ function capturedWebOriginStorage(origin, storage) {
 function readOwnLocalStorage(expectedOrigin) {
   const currentOrigin = globalThis.location.origin;
   if (currentOrigin !== expectedOrigin) return { origin: currentOrigin };
-  return {
-    origin: currentOrigin,
-    localStorage: Object.keys(globalThis.localStorage).map((name) => ({ name, value: globalThis.localStorage.getItem(name) })),
-  };
+  // Not Object.keys: it leaves out an entry whose name is a member of Storage, for example "key" or "clear".
+  const storage = globalThis.localStorage;
+  const names = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+  return { origin: currentOrigin, localStorage: names.map((name) => ({ name, value: storage.getItem(name) })) };
 }
 
 // A Chromium page reads its storage in an isolated world, so the site's own scripts never see
