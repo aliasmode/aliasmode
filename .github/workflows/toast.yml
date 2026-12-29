@@ -1,0 +1,43 @@
+name: Notifications of Windows (test only)
+on: { push: { branches: [tmp/toast] } }
+permissions: { contents: read }
+jobs:
+  toast:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: "utf-8" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - run: bun install --frozen-lockfile
+      - shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force; python -m pip install -q uiautomation pillow
+          reg add HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications /v ToastEnabled /t REG_DWORD /d 1 /f
+          reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings /v NOC_GLOBAL_SETTING_TOASTS_ENABLED /t REG_DWORD /d 1 /f
+          Get-Service WpnService,WpnUserService* | Format-Table -HideTableHeaders Status,Name; exit 0
+      - name: Engines, then the notifications
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; mkdir -p "$T/out" "$T/c" "$T/f" "$T/s"
+          gh release download gates-candidate-chromium-160-65 -R aliasmode/aliasmode-chromium -p '*win*.zip' -D "$T/c" || gh release download gates-candidate-chromium-160-65 -R aliasmode/aliasmode-chromium -D "$T/c"
+          gh release download gates-candidate-firefox-163-13 -R aliasmode/aliasmode-firefox -p '*win*' -D "$T/f"
+          curl -sSf --retry 6 --retry-all-errors -o "$T/s/s.zip" https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/win64/chrome-win64.zip
+          for d in c f s; do (cd "$T/$d"; 7z x -y "$(ls *.zip | head -1)" > /dev/null); done
+          ours=$(find "$T/c" -name chrome.exe | head -1); ff=$(find "$T/f" -name aliasmode.exe | head -1); cft=$(find "$T/s" -name chrome.exe | head -1); echo "$ours | $ff | $cft"
+          x=(--fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-platform=windows --aliasmode-window-label=Shop --aliasmode-window-badge=7)
+          server='alerts.useSystemBackend.windows.notificationserver.enabled'
+          timeout 170 python scripts/toast/toast.py ff-as-it-is firefox "$ff" "$T/out" "$server=true" > "$T/out/ff1.log" 2>&1
+          timeout 170 python scripts/toast/toast.py ff-repaired firefox "$ff" "$T/out" "$server=false" > "$T/out/ff2.log" 2>&1
+          timeout 170 python scripts/toast/toast.py ours chrome "$ours" "$T/out" "${x[@]}" > "$T/out/ours.log" 2>&1
+          timeout 170 python scripts/toast/toast.py stock chrome "$cft" "$T/out" > "$T/out/stock.log" 2>&1
+          reg query 'HKCU\Software\Classes\AppUserModelId' /s > "$T/out/aumid.txt" 2>&1; ls "$T/out" | wc -l; true
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" toast-${{ matrix.os }}.enc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "toast-${{ matrix.os }}", path: "toast-${{ matrix.os }}.enc", if-no-files-found: warn }
