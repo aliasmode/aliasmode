@@ -1,0 +1,23 @@
+name: What the Dock keeps of a closed browser (test only)
+on: { push: { branches: [tmp/dock] } }
+permissions: { contents: read }
+jobs:
+  dock:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          set +e; mkdir -p /tmp/t && cd /tmp/t
+          curl -fsSL --retry 6 --retry-all-errors -o c.zip https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; unzip -q c.zip
+          app=$(ls -d /tmp/t/chrome-mac-arm64/*.app); exe=$(ls "$app"/Contents/MacOS/* | head -1); echo "$app"
+          echo "show-recents: $(defaults read com.apple.dock show-recents 2>&1)"; echo "before: $(defaults read com.apple.dock recent-apps 2>&1 | grep -c bundle-identifier)"
+          ("$exe" --user-data-dir=/tmp/t/p --no-first-run --no-default-browser-check about:blank > c.log 2>&1 &); sleep 20; pid=$(pgrep -f "user-data-dir=/tmp/t/p" | head -1); echo "running $pid"
+          screencapture -x /tmp/t/run.png; kill $pid; sleep 6; echo "closed: $(pgrep -f 'user-data-dir=/tmp/t/p' | wc -l)"; screencapture -x /tmp/t/after.png
+          defaults read com.apple.dock recent-apps 2>&1 | grep -E "bundle-identifier|_CFURLString\"|file-label" | head -12
+          osascript -e 'tell application "System Events" to get name of every UI element of list 1 of process "Dock"' 2>&1 | head -5
+          open "$app"; sleep 10; echo "a click on the icon runs:"; ps -axo command | grep -F "$exe" | grep -v grep | grep -v -- "--type=" | head -3 | cut -c1-300
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "dock-${{ matrix.os }}", path: "/tmp/t/*.png", if-no-files-found: warn }
