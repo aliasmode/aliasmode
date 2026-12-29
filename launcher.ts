@@ -1686,7 +1686,10 @@ export class Launcher {
       // "none" or with the processor path on, Chrome downloads the model.
       args.push("--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
         + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
-      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend"];
+      // At the first tab of a new profile two parts of autofill ask Windows if the user has a password. Windows
+      // answers by a sign-in without one, which fails, and ten of them in ten minutes lock the account.
+      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend",
+        "AutofillAiWalletPrivatePasses", "AutofillAmbientAutofill"];
       // Stock Chrome on a computer that draws in software no longer falls back to SwiftShader for pages:
       // on Linux it has no WebGL, on Windows it draws WebGL with Microsoft's Basic Render Driver. The
       // engine keeps that fallback, which leaves Windows without WebGL, unless this feature is off.

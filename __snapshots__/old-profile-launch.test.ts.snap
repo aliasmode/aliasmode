@@ -25,7 +25,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=1",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 a1x42": [
@@ -53,7 +53,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-webrtc-ip=203.0.113.9",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 a2x777": [
@@ -79,7 +79,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=5",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 a3x789": [
@@ -108,7 +108,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-webrtc-ip=203.0.113.9",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 a4x647": [
@@ -134,7 +134,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=9",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 a5x1": [
@@ -162,7 +162,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-webrtc-ip=203.0.113.9",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 a6x295": [
@@ -188,7 +188,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=13",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-arm64 c0x1": [
@@ -371,7 +371,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=1",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 a1x42": [
@@ -399,7 +399,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-webrtc-ip=203.0.113.9",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 a2x777": [
@@ -425,7 +425,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=5",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 a3x789": [
@@ -454,7 +454,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-webrtc-ip=203.0.113.9",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 a4x647": [
@@ -480,7 +480,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=9",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 a5x1": [
@@ -508,7 +508,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--fingerprint-webrtc-ip=203.0.113.9",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 a6x295": [
@@ -534,7 +534,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-window-badge=13",
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "darwin-x64 c0x1": [
@@ -718,7 +718,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 a1x42": [
@@ -747,7 +747,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 a2x777": [
@@ -774,7 +774,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 a3x789": [
@@ -804,7 +804,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 a4x647": [
@@ -831,7 +831,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 a5x1": [
@@ -860,7 +860,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 a6x295": [
@@ -887,7 +887,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "linux-x64 c0x1": [
@@ -1074,7 +1074,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "win32-x64 a2x777": [
@@ -1104,7 +1104,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "win32-x64 a3x789": [
@@ -1137,7 +1137,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "win32-x64 a5x1": [
@@ -1169,7 +1169,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--proxy-server=http://u:p@198.51.100.7:8080",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "win32-x64 a6x295": [
@@ -1199,7 +1199,7 @@ exports[`old profiles launch with byte-identical arguments 1`] = `
     "--force-webrtc-ip-handling-policy=default_public_interface_only",
     "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070",
     "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none",
-    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend",
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AutofillAiWalletPrivatePasses,AutofillAmbientAutofill",
     "--allow-browser-signin=false",
   ],
   "win32-x64 c0x1": [
@@ -1782,6 +1782,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 2180388072,
     "aliasmode:windowLabel": "Old 0",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -1836,6 +1837,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 4286864833,
     "aliasmode:windowLabel": "Old 1",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -2825,6 +2827,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 2446687054,
     "aliasmode:windowLabel": "Old 2",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -3559,6 +3562,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 2983539432,
     "aliasmode:windowLabel": "Old 3",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -3613,6 +3617,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 3601329143,
     "aliasmode:windowLabel": "Old 4",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -4608,6 +4613,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 2926349783,
     "aliasmode:windowLabel": "Old 5",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
@@ -5344,6 +5350,7 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
   {
     "aliasmode:canvasSeed": 3533995758,
     "aliasmode:windowLabel": "Old 6",
+    "allowAddonNewtab": true,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
       "hw-1",
