@@ -156,6 +156,8 @@ test("a Firefox launch shows the window label and badge and starts in the profil
   expect(firefoxLaunchConfig(german, { text: "Shop · #3", badge: "3" })).toMatchObject({ "aliasmode:windowLabel": "Shop · #3", "aliasmode:windowBadge": "3" });
   // A profile with no number known has a label and no badge.
   expect(firefoxLaunchConfig(german, { text: "Shop" })).not.toHaveProperty("aliasmode:windowBadge");
+  // An add-on may open a tab, as in Firefox.
+  expect(firefoxLaunchConfig(german)["allowAddonNewtab"]).toBe(true);
   expect(firefoxStartupPrefs(german)).toEqual({
     "intl.locale.requested": "de-DE", "dom.webgpu.enabled": true, "dom.webgpu.service-workers.enabled": true, "gfx.blacklist.webgpu": 4, "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,

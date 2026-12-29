@@ -402,6 +402,9 @@ export function firefoxLaunchConfig(
   }
   // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
   if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
+  // The engine refuses an add-on that opens a tab unless told otherwise. A wallet opens its first page
+  // in one, and its settings.
+  config["allowAddonNewtab"] = true;
   // The engine shows the label in the native window title, adding its own separator, and next to the
   // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
   // icon. An engine without the badge ignores the key.
