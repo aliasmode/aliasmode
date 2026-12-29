@@ -2183,6 +2183,20 @@ test("open Local and Cloud profiles save every field; proxy and fingerprint chan
   }
 });
 
+test("a profile that gets another system gets a release of that system", async () => {
+  const s = store();
+  const { chromiumRuntime: _runtime, ...stored } = s.getProfile("k1d0cd11")!;
+  s.upsertProfile({ ...stored, id: "release1", platformOs: "windows", chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2, osRelease: 11 } });
+  const save = async (platformOs: string) => {
+    const res = await handleUiRequest(new Request("http://x/ui/api/profiles/release1/update", { method: "POST", body: JSON.stringify({ set: { platformOs } }) }), {} as any, s);
+    expect(res!.status).toBe(200);
+    return s.getProfile("release1")!.identity!.osRelease;
+  };
+  expect(await save("windows")).toBe(11);
+  expect(await save("macos")).toBeGreaterThan(12);
+  s.close();
+});
+
 test("closed fingerprint edits persist and preserve the rest of the identity", async () => {
   for (const engine of ["chromium", "firefox"] as const) {
     const s = store();

@@ -108,7 +108,7 @@ test("a profile of the computer's own OS lists a stock system's voices, not thos
   }
   for (const key of ["voices", "voices:blockIfNotDefined", "voices:speechd"]) expect(launch("Linux x86_64", "linux")).not.toHaveProperty(key);
   // On a Mac the list is that of its own macOS version.
-  for (const [macos, stock] of [[15, "15.7.9"], [26, "26.6.2"]] as const) for (let seed = 1; seed <= 12; seed++) {
+  for (const [macos, stock] of [[15, "15.7.9"], [26, "26.6.2"], [27, "26.6.2"]] as const) for (let seed = 1; seed <= 12; seed++) {
     const names = (firefoxVoices("macos", "en-US", seed, macos) as Array<{ name: string }>).map((voice) => voice.name).sort();
     expect(names).toEqual(macVoiceLists.find((list) => list.macos === stock)!.voices.map(([name]) => name!).sort());
   }

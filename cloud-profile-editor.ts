@@ -1,5 +1,6 @@
 import { CloudApiError, type CloudClient } from "./cloud-client.ts";
 import type { PortableProfile } from "./contracts/cloud-v1.ts";
+import { changeSystem } from "./create.ts";
 import { convertMobilePersonaToDesktop, editedProfileHardware, isMobileUserAgent } from "./fingerprint.ts";
 import { lookupExitLocation, type FetchLike } from "./geoip.ts";
 import { mergeCookies, parseStrictCores, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictSeed, parseStrictTimezone } from "./parse.ts";
@@ -135,7 +136,7 @@ export function applyProfileEdits(profile: Profile, set: Record<string, unknown>
     if (profile.engine === "firefox" && platformOs !== (profile.platformOs ?? "")) {
       throw new CloudProfileEditorError("Firefox operating system cannot be changed", 400);
     }
-    profile.platformOs = platformOs;
+    changeSystem(profile, platformOs);
   }
   if ("locale" in set) {
     const locale = normalizeProfileLocale(set.locale);

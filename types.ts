@@ -94,8 +94,9 @@ export interface ProfileIdentity {
   /** The engine's GPU catalogue of the profile (--fingerprint-gpu-catalogue), e.g. 2. Chromium 160 and newer. */
   gpuCatalogue?: number;
   /**
-   * The release of the computer's system when the profile was made on its own system: 10 or 11 for
-   * Windows, 15 or 26 for macOS (--fingerprint-os-release). Emoji and the taskbar are the computer's.
+   * The release of the profile's system (--fingerprint-os-release): that of the computer it was made
+   * on, else that of the font pack. 10 or 11 for Windows, 13 to 27 for macOS. Emoji and the taskbar
+   * are the computer's or the pack's.
    */
   osRelease?: number;
 }

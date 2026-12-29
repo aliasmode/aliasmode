@@ -183,12 +183,12 @@ export const NEW_PROFILE_GPU_CATALOGUE = 2;
 /** Selects the release of the profile's system. */
 export const CHROMIUM_OS_RELEASE_SWITCH = "--fingerprint-os-release";
 
-/** The release of this computer's system, as the engine names it: 10 or 11 for Windows, 15 or 26 for macOS. */
+/** The release of this computer's system, as the engine names it: 10 or 11 for Windows, 13 to 27 for macOS. */
 export function hostOsRelease(platform: NodeJS.Platform = process.platform, release: string = systemRelease()): number | undefined {
   const [major = 0, , build = 0] = release.split(".").map(Number);
   if (platform === "win32") return build >= 22000 ? 11 : 10;
-  // Darwin 20 is macOS 11, Darwin 24 is macOS 15 and Darwin 25 is macOS 26.
-  if (platform === "darwin" && major >= 20) return major >= 25 ? major + 1 : major - 9;
+  // Darwin 20 is macOS 11, Darwin 24 is macOS 15, Darwin 25 is macOS 26 and Darwin 27 is macOS 27.
+  if (platform === "darwin" && major >= 20) return major > 25 ? major : major === 25 ? 26 : major - 9;
   return undefined;
 }
 
@@ -223,8 +223,8 @@ export function chromiumGpuCatalogueArgs(profile: Pick<Profile, "chromiumRuntime
   return profile.chromiumRuntime && profile.identity?.gpuCatalogue === 2 ? [`${CHROMIUM_GPU_CATALOGUE_SWITCH}=2`] : [];
 }
 
-/** The Windows release that the app's Windows font pack comes from. */
-export const WINDOWS_FONT_PACK_RELEASE = 11;
+/** The releases of Windows and macOS that the app's font packs come from. */
+export const FONT_PACK_RELEASE: Record<string, number | undefined> = { windows: 11, macos: 15 };
 
 /**
  * The system release flag of one AliasMode Chromium launch: the one that the profile stores, else
