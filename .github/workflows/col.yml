@@ -1,0 +1,26 @@
+name: A sealed file for a local test (test only)
+on:
+  push: { branches: [tmp/emofont] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: intel, runner: macos-15-intel }
+          - { name: apple, runner: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - name: Seal
+        env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}" }
+        run: |
+          mkdir out; cp "/System/Library/Fonts/Apple Color Emoji.ttc" out/emoji.ttc; sw_vers > out/system.txt; shasum -a 256 out/emoji.ttc | cut -c1-16
+          bun scripts/gates/lab.mjs seal out "emofont-${{ matrix.name }}.enc"; ls -l "emofont-${{ matrix.name }}.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "emofont-${{ matrix.name }}", path: "emofont-${{ matrix.name }}.enc", retention-days: 1, compression-level: 0 }
