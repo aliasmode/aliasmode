@@ -41,8 +41,8 @@ import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-ex
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
 import {
-  CHROMIUM_HOST_GPU_ARG, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, isMobileUserAgent, launchWindow,
-  platformFromUA, proxyServerFlag, WINDOWS_FONT_PACK_RELEASE,
+  CHROMIUM_HOST_GPU_ARG, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, FONT_PACK_RELEASE, isMobileUserAgent, launchWindow,
+  platformFromUA, proxyServerFlag,
 } from "./fingerprint.ts";
 export { isMobileUserAgent } from "./fingerprint.ts";
 import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
@@ -1571,7 +1571,8 @@ export class Launcher {
       ...chromiumMediaArgs(profile),
       ...chromiumGpuCatalogueArgs(profile),
       // A Windows or Mac profile on another system: the font files of its system, which the engine shows as that system does.
-      ...chromiumOsReleaseArgs(profile, fonts?.os === "windows" ? WINDOWS_FONT_PACK_RELEASE : undefined),
+      // An older Mac profile keeps the release that its seed drew: no Mac goes back from 26 to 15.
+      ...chromiumOsReleaseArgs(profile, fonts?.os === "windows" ? FONT_PACK_RELEASE.windows : undefined),
       ...(fonts ? [`--aliasmode-${fonts.os === "macos" ? "mac" : "windows"}-fonts=${fonts.dir}`] : []),
     ];
     // Chromium builds with different signatures share one "Chromium Safe Storage" Keychain item,

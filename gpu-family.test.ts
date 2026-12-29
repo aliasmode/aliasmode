@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildNewProfile, freshIdentity, withDefaultBrowser } from "./create.ts";
+import { buildNewProfile, changeSystem, freshIdentity, withDefaultBrowser } from "./create.ts";
 import { chromiumGpuArgs, chromiumGpuCatalogueArgs, chromiumMediaArgs, chromiumOsReleaseArgs, deriveFingerprintFlags, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, normalizeProfileIdentity } from "./fingerprint.ts";
 import { createFirefoxProfileConfig, firefoxCardName, graphicsIdentity } from "./firefox-config.ts";
 import { detectHostGpu, hostGpu, intelMacGraphicsVendor, linuxGpuVendor, resetHostGpuForTest, spawnText, waitForHostGpu, windowsGpu } from "./host-gpu.ts";
@@ -196,7 +196,7 @@ test("new AliasMode Chromium profiles store the host GPU; CloakBrowser and hosts
   }
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "amd").identity).toEqual({ gpu: { vendor: "amd", anchor: "host" }, mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
   expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host }, () => false, undefined, "").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, ...ownRelease });
-  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "linux" ? "macos" : "linux" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2 });
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: host === "linux" ? "macos" : "linux" }, () => false, undefined, "nvidia").identity).toEqual({ mediaCatalogue: 2, gpuCatalogue: 2, ...(host === "linux" ? { osRelease: 15 } : {}) });
   expect(buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   expect(buildNewProfile({ engine: "firefox", platformOs: host }, () => false, undefined, "nvidia").identity).toBeUndefined();
   const imported = withDefaultBrowser({ ...buildNewProfile({ chromiumRuntime: "cloakbrowser", platformOs: host }, () => false), engine: undefined, extensions: ["abcdefghijklmnopabcdefghijklmnop"] }, "amd");
@@ -389,24 +389,46 @@ test("a profile of this computer's own system launches with the release it was m
   expect(hostOsRelease("win32", "10.0.19045")).toBe(10);
   expect(hostOsRelease("darwin", "24.6.0")).toBe(15);
   expect(hostOsRelease("darwin", "25.1.0")).toBe(26);
+  expect(hostOsRelease("darwin", "27.0.0")).toBe(27);
   expect(hostOsRelease("linux", "6.8.0-138-generic")).toBeUndefined();
   expect(chromiumOsReleaseArgs({ chromiumRuntime: "aliasmode", identity: { osRelease: 11 } })).toEqual(["--fingerprint-os-release=11"]);
   expect(chromiumOsReleaseArgs({ chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2 } })).toEqual([]);
   expect(chromiumOsReleaseArgs({ identity: { osRelease: 11 } })).toEqual([]);
-  const other = hostPlatformOs() === "macos" ? "linux" : "macos";
-  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: other }, () => false, undefined, "").identity?.osRelease).toBeUndefined();
+  expect(buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "linux" }, () => false, undefined, "").identity?.osRelease).toBeUndefined();
   const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64" });
   const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, ""), identity: { gpuCatalogue: 2, osRelease: 11 } };
   expect(launcher.buildArgs(profile, 9444, "C:\\data\\profile", [])).toContain("--fingerprint-os-release=11");
 });
 
-test("a Windows profile with the font pack has the release of its fonts, unless it stores one", () => {
-  const made = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows" }, () => false, undefined, "");
+test("a profile that gets another system gets a release of that system", () => {
+  const made = (platformOs: string) => buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false, undefined, "").identity?.osRelease;
+  const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "macos" }, () => false, undefined, "");
+  for (const platformOs of ["windows", "linux", "macos", "windows"]) {
+    changeSystem(profile, platformOs);
+    expect(profile.platformOs).toBe(platformOs);
+    expect(profile.identity?.osRelease).toBe(made(platformOs));
+  }
+  // The same system again keeps the stored release, and an older profile gets none.
+  const windows10 = { ...profile, identity: { ...profile.identity, osRelease: 10 } };
+  changeSystem(windows10, "windows");
+  expect(windows10.identity.osRelease).toBe(10);
+  const older = { ...profile, identity: { mediaCatalogue: 2 } };
+  changeSystem(older, "macos");
+  expect(older.identity).toEqual({ mediaCatalogue: 2 });
+});
+
+test("a Windows or Mac profile with a font pack has the release of its fonts, unless it stores one", () => {
+  const create = (platformOs: "windows" | "macos") => buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false, undefined, "");
+  const made = create("windows"), mac = create("macos");
   expect(made.identity?.osRelease).toBe(hostPlatformOs() === "windows" ? hostOsRelease() : 11);
+  expect(mac.identity?.osRelease).toBe(hostPlatformOs() === "macos" ? hostOsRelease() : 15);
   const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "linux", hostArch: "x64" });
-  const release = (identity: typeof made.identity, dir?: string) => launcher
-    .buildArgs({ ...made, identity }, 9444, "/data/profile", [], undefined, false, false, undefined, false, undefined, false, dir ? { os: "windows", dir } : undefined)
+  const release = (identity: typeof made.identity, dir?: string, profile = made) => launcher
+    .buildArgs({ ...profile, identity }, 9444, "/data/profile", [], undefined, false, false, undefined, false, undefined, false, dir ? { os: profile === mac ? "macos" : "windows", dir } : undefined)
     .filter((arg) => arg.startsWith("--fingerprint-os-release="));
+  // A Mac profile from before keeps the release of its seed.
+  expect(release({ mediaCatalogue: 2 }, "/fonts", mac)).toEqual([]);
+  expect(release({ osRelease: 15 }, "/fonts", mac)).toEqual(["--fingerprint-os-release=15"]);
   expect(release({ mediaCatalogue: 2 }, "/fonts")).toEqual(["--fingerprint-os-release=11"]);
   expect(release({ osRelease: 10 }, "/fonts")).toEqual(["--fingerprint-os-release=10"]);
   expect(release({ mediaCatalogue: 2 })).toEqual([]);

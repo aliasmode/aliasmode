@@ -42,7 +42,7 @@ import { ipCheckAfterOpen, openIpCheck, type IpCheckOpener, type OpenedTabs } fr
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
-import { buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./create.ts";
+import { buildNewProfile, changeSystem, defaultProfileEngine, type NewProfileInput } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import { firefoxGraphicsRenderer } from "./firefox-config.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation, type FetchLike } from "./geoip.ts";
@@ -578,7 +578,7 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
     if (profileEngine(p) === "firefox" && platformOs !== (p.platformOs ?? "")) {
       throw new Error("Firefox operating system cannot be changed");
     }
-    p.platformOs = platformOs;
+    changeSystem(p, platformOs);
   }
   if ("locale" in set) {
     const locale = normalizeProfileLocale(set.locale);

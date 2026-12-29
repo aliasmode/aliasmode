@@ -13,7 +13,7 @@
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
 import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaOs, normalizeChromiumRuntime, syncFirefoxTimezone } from "./firefox-config.ts";
 import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
-import { deterministicSeed, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff, WINDOWS_FONT_PACK_RELEASE } from "./fingerprint.ts";
+import { deterministicSeed, FONT_PACK_RELEASE, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
 import { hostGpu } from "./host-gpu.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
@@ -145,12 +145,27 @@ function newProfileGpuVendor(): string | undefined {
   return switchOff("gpu-family") ? undefined : hostGpu()?.vendor;
 }
 
+/**
+ * The release of this system for a profile made on this computer. On another system a Windows or
+ * Mac profile has the fonts and the emoji of the font pack.
+ */
+function osReleaseHere(platformOs: string): number | undefined {
+  return platformOs === hostPlatformOs() ? hostOsRelease() : FONT_PACK_RELEASE[platformOs];
+}
+
 /** The identity of an AliasMode Chromium profile with this system, made on this computer. */
 function chromiumIdentityHere(platformOs: string, gpuVendor: string | undefined) {
-  const host = hostPlatformOs();
-  // On another system a Windows profile has the fonts and the emoji of the font pack.
-  const osRelease = platformOs === host ? hostOsRelease() : platformOs === "windows" ? WINDOWS_FONT_PACK_RELEASE : undefined;
-  return newChromiumIdentity(newProfileGpuIdentity(platformOs, host, gpuVendor), osRelease);
+  return newChromiumIdentity(newProfileGpuIdentity(platformOs, hostPlatformOs(), gpuVendor), osReleaseHere(platformOs));
+}
+
+/** Changes the system of a Chromium profile. The stored release is one of the old system, so the new one gets its own. */
+export function changeSystem(profile: Profile, platformOs: string): void {
+  if (profile.identity?.gpuCatalogue === 2 && platformOs !== profile.platformOs) {
+    const { osRelease: _old, ...identity } = profile.identity;
+    const osRelease = osReleaseHere(platformOs || platformFromUA(profile.ua) || hostPlatformOs());
+    profile.identity = { ...identity, ...(osRelease ? { osRelease } : {}) };
+  }
+  profile.platformOs = platformOs;
 }
 
 /** `gpuVendor` is this computer's GPU vendor: a new profile claims a GPU of that vendor where it can. */
