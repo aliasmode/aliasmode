@@ -1,0 +1,1 @@
+lab().then((page) => { page.v.screen = [screen.width, screen.height, screen.availWidth, screen.availHeight, screen.colorDepth, devicePixelRatio, outerWidth - innerWidth]; chrome.runtime.sendMessage({ page }); });

@@ -1,0 +1,13 @@
+// node files.mjs <chrome> [flags…]: the type that a page reads for a file of each name (from names.txt)
+import { spawn } from "node:child_process"; import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs"; import { createServer } from "node:http"; import { tmpdir } from "node:os"; import { join } from "node:path";
+const [exe, ...flags] = process.argv.slice(2), dir = mkdtempSync(join(tmpdir(), "osp-")), f = join(dir, "files"); mkdirSync(f);
+const names = readFileSync(new URL("./names.txt", import.meta.url), "utf8").split(/\s+/).filter(Boolean).map((x) => "a." + x); for (const n of names) writeFileSync(join(f, n), "x");
+const srv = createServer((q, r) => { r.setHeader("content-type", "text/html"); r.end("<!doctype html><title>x</title><input type=file multiple>"); }).listen(0, "127.0.0.1"); await new Promise((r) => srv.on("listening", r)); const url = `http://127.0.0.1:${srv.address().port}/`;
+const p = spawn(exe, [...(process.env.SANDBOX ? [] : ["--no-sandbox"]), `--user-data-dir=${join(dir, "p")}`, "--no-first-run", "--remote-debugging-port=0", ...flags, url], { stdio: "ignore" });
+let port; for (let i = 0; i < 100 && !port; i++) { await new Promise((r) => setTimeout(r, 200)); const x = join(dir, "p", "DevToolsActivePort"); if (existsSync(x)) port = readFileSync(x, "utf8").split("\n")[0]; }
+let t; for (let i = 0; i < 50 && !t; i++) { t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === "page" && x.url === url); if (!t) await new Promise((r) => setTimeout(r, 200)); }
+const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => ws.onopen = r); let id = 0; const w = new Map(); ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) w.get(m.id)(m); };
+const send = (method, params = {}) => new Promise((r) => { w.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+await new Promise((r) => setTimeout(r, 800)); await send("DOM.enable"); const d = await send("DOM.getDocument"); const i = await send("DOM.querySelector", { nodeId: d.result.root.nodeId, selector: "input" });
+await send("DOM.setFileInputFiles", { nodeId: i.result.nodeId, files: names.map((n) => join(f, n)) });
+const r = await send("Runtime.evaluate", { expression: "JSON.stringify(Object.fromEntries([...document.querySelector('input').files].map(f=>[f.name.slice(2),f.type])))", returnByValue: true }); console.log(r.result.result.value); p.kill("SIGKILL"); await new Promise((r) => setTimeout(r, 500)); try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} process.exit(0);

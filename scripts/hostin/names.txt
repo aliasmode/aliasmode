@@ -1,0 +1,7 @@
+jpg jpeg png gif webp bmp tif tiff ico svg heic heif avif jfif psd ai eps raw cr2 nef dng xcf
+mp4 m4v mov avi mkv webm wmv flv mpg mpeg 3gp 3g2 ogv ts mts m2ts vob
+mp3 wav m4a aac flac ogg oga opus wma aif aiff mid midi amr weba m3u m3u8
+pdf doc docx dot dotx xls xlsx xlsm ppt pptx pps ppsx odt ods odp rtf csv tsv txt log md epub mobi pages numbers key one vsd pub mdb accdb
+zip rar 7z tar gz tgz bz2 xz zst iso dmg cab msi exe dll apk jar crx xpi deb rpm appimage pkg
+html htm xhtml css js mjs json xml yml yaml ts tsx jsx php py rb sh bat ps1 c cpp h cs java go rs sql ini cfg conf toml swf wasm map
+ttf otf woff woff2 ttc eot ics vcf eml msg torrent srt vtt ass sub obj stl fbx glb gltf blend dwg dxf sketch fig xd kml kmz gpx geojson parquet sqlite db bak tmp url lnk
