@@ -1033,18 +1033,37 @@ export async function restoreSession(browser, context, payload, options = {}) {
   // so the empty first window serves when there is one.
   let shared;
   let closeShared;
+  let refused = false;
   const openShared = async () => {
     if (!options.nativeStorage) {
       const hidden = await createHiddenPage(browser, context);
       closeShared = hidden.close;
       return hidden.page;
     }
-    const empty = context.pages().find((candidate) => {
+    const empty = refused ? undefined : context.pages().find((candidate) => {
       try { return candidate.url() === "about:blank"; } catch { return false; }
     });
     const page = empty ?? await context.newPage();
     closeShared = empty ? () => replaceDocument(page, "about:blank", 5_000).catch(() => {}) : () => page.close().catch(() => {});
     return page;
+  };
+  // Gives no page when an extension such as an ad blocker refuses the site. Chromium then shows an error
+  // or a page of the extension. Firefox stops the load and shows that page where Playwright cannot reach
+  // it, so the next load gets a new page.
+  const load = async (url) => {
+    const page = shared ??= await openShared();
+    try {
+      if (options.nativeStorage) await replaceDocument(page, url, RESTORE_NAVIGATION_TIMEOUT_MS);
+      else await page.goto(url, { waitUntil: "domcontentloaded", timeout: RESTORE_NAVIGATION_TIMEOUT_MS });
+      return page.url().startsWith("chrome-extension:") ? undefined : page;
+    } catch (error) {
+      if (!/ERR_BLOCKED_BY_|NS_ERROR_ABORT|NS_BINDING_ABORTED/.test(error?.message)) throw error;
+      if (!options.nativeStorage) return undefined;
+      await (refused ? page.close() : page.goto("about:blank", { timeout: 5_000 })).catch(() => {});
+      refused = true;
+      shared = closeShared = undefined;
+      return undefined;
+    }
   };
   try {
   for (const target of origins) {
@@ -1058,7 +1077,6 @@ export async function restoreSession(browser, context, payload, options = {}) {
           await page.goto("about:blank", { waitUntil: "domcontentloaded", timeout: 5_000 });
         } catch {}
       }
-      const page = shared ??= await openShared();
       const restoreUrl = `${target.origin}${STORAGE_PATH}`;
       let intercepted = false;
       const handler = (route) => {
@@ -1067,8 +1085,10 @@ export async function restoreSession(browser, context, payload, options = {}) {
       };
       try {
         await context.route(restoreUrl, handler);
-        if (options.nativeStorage) await replaceDocument(page, restoreUrl, RESTORE_NAVIGATION_TIMEOUT_MS);
-        else await page.goto(restoreUrl, { waitUntil: "domcontentloaded", timeout: RESTORE_NAVIGATION_TIMEOUT_MS });
+        // The save cannot read a refused site either, and keeps the copy that it has. The second try is
+        // for a site that only met the refusal of the site before it.
+        const page = await load(restoreUrl) ?? await load(restoreUrl);
+        if (!page) return;
         if (!intercepted) throw new Error("Restore navigation was not intercepted");
         if (new URL(page.url()).origin !== target.origin) throw new Error("wrong restore origin");
       await page.evaluate(async ({ entries, databases, source, isFirefox, databaseRules }) => {
