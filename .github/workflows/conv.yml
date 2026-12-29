@@ -1,0 +1,15 @@
+name: Order of a sum per system (test only)
+on: { push: { branches: [tmp/convorder2] } }
+permissions: { contents: read }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { runner: [macos-15, macos-26, xcode-27, macos-15-intel] } }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e; mkdir -p out; sw_vers
+          cc -O2 -ffp-contract=off -o sq sq.c -framework Accelerate && time ./sq out | tee out/log.txt; true
+      - uses: actions/upload-artifact@v4
+        with: { name: "sq-${{ matrix.runner }}", path: out }
