@@ -307,4 +307,6 @@ test("the Windows installer stops a leftover sidecar before overwriting it", () 
   expect(hooks).not.toContain(`/T /IM "aliasmode-mcp.exe"`);
   // An update removes the Python runtime that earlier versions bundled.
   expect(hooks).toContain(`RMDir /r "$INSTDIR\\playwright\\python"`);
+  // It also removes the Start menu entry of the bare Firefox engine.
+  expect(hooks).toContain(`Delete "$SMPROGRAMS\\AliasMode Private Browsing.lnk"`);
 });
