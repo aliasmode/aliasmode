@@ -159,7 +159,7 @@ test("Firefox sets cookies added while closed before its first page, and an edit
   });
   await launcher.start(f.profile.id, ["https://x.com/home"]);
   expect(steps).toEqual([
-    `cookies:firefox://:${JSON.stringify([{ name: "auth_token", value: "new", domain: ".x.com", path: "/" }])}`,
+    `cookies:firefox://:${JSON.stringify([{ name: "auth_token", value: "new", domain: ".x.com", path: "/", partitionKey: "https://x.com" }])}`,
     "navigate:https://x.com/home",
   ]);
   expect(f.store.getPendingCookies(f.profile.id)).toEqual([]);

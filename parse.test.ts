@@ -19,7 +19,6 @@ import {
   serializeCsv,
   parseCookieText,
   mergeCookies,
-  cookiesForEngine,
 } from "./parse.ts";
 import { deterministicSeed } from "./fingerprint.ts";
 
@@ -145,10 +144,13 @@ test("normalizeCookies preserves valid partition metadata and omits wrong types"
   const { cookies } = normalizeCookies([
     { name: "valid", value: "1", domain: ".x.com", partitionKey: "https://x.com", _crHasCrossSiteAncestor: false },
     { name: "invalid", value: "2", domain: ".x.com", partitionKey: true, _crHasCrossSiteAncestor: "false" },
+    { name: "own", value: "3", domain: "api.x.com", partitionKey: "https://x.com" },
+    { name: "embedded", value: "4", domain: ".x.com", partitionKey: "https://ax.com" },
   ]);
   expect(cookies[0]).toMatchObject({ partitionKey: "https://x.com", _crHasCrossSiteAncestor: false });
   expect(cookies[1]!.partitionKey).toBeUndefined();
   expect(cookies[1]!._crHasCrossSiteAncestor).toBeUndefined();
+  expect(cookies.slice(2).map((cookie) => cookie._crHasCrossSiteAncestor)).toEqual([false, true]);
 });
 
 test("parseProxy handles host:port:user:pass and blanks", () => {
@@ -512,5 +514,4 @@ test("cookie merges replace the same name, domain, path and partition", () => {
   expect(mergeCookies([a, { ...a, name: "b" }], [{ ...a, domain: ".x.com", value: "2" }, { ...a, partitionKey: "https://x.com" }])).toEqual([
     { ...a, name: "b" }, { ...a, domain: ".x.com", value: "2" }, { ...a, partitionKey: "https://x.com" },
   ]);
-  expect(cookiesForEngine([{ ...a, partitionKey: "p", _crHasCrossSiteAncestor: false }], "firefox")).toEqual([a]);
 });
