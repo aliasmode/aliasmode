@@ -33,12 +33,9 @@ test("capture entrypoint runs over raw CDP in its own tab only and persists expo
           return reply({ sessionId: "capture-session" });
         }
         if (method === "Page.navigate") {
+          // An extension runs in every web page and reads its address; it does not run in a page of the browser.
+          if (new URL(params.url).protocol !== "chrome:") throw new Error("the capture opened a web page");
           reply({ frameId: "main", loaderId: "1" });
-          event("Fetch.requestPaused", { requestId: "favicon", request: { url: "https://example.com/favicon.ico" } });
-          return event("Fetch.requestPaused", { requestId: "document", request: { url: params.url } });
-        }
-        if (method === "Fetch.fulfillRequest") {
-          reply();
           return event("Page.domContentEventFired", { timestamp: 1 });
         }
         if (method === "Runtime.evaluate") {
@@ -72,8 +69,8 @@ test("capture entrypoint runs over raw CDP in its own tab only and persists expo
     expect(store.getProfile(p.id)!.fpObserved).toEqual(saved.fpObserved);
     expect(logs).toHaveLength(1);
     const capture = [
-      "connect", "Target.createTarget", "Target.attachToTarget", "Fetch.enable", "Page.enable", "Page.navigate",
-      "Fetch.failRequest", "Fetch.fulfillRequest", "Runtime.evaluate", "Target.closeTarget", "detach",
+      "connect", "Target.createTarget", "Target.attachToTarget", "Page.enable", "Page.navigate",
+      "Runtime.evaluate", "Target.closeTarget", "detach",
     ];
     for (let i = 0; i < 50 && events.length < capture.length * 2; i++) await Bun.sleep(20);
     // Nothing attaches to other tabs on its own (Target.setAutoAttach) or enables a page runtime.

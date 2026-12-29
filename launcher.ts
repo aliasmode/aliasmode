@@ -2865,6 +2865,9 @@ export class Launcher {
     // Read before spawn: Firefox replaces its session files soon after it starts.
     const sessionCookies = nativeSessionLoaded && !restoreLastSession ? firefoxSessionCookies(userDataDir) : [];
     writeFirefoxStartupPage(userDataDir, restoreLastSession);
+    // Another copy of the session is then written over this folder. A service worker that a site left
+    // here would answer the pages that write it: the site would see them, and the write would fail.
+    if (!nativeSessionLoaded) rmSync(join(userDataDir, "serviceworker.txt"), { force: true });
     this.syncFirefoxAddons(profile, userDataDir);
     const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64";
     // On a display smaller than the profile's screen the window opens inside the display (firefoxLaunchConfig).

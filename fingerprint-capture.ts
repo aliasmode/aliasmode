@@ -3,12 +3,14 @@
  *
  * Two rules govern this file:
  *
- *  1. It runs in its OWN locally fulfilled secure page, never an account tab.
- *     The document is intercepted locally; no external request is sent.
+ *  1. It runs in a page of its own, never an account tab: chrome://version/ in
+ *     Chromium, an empty page in Firefox. No request is sent, and no extension
+ *     or history sees an address of AliasMode.
  *  2. It can never fail a launch. Identity capture is bookkeeping. Every
  *     failure path here logs and returns — see recordCapture.
  */
 
+import { createHash } from "node:crypto";
 import { runPlaywrightWorker, type PlaywrightWorkerOptions } from "./playwright-runtime.ts";
 import { chromiumFingerprint } from "./cdp.ts";
 import { fingerprintProbe, type FingerprintSample } from "./diagnose.ts";
@@ -25,13 +27,18 @@ export async function captureFingerprint(
   const timeoutMs = opts.timeoutMs ?? DEFAULT_CAPTURE_TIMEOUT_MS;
   // Chromium answers raw CDP from this process; a Node worker would add its start-up to every open.
   if (!ws.startsWith("firefox://")) return chromiumFingerprint<FingerprintSample>(ws, `(${fingerprintProbe.toString()})()`, timeoutMs);
-  return runPlaywrightWorker<FingerprintSample>("page", {
+  const sample = await runPlaywrightWorker<FingerprintSample>("page", {
     endpoint: ws,
     kind: "fingerprint",
     temporary: true,
     fingerprintScript: `(${fingerprintProbe.toString()})()`,
     connectTimeoutMs: timeoutMs,
   }, { ...opts, timeoutMs: timeoutMs + 10_000 });
+  for (const field of ["canvasHash", "audioHash"] as const) {
+    const value = sample?.[field];
+    if (value?.startsWith("raw:")) sample[field] = createHash("sha256").update(value.slice(4)).digest("hex");
+  }
+  return sample;
 }
 
 export interface RecordCaptureArgs {
