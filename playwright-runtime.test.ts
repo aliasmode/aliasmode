@@ -666,6 +666,30 @@ for (const nativeStorage of [false, true]) {
   });
 }
 
+test("one cookie that the browser refuses does not stop the others", async () => {
+  // A browser refuses the whole list, and Firefox drops a cookie that lives longer than 400 days.
+  const cookie = (name: string, expires?: number) => ({ name, value: "1", domain: ".example.com", path: "/", ...(expires ? { expires } : {}) });
+  const jar = new Map<string, number | undefined>();
+  const context = {
+    pages: () => [],
+    async clearCookies() { jar.clear(); },
+    async addCookies(list: ReturnType<typeof cookie>[]) {
+      if (list.some(({ name }) => name.startsWith("bad"))) throw new Error("Protocol error (Storage.setCookies): Invalid cookie fields");
+      for (const { name, expires } of list) jar.set(name, expires);
+    },
+  };
+  const restore = (cookies: unknown[]) => restoreSession({}, context, { bundle: JSON.stringify({ cookies, origins: [] }), urls: [] });
+  const soon = Math.floor(Date.now() / 1000) + 1_000;
+  await restore([cookie("a", soon), cookie("bad"), cookie("b"), cookie("c", soon * 1_000), cookie("bad2"), cookie("d")]);
+  expect([...jar.keys()].sort()).toEqual(["a", "b", "c", "d"]);
+  expect(jar.get("a")).toBe(soon);
+  expect(jar.get("c")! - soon).toBeLessThan(400 * 86_400);
+  expect(jar.get("c")! - soon).toBeGreaterThan(399 * 86_400);
+  // Nothing accepted is a failure, as with a browser that has gone.
+  await expect(restore([cookie("bad"), cookie("bad2")])).rejects.toThrow();
+  await restore([]);
+});
+
 test("a restore fails when a site does not load for another reason", async () => {
   const page = storagePage(undefined, () => { throw new Error("page.goto: Timeout 60000ms exceeded."); });
   const context = { pages: () => [], async clearCookies() {}, async addCookies() {} };
@@ -786,6 +810,8 @@ test("a Chromium capture reads a site tab's storage in an isolated world, not in
   expect(calls).toContain("Runtime.evaluate");
 });
 
+const IN_A_DAY = Math.floor(Date.now() / 1_000) + 86_400;
+
 bunAsNodeTest("worker imports all sites without replacing existing cookies and restores complete Cloud jars", async () => {
   const root = await mkdtemp(join(tmpdir(), "aliasmode-worker-cookie-import-"));
   const existing = { name: "session", value: "rotated", domain: "example.org", path: "/", secure: true };
@@ -797,7 +823,7 @@ bunAsNodeTest("worker imports all sites without replacing existing cookies and r
     { ...existing, path: "/account", value: "path-session" },
     { ...existing, partitionKey: "https://example.net", _crHasCrossSiteAncestor: false },
     { ...existing, partitionKey: "https://example.net", _crHasCrossSiteAncestor: true },
-    { name: "SID", value: "google-session", domain: ".google.com", path: "/", httpOnly: true, secure: true, sameSite: "None", expires: 4_070_908_800 },
+    { name: "SID", value: "google-session", domain: ".google.com", path: "/", httpOnly: true, secure: true, sameSite: "None", expires: IN_A_DAY },
     ...["bcookie", "bscookie", "li_rm"].flatMap((name) => [".linkedin.com", "example.net"].map((domain) => ({
       name, value: "device", domain, path: "/",
     }))),
@@ -866,7 +892,7 @@ bunAsNodeTest("worker adds exactly one cookie without clearing the live jar", as
         value: "private-cookie-value",
         domain: "example.com",
         path: "/",
-        expires: 4_070_908_800,
+        expires: IN_A_DAY,
         secure: true,
         sameSite: "Lax",
       })};
@@ -896,7 +922,7 @@ bunAsNodeTest("worker adds exactly one cookie without clearing the live jar", as
         value: "private-cookie-value",
         domain: "example.com",
         path: "/",
-        expires: 4_070_908_800,
+        expires: IN_A_DAY,
         secure: true,
         sameSite: "Lax",
       }],
