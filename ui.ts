@@ -29,6 +29,7 @@ import { EmailVerificationRequiredError, SupabaseAuthRequestError } from "./supa
 import {
   CloudProfileEditor,
   cloudProfileEditorErrorStatus,
+  type ProfileEditOptions,
 } from "./cloud-profile-editor.ts";
 import type { PendingSyncRuntime } from "./pending-sync.ts";
 import type { StatePaths } from "./paths.ts";
@@ -561,7 +562,7 @@ function restartRequired(store: ProfileStore, id: string): { restartRequired?: t
 function applyEdits(
   p: Profile,
   set: Record<string, unknown>,
-  options: { blankResolution?: "automatic" | "reject" } = {},
+  options: ProfileEditOptions = {},
 ): boolean {
   let proxyChanged = false;
   if ("name" in set) p.name = String(set.name ?? "");
@@ -2925,7 +2926,7 @@ export async function handleUiRequest(
           return Response.json({ ok: false, error: "AliasMode Cloud connection is unavailable" }, { status: 503 });
         }
         const editor = new CloudProfileEditor(options.cloudConnection.client, store, options.timezoneFetch);
-        await editor.save(id, body.expectedVersion as number, set);
+        await editor.save(id, body.expectedVersion as number, set, dialogEdit);
         return Response.json({ ok: true });
       }
       const body = (await req.json()) as { set?: unknown };

@@ -217,7 +217,7 @@ test("a blank Cloud screen edit saves the automatic screen, and a malformed one 
         getProfile: async () => ({ ...response(), payload: engine === "firefox" ? firefoxPayload() : payload() }),
         updateProfile: async (_id: string, request: unknown) => { updated = request; },
       } as any, readOnlyStore());
-      await editor.save("cloud1", 7, { resolution: "" });
+      await editor.save("cloud1", 7, { resolution: "" }, { blankResolution: "automatic" });
       const profile = updated.payload.profile;
       // Never smaller than the display, so a maximized window fits it.
       expect(profile.screenWidth).toBeGreaterThanOrEqual(1536);
@@ -240,6 +240,19 @@ test("a blank Cloud screen edit saves the automatic screen, and a malformed one 
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test("a blank Cloud screen is refused outside the edit dialog, also before a folder move", async () => {
+  for (const set of [{ resolution: "" }, { group: "group-2", resolution: "" }]) {
+    const writes: string[] = [];
+    const editor = new CloudProfileEditor({
+      getProfile: async () => ({ ...response(), payload: payload() }),
+      moveProfile: async () => { writes.push("move"); return response(8); },
+      updateProfile: async () => { writes.push("update"); },
+    } as any, readOnlyStore());
+    await expect(editor.save("cloud1", 7, set)).rejects.toThrow("invalid resolution");
+    expect(writes).toEqual([]);
   }
 });
 

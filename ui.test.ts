@@ -1257,6 +1257,18 @@ test("Cloud file updates merge IDs across CSV, TXT and XLSX without replacing se
   } finally { h.close(); }
 });
 
+test("a Cloud file update with an empty resolution cell is refused and writes nothing", async () => {
+  const h = cloudFileHarness();
+  try {
+    const response = await h.upload([new File(["id,name,resolution\ncloud0001,renamed,\n"], "updates.csv")]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: false, updated: 0, errors: [{ id: "cloud0001", error: expect.stringContaining("invalid resolution") }],
+    });
+    expect(h.updates).toEqual([]);
+  } finally { h.close(); }
+});
+
 test("Cloud file updates report partial failures and continue after open, denied and conflicting profiles", async () => {
   const h = cloudFileHarness();
   try {
@@ -5240,6 +5252,45 @@ test("Cloud profile editor routes return no session data and forward expectedVer
   expect(updateRequest.payload.session).toEqual(payload.session);
   expect(s.getProfile("k1d0cd11")!.name).toBe(localName);
   s.close();
+});
+
+test("the edit dialog saves the automatic screen for a closed Cloud profile whose Screen field was cleared", async () => {
+  const saved = { screen: process.env.ALIASMODE_HOST_SCREEN, scale: process.env.ALIASMODE_HOST_SCALE };
+  const s = store();
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-cloud-blank-screen-"));
+  try {
+    // A 1920x1080 display at 125%, as pages measure it: 1536x864.
+    Object.assign(process.env, { ALIASMODE_HOST_SCREEN: "1920x1080", ALIASMODE_HOST_SCALE: "1.25" });
+    const appConfig = new AppConfigStore(join(root, "config.json"));
+    appConfig.setMode("cloud", "https://cloud.aliasmode.test");
+    let request: any;
+    const client = {
+      async getProfile() {
+        return {
+          ok: true,
+          profile: { id: "k1d0cd11", version: 11, activeOpens: [] },
+          payload: encodePortableProfile(s.getProfile("k1d0cd11")!),
+          payloadDigest: "digest",
+        };
+      },
+      async updateProfile(_id: string, value: unknown) { request = value; },
+    };
+    const res = await handleUiRequest(new Request("http://x/ui/api/profiles/k1d0cd11/update", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedVersion: 11, set: { resolution: "" } }),
+    }), {} as any, s, null, { appConfig, cloudBrowser: {} as any, cloudConnection: { client } as any });
+    expect(res!.status).toBe(200);
+    expect(request.expectedVersion).toBe(11);
+    expect(request.payload.profile.screenWidth).toBeGreaterThanOrEqual(1536);
+    expect(request.payload.profile.screenHeight).toBeGreaterThanOrEqual(864);
+  } finally {
+    for (const [key, value] of [["ALIASMODE_HOST_SCREEN", saved.screen], ["ALIASMODE_HOST_SCALE", saved.scale]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    s.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("Cloud profile open on this device is edited live through the local cache", async () => {
