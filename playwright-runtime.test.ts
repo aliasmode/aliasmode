@@ -755,6 +755,76 @@ test("a Chromium restore never loads a Chrome Web Store origin and still restore
   expect(cookies).toEqual([cookie]);
 });
 
+// An ad blocker can refuse to open a site of the saved session. The other sites and the cookies still return.
+for (const [refusal, nativeStorage] of [["error", false], ["extension page", false], ["error", true]] as const) {
+  test(`a restore goes on when an extension refuses one site: ${nativeStorage ? "Firefox" : "Chromium"}, ${refusal}`, async () => {
+    let handler: ((route: { fulfill: () => Promise<void> }) => Promise<void>) | undefined;
+    const written: string[] = [];
+    let cookies: unknown[] = [];
+    const open = new Set<unknown>();
+    const makePage = () => {
+      let current = "about:blank";
+      // Firefox shows the page of the extension where Playwright cannot reach it.
+      let lost = false;
+      const page = {
+        url: () => current,
+        async goto(url: string) {
+          if (new URL(url).hostname === "ads.example") {
+            if (refusal === "extension page") { current = "chrome-extension://blocker/refused.html"; return; }
+            lost = nativeStorage;
+            throw new Error(nativeStorage ? "page.waitForURL: NS_BINDING_ABORTED" : "page.goto: net::ERR_BLOCKED_BY_CLIENT");
+          }
+          current = url;
+          if (url !== "about:blank") await handler?.({ fulfill: async () => {} });
+        },
+        loading: undefined as Promise<void> | undefined,
+        async waitForURL() { await Promise.resolve(); await page.loading; },
+        async evaluate(_script: unknown, input?: unknown) {
+          if (lost) return new Promise(() => {});
+          if (typeof input === "string") { page.loading = page.goto(input); return page.loading; }
+          if (input) written.push(new URL(current).origin);
+        },
+        async close() { open.delete(page); },
+      };
+      open.add(page);
+      return page;
+    };
+    const first = makePage();
+    const context = {
+      pages: () => (nativeStorage ? [first] : []),
+      async newPage() { return makePage(); },
+      async route(_url: string, value: typeof handler) { handler = value; },
+      async unroute() { handler = undefined; },
+      async clearCookies() {},
+      async addCookies(value: unknown[]) { cookies = value; },
+    };
+    const cookie = { name: "sid", value: "1", domain: ".example.com", path: "/" };
+    const browser = nativeStorage ? {} : hiddenPageBrowser(context, first);
+    await restoreSession(browser, context, {
+      bundle: JSON.stringify({ cookies: [cookie], origins: ["one", "ads", "two"].map((name) => (
+        { origin: `https://${name}.example`, localStorage: [{ name: "a", value: "1" }] })) }),
+      urls: [],
+    }, { nativeStorage });
+    expect(written).toEqual(["https://one.example", "https://two.example"]);
+    expect(cookies).toEqual([cookie]);
+    if (nativeStorage) expect([...open]).toEqual([first]);
+  });
+}
+
+test("a restore fails when a site does not load for another reason", async () => {
+  const page = {
+    url: () => "about:blank",
+    async goto() { throw new Error("page.goto: Timeout 60000ms exceeded."); },
+    async evaluate() {},
+    async close() {},
+  };
+  const context = { pages: () => [], async route() {}, async unroute() {}, async clearCookies() {}, async addCookies() {} };
+  await expect(restoreSession(hiddenPageBrowser(context, page), context, {
+    bundle: JSON.stringify({ cookies: [], origins: [{ origin: "https://one.example", localStorage: [] }] }),
+    urls: [],
+  })).rejects.toThrow();
+});
+
 test("a Chromium capture keeps a Chrome Web Store tab but reads no Web Store storage", async () => {
   const page = (url: string) => ({
     url: () => url,
