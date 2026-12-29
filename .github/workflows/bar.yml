@@ -1,0 +1,34 @@
+name: Taskbar and web apps of Windows with the finished engine (test only)
+on: { push: { branches: [tmp/bar] } }
+permissions: { contents: read }
+jobs:
+  bar:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no", GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: "utf-8" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; python -m pip install -q uiautomation pillow
+      - name: The engines, then the taskbar and a web app
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; mkdir -p "$T/out"
+          for n in 65 67; do mkdir -p "$T/c$n"; gh release download gates-candidate-chromium-160-$n -R aliasmode/aliasmode-chromium -p '*win*.zip' -D "$T/c$n"; (cd "$T/c$n"; 7z x -y "$(ls *.zip | head -1)" > /dev/null); done
+          x=(--fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 --fingerprint-platform=windows --fingerprint-os-release=11 --window-size=1280,800 --aliasmode-window-label=Shop --aliasmode-window-badge=7 --allow-browser-signin=false --disable-background-mode)
+          for n in 65 67; do e=$(find "$T/c$n" -name chrome.exe | head -1); timeout 100 node scripts/pwa/pwaw.mjs "$e" "${x[@]}" > "$T/out/pwa$n.log" 2>&1; taskkill //F //IM chrome.exe > /dev/null 2>&1; sleep 3; done
+          e=$(find "$T/c67" -name chrome.exe | head -1); (timeout 330 node scripts/side/side.mjs "$e" 300 chrome "${x[@]}" > "$T/out/ours.log" 2>&1 &)
+          TURNS="as it is" timeout 300 python scripts/bar/bar.py ours "$e" "$T/out" 15 > "$T/out/ours-bar.log" 2>&1; ls "$T/out" | wc -l; true
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" bar-${{ matrix.os }}.enc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "bar-${{ matrix.os }}", path: "bar-${{ matrix.os }}.enc", if-no-files-found: warn }
