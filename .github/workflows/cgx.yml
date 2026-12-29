@@ -1,0 +1,25 @@
+name: Text drawing of a Mac (test only)
+on:
+  push: { branches: [tmp/apple-math] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy: { fail-fast: false, matrix: { r: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.r }}
+    timeout-minutes: 30
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - name: Look
+        shell: bash
+        run: |
+          set +e; A=x86_64h; [ "$(uname -m)" = arm64 ] && A=arm64e; O="$RUNNER_TEMP/out"; mkdir -p "$O"
+          S=$(ls /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_$A.symbols /System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_$A.symbols /System/Library/dyld/dyld_shared_cache_$A.symbols 2>/dev/null | head -1); ls /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/ | head -20
+          clang -O1 -w -o "$RUNNER_TEMP/dump" scripts/cgx/dump.c && "$RUNNER_TEMP/dump" "$O" "${S:-none}" /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libvDSP.dylib /usr/lib/system/libsystem_m.dylib
+          sw_vers -productVersion > "$O/version"; du -sh "$O"; true
+      - run: bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" cgx.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: "cgx-${{ matrix.r }}", path: cgx.enc, retention-days: 3 }
