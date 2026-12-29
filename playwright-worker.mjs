@@ -886,7 +886,7 @@ export async function captureSession(browser, payload, options = {}) {
       (cookie.sameSite !== undefined && !["Strict", "Lax", "None"].includes(cookie.sameSite))
     )) throw sessionError("validation");
     // An app before beta.83 drops the partition in Firefox, and the last cookie of a name stays there: the site's own.
-    if (options.nativeStorage) cookies.sort((a, b) => Number(!!b.partitionKey) - Number(!!a.partitionKey));
+    if (options.nativeStorage) cookies.sort((a, b) => Number(!!b._crHasCrossSiteAncestor) - Number(!!a._crHasCrossSiteAncestor));
     return JSON.stringify({
       cookies,
       origins: [...byOrigin.values()],

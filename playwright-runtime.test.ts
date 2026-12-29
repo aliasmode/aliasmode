@@ -111,9 +111,10 @@ test("Firefox and Chromium captures distinguish a closed window from a live blan
 
 test("a Firefox capture puts the cookies of embedded sites before the sites' own ones", async () => {
   const own = { name: "id", value: "own", domain: "site.example", path: "/" };
-  const embedded = { ...own, value: "embedded", partitionKey: "https://around.example" };
-  const context = { pages: () => [], cookies: async () => [own, embedded] };
-  expect(JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true })).cookies).toEqual([embedded, own]);
+  const chips = { ...own, name: "chips", partitionKey: "https://site.example", _crHasCrossSiteAncestor: false };
+  const embedded = { ...own, value: "embedded", partitionKey: "https://around.example", _crHasCrossSiteAncestor: true };
+  const context = { pages: () => [], cookies: async () => [own, chips, embedded] };
+  expect(JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true })).cookies).toEqual([embedded, own, chips]);
 });
 
 test("uses packaged Node bootstrap and keeps requests off argv", () => {
