@@ -1,0 +1,40 @@
+name: Pictures drawn by the processor in plain browsers (test only)
+on:
+  push: { branches: [tmp/armpix] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac15, runner: macos-15, zips: "mac-arm64 mac-x64" }
+          - { name: mac26, runner: macos-26, zips: "mac-arm64 mac-x64" }
+          - { name: mac15x, runner: macos-15-intel, zips: "mac-x64" }
+          - { name: lin, runner: ubuntu-latest, zips: "linux64" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Plain browsers
+        shell: bash
+        run: |
+          T="$RUNNER_TEMP"; mkdir -p out; uname -a; sysctl -n machdep.cpu.brand_string || lscpu | grep Model
+          [ "$RUNNER_ARCH" = ARM64 ] && (softwareupdate --install-rosetta --agree-to-license || true)
+          [ "$RUNNER_OS" = Linux ] && (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; Xvfb :9 -screen 0 1600x1000x24 & ) && export DISPLAY=:9
+          for z in ${{ matrix.zips }}; do
+            curl -fsSL --retry 6 --retry-all-errors -o "$T/$z.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/$z/chrome-$z.zip"; mkdir -p "$T/$z"
+            if [ "$RUNNER_OS" = Linux ]; then unzip -q "$T/$z.zip" -d "$T/$z"; exe=$(ls $T/$z/*/chrome); else ditto -x -k "$T/$z.zip" "$T/$z"; exe=$(ls -d $T/$z/*/*.app)/Contents/MacOS/"Google Chrome for Testing"; fi
+            file "$exe" | cut -c1-200
+            for p in arm fz2d fz2e fzexp fzsvg fzvid fzwork gzip; do for m in cpu gpu; do
+              f="--disable-accelerated-2d-canvas"; [ $m = gpu ] && f="--window-size=1200,900"; [ $m = gpu ] && case $p in arm|fzvid|fz2d) ;; *) continue;; esac
+              for n in 1 2; do [ $n = 2 ] && [ $p != arm ] && continue
+                SECONDS=0; (cd scripts/osp; ONCE=1 PROBE=./$p.js perl -e 'alarm 240; exec @ARGV' node p.mjs "$exe" --test-type --disable-field-trial-config --window-size=1200,900 $f > ../../out/$z-$m$n.$p.json 2> ../../out/$z-$m$n.$p.err); echo "$z $m $p $n: $(wc -c < out/$z-$m$n.$p.json) bytes, $SECONDS s"
+              done; done; done
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "arm-${{ matrix.name }}", path: out, if-no-files-found: warn }
