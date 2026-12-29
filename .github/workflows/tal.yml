@@ -1,0 +1,25 @@
+name: Programs that macOS opens again after a sign-in (test only)
+on: { push: { branches: [tmp/tal] } }
+permissions: { contents: read }
+jobs:
+  tal:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - shell: bash
+        run: |
+          set +e; mkdir -p /tmp/t && cd /tmp/t
+          curl -fsSL --retry 6 --retry-all-errors -o c.zip https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/mac-arm64/chrome-mac-arm64.zip; unzip -q c.zip
+          cat > t.m <<'X'
+          #import <Cocoa/Cocoa.h>
+          int main(int c, char** v) { @autoreleasepool { [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+            if (c > 1 && !strcmp(v[1], "off")) [NSApp disableRelaunchOnLogin];
+            NSWindow* w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100,100,300,200) styleMask:15 backing:NSBackingStoreBuffered defer:NO]; [w makeKeyAndOrderFront:nil]; [NSApp run]; } }
+          X
+          for n in on off; do mkdir -p T$n.app/Contents/MacOS; clang -framework Cocoa -o T$n.app/Contents/MacOS/T$n t.m; printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>test.t%s</string><key>CFBundleExecutable</key><string>T%s</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' $n $n > T$n.app/Contents/Info.plist; done
+          (./chrome-mac-arm64/*.app/Contents/MacOS/Google* --user-data-dir=/tmp/t/p --no-first-run about:blank > c.log 2>&1 &)
+          (./Ton.app/Contents/MacOS/Ton > /dev/null 2>&1 &); (./Toff.app/Contents/MacOS/Toff off > /dev/null 2>&1 &)
+          sleep 25; echo "== loginwindow"; ls ~/Library/Preferences/ByHost | grep -i loginwindow; defaults -currentHost read com.apple.loginwindow 2>&1 | head -80
+          for p in Ton Toff "Google Chrome for Testing"; do pid=$(pgrep -x "$p" | head -1); echo "== $p $pid"; lsappinfo info -app "$pid" 2>&1 | head -40; lsappinfo info -only all -app "$pid" 2>&1 | grep -iE "tal|relaunch|login|persist" | head; done
+          echo "== list"; lsappinfo list 2>&1 | grep -iE "tal|relaunch" | sort | uniq -c | head
