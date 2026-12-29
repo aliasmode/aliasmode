@@ -1,0 +1,34 @@
+name: Taskbar and notifications of Windows (test only)
+on: { push: { branches: [tmp/bare] } }
+permissions: { contents: read }
+jobs:
+  bare:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}", PYTHONIOENCODING: "utf-8" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - run: bun install --frozen-lockfile
+      - shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force; python -m pip install -q uiautomation pillow
+          reg add HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications /v ToastEnabled /t REG_DWORD /d 1 /f; exit 0
+      - name: The engine
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; mkdir -p "$T/out" "$T/f"; gh release download aliasmode-runtime-159.0-beta.43-r3 -R aliasmode/aliasmode-firefox -p '*win.x86_64.zip' -D "$T/f"; (cd "$T/f"; 7z x -y "$(ls *.zip | head -1)" > /dev/null); ff=$(find "$T/f" -name aliasmode.exe | head -1); echo "$ff"
+          bun scripts/bare/prefs.ts "$T/out"
+          for k in before now; do
+            PREFS="$T/out/$k.json" timeout 170 python scripts/toast/toast.py $k firefox "$ff" "$T/out" > "$T/out/toast-$k.log" 2>&1
+            timeout 460 python scripts/bare/bare.py $k "$ff" "$T/out/$k.json" "$T/out" > "$T/out/bare-$k.log" 2>&1
+          done
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" bare-${{ matrix.os }}.enc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "bare-${{ matrix.os }}", path: "bare-${{ matrix.os }}.enc", if-no-files-found: warn }
