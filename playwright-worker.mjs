@@ -823,18 +823,23 @@ async function withoutEmbeddedCookies(cookies, cookiesSentTo, cache) {
   const sent = new Map();
   for (const [key, same] of twins) {
     if (same.length < 2) continue;
-    const values = JSON.stringify(same.map(({ value }) => value));
+    const values = same.map(({ value }) => value);
     let known = cache.get(key);
-    // An embedded cookie can change often. The site's own one is asked for again only when it is gone.
-    if (!known || (known.values !== values && !same.some(({ value }) => value === known.own))) {
+    const holders = (list) => list.filter((value) => value === known.own).length;
+    // An embedded cookie can change often. The site's own one is asked for again only when its value does not tell it apart.
+    if (!known || (String(known.values) !== String(values) && (holders(known.values) !== 1 || holders(values) !== 1))) {
       const [{ domain, path, name }] = same;
       const address = `https://${domain.replace(/^\./, "")}${path}`;
       if (!sent.has(address)) sent.set(address, await cookiesSentTo(address));
-      const own = same.find(({ value }) => sent.get(address)?.includes(`${name}=${value}`))?.value;
-      known = { values, own, answered: !!sent.get(address) };
+      const got = sent.get(address);
+      // The browser sends the bytes of a value, and reports its text.
+      const own = values.find((value) => got?.includes(`${name}=${Buffer.from(value).toString("latin1")}`));
+      // Without an answer, or when the site's own one just changed, every copy stays, and the next save asks again.
+      if (!got || (own === undefined && got.some((cookie) => cookie.startsWith(`${name}=`)))) continue;
+      known = { values, own };
       cache.set(key, known);
     }
-    if (known.answered) for (const cookie of same) if (cookie.value !== known.own) embedded.add(cookie);
+    for (const cookie of same) if (cookie.value !== known.own) embedded.add(cookie);
   }
   return cookies.filter((cookie) => !embedded.has(cookie));
 }

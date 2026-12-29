@@ -113,9 +113,12 @@ test("a Firefox save keeps the cookie that a site gets itself, not one that it s
   const cookie = (name: string, value: string, domain = ".one.example") => ({ name, value, domain, path: "/" });
   let jar = [
     cookie("id", "embedded"), cookie("id", "own"), cookie("ad", "in one site"), cookie("ad", "in another"), cookie("single", "1"),
+    cookie("word", "名"), cookie("word", "ü"), cookie("turn", "a"), cookie("turn", "b"),
     cookie("unknown", "a", "blocked.example"), cookie("unknown", "b", "blocked.example"),
   ];
-  const asked: string[] = [];
+  const own = ["single=1", "id=own", "word=ü", "turn=new"];
+  const change = (from: string, to: string) => { jar = jar.map((saved) => (`${saved.name}=${saved.value}` === from ? { ...saved, value: to } : saved)); };
+  let asked: string[] = [];
   const context = {
     pages: () => [],
     cookies: async () => jar,
@@ -127,7 +130,8 @@ test("a Firefox save keeps the cookie that a site gets itself, not one that it s
         async goto(url: string) {
           asked.push(url);
           if (url.includes("blocked")) throw new Error("page.goto: NS_BINDING_ABORTED");
-          await answer({ request: () => ({ headers: () => ({ cookie: "single=1; id=own" }) }), fulfill: async () => {} });
+          // As in Firefox, the header holds the bytes of a value.
+          await answer({ request: () => ({ headers: () => ({ cookie: Buffer.from(own.join("; ")).toString("latin1") }) }), fulfill: async () => {} });
         },
         async close() {},
       };
@@ -136,16 +140,26 @@ test("a Firefox save keeps the cookie that a site gets itself, not one that it s
   const storageCache = new Map();
   const save = async () => JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true, storageCache }))
     .cookies.map(({ name, value }: { name: string; value: string }) => `${name}=${value}`);
-  expect(await save()).toEqual(["id=own", "single=1", "unknown=a", "unknown=b"]);
+  // The site's own "turn" changed after the browser listed its cookies, and one site does not open: both copies stay.
+  const unknown = ["unknown=a", "unknown=b"];
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=a", "turn=b", ...unknown]);
+  expect(asked).toEqual(["https://one.example/", "https://blocked.example/"]);
+  // The next save asks again for what it does not know yet.
+  asked = [];
+  change("turn=b", "new");
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=new", ...unknown]);
   expect(asked).toEqual(["https://one.example/", "https://blocked.example/"]);
   // A changed embedded cookie asks for nothing again, because the site's own one is known.
-  jar = jar.map((saved) => (saved.value === "embedded" ? { ...saved, value: "embedded again" } : saved));
-  expect(await save()).toEqual(["id=own", "single=1", "unknown=a", "unknown=b"]);
-  expect(asked).toHaveLength(2);
-  // A new own cookie is asked for.
-  jar = jar.map((saved) => (saved.value === "own" ? { ...saved, value: "changed" } : saved));
-  expect(await save()).not.toContain("id=embedded again");
-  expect(asked).toHaveLength(3);
+  asked = [];
+  change("id=embedded", "embedded again");
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=new", ...unknown]);
+  expect(asked).toEqual(["https://blocked.example/"]);
+  // Two copies with one value are asked for again when one of them changes.
+  change("turn=a", "new");
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=new", "turn=new", ...unknown]);
+  jar = jar.map((saved, index) => (index === 8 ? { ...saved, value: "newer" } : saved));
+  own[3] = "turn=newer";
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=newer", ...unknown]);
 });
 
 test("uses packaged Node bootstrap and keeps requests off argv", () => {
