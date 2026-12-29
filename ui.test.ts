@@ -1438,6 +1438,31 @@ test("a blank screen edit saves the automatic screen, which a Firefox profile ta
   }
 });
 
+test("an update file with an empty resolution cell is rejected and changes no screen", async () => {
+  for (const [name, content] of [
+    ["updates.csv", "id,name,resolution\nk1d0cd11,renamed,\n"],
+    ["updates.txt", "id=k1d0cd11\nname=renamed\nresolution=\n******************"],
+  ] as const) {
+    const s = store();
+    const before = s.getProfile("k1d0cd11")!;
+    const form = new FormData();
+    form.append("files", new File([content], name, { type: "text/plain" }));
+    const res = await handleUiRequest(
+      new Request("http://x/ui/api/profiles/update-file", { method: "POST", body: form }),
+      {} as any,
+      s,
+    );
+    expect(res!.status).toBe(400);
+    expect(await res!.json()).toMatchObject({
+      ok: false, updated: 0, errors: [{ id: "k1d0cd11", error: expect.stringContaining("invalid resolution") }],
+    });
+    const after = s.getProfile("k1d0cd11")!;
+    expect(after.name).toBe(before.name);
+    expect([after.screenWidth, after.screenHeight]).toEqual([before.screenWidth, before.screenHeight]);
+    s.close();
+  }
+});
+
 test("another site cannot upload or assign extensions", async () => {
   const s = store();
   const form = new FormData();

@@ -554,8 +554,15 @@ function restartRequired(store: ProfileStore, id: string): { restartRequired?: t
  * Apply a partial field set onto a profile in place. Only keys present in `set`
  * change — everything else (cookies, fingerprint seed, seeded) is preserved.
  * This is what makes single-edit and file bulk-update safe. Shared by both.
+ * A blank screen means the automatic one only for the edit dialog (`blankResolution: "automatic"`).
+ * An update file or a creation form that carries one is rejected, so it cannot silently reset
+ * saved screens.
  */
-function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
+function applyEdits(
+  p: Profile,
+  set: Record<string, unknown>,
+  options: { blankResolution?: "automatic" | "reject" } = {},
+): boolean {
   let proxyChanged = false;
   if ("name" in set) p.name = String(set.name ?? "");
   if ("group" in set) p.group = String(set.group ?? "");
@@ -566,8 +573,8 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
   if ("emailPassword" in set) p.emailPassword = String(set.emailPassword ?? "");
   if ("twofa" in set) p.twofa = String(set.twofa ?? "");
   if ("resolution" in set) {
-    // A blank screen goes back to the automatic choice of a new profile.
-    const blank = !String(set.resolution ?? "").trim();
+    // The edit dialog's blank screen goes back to the automatic choice of a new profile.
+    const blank = options.blankResolution === "automatic" && !String(set.resolution ?? "").trim();
     const r = blank ? automaticScreen(profileEngine(p), p.chromiumRuntime) : parseStrictResolution(set.resolution);
     if (profileEngine(p) === "firefox" && (p.screenWidth !== r.width || p.screenHeight !== r.height)) {
       setFirefoxScreen(p, r.width, r.height);
@@ -2867,6 +2874,8 @@ export async function handleUiRequest(
     try {
       const id = decodeURIComponent(upd[1]!);
       if (!isSafeProfileId(id)) return Response.json({ ok: false, error: PROFILE_ID_ERROR }, { status: 400 });
+      // Only this route saves the edit dialog, whose cleared Screen field means the automatic screen.
+      const dialogEdit = { blankResolution: "automatic" } as const;
       if (options.cloudBrowser) {
         const rejected = rejectUntrustedJsonMutation(req);
         if (rejected) return rejected;
@@ -2885,7 +2894,7 @@ export async function handleUiRequest(
           // it, like the closed-profile Cloud editor does.
           delete set.customNo;
           // The open browser keeps its launch identity; a changed proxy or fingerprint applies at its next start.
-          const liveProxyChanged = applyEdits(live, set) && !live.timezoneManual;
+          const liveProxyChanged = applyEdits(live, set, dialogEdit) && !live.timezoneManual;
           if (liveProxyChanged && live.proxy && !("timezone" in set)) {
             const location = await lookupExitLocation(live.proxy, options.timezoneFetch);
             if (location) { live.locale = localeAfterProxyExit(live, location); live.timezone = location.timezone; }
@@ -2926,7 +2935,7 @@ export async function handleUiRequest(
       let p = remote ? await remote.getProfile(id).catch(() => null) : store.getProfile(id);
       if (!p) return Response.json({ ok: false, error: "no such profile" }, { status: 404 });
       let previousGroup = p.group;
-      const proxyChanged = applyEdits(p, set);
+      const proxyChanged = applyEdits(p, set, dialogEdit);
       // A new proxy gets its exit timezone and language, like a Cloud edit. A failed lookup keeps the saved ones.
       if (!remote && proxyChanged && p.proxy && !("timezone" in set) && !p.timezoneManual) {
         const location = await lookupExitLocation(p.proxy, options.timezoneFetch);
@@ -2934,7 +2943,7 @@ export async function handleUiRequest(
         p = store.getProfile(id);
         if (!p) return Response.json({ ok: false, error: "no such profile" }, { status: 404 });
         previousGroup = p.group;
-        applyEdits(p, set);
+        applyEdits(p, set, dialogEdit);
         if (location) {
           p.locale = localeAfterProxyExit(p, location);
           p.timezone = location.timezone;
