@@ -23,6 +23,39 @@ async function fakePackagedNode(root: string): Promise<void> {
 
 const bunAsNodeTest = process.platform === "win32" ? test.skip : test;
 
+/** A fake browser that opens `page` as its hidden page, as a Chromium restore asks for it. The fake drivers use its text. */
+function hiddenPageBrowser(context: any, page: any): any {
+  const { pages, newCDPSession } = context;
+  const { url, goto } = page;
+  let open = false, fresh = true;
+  page.url = () => (fresh ? "about:blank#storage" : url.call(page));
+  page.goto = (...args: unknown[]) => { fresh = false; return goto.apply(page, args); };
+  context.pages = () => (open ? [...pages.call(context), page] : pages.call(context));
+  context.newCDPSession = async (target: any) => (target !== page ? newCDPSession.call(context, target) : {
+    async send(method: string) { return method === "Target.getTargetInfo" ? { targetInfo: { targetId: "hidden", type: "other" } } : {}; },
+    async detach() {},
+  });
+  return {
+    async newBrowserCDPSession() {
+      return {
+        async send(method: string, params: any) {
+          if (method === "Browser.getVersion") return { product: "Chrome/160.0.0.0" };
+          if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "hidden", type: "other", url: "about:blank#storage" } };
+          if (method === "Target.createTarget") {
+            if (params.hidden !== true) throw new Error("the restore opened a tab");
+            open = true;
+            return { targetId: "hidden" };
+          }
+          if (method === "Target.closeTarget") open = false;
+          return {};
+        },
+        async detach() {},
+      };
+    },
+  };
+}
+
 test("Firefox and Chromium captures distinguish a closed window from a live blank page", async () => {
   for (const nativeStorage of [true, false]) {
     for (const urls of [[], ["about:blank"], ["https://one.example/", "https://one.example/"]]) {
@@ -703,14 +736,14 @@ test("a Chromium restore never loads a Chrome Web Store origin and still restore
   };
   const context = {
     pages: () => [],
-    async newPage() { return makePage(); },
+    async newPage() { throw new Error("the restore opened a tab"); },
     async route(_url: string, value: typeof handler) { handler = value; },
     async unroute() { handler = undefined; },
     async clearCookies() {},
     async addCookies(value: unknown[]) { cookies = value; },
   };
   const cookie = { name: "sid", value: "1", domain: ".example.com", path: "/" };
-  await restoreSession({}, context, {
+  await restoreSession(hiddenPageBrowser(context, makePage()), context, {
     bundle: JSON.stringify({ cookies: [cookie], origins: [
       { origin: "https://chrome.google.com", localStorage: [{ name: "a", value: "1" }] },
       { origin: "https://chromewebstore.google.com", localStorage: [] },
@@ -770,20 +803,22 @@ test("a Cloud open keeps the search engine's new tab page and does not leave a b
   const pages = [makePage("new-tab", SEARCH_NEW_TAB_URL), makePage("stale", "https://stale.example/")];
   const context = {
     pages: () => pages,
-    async newPage() { events.push("new page"); return makePage("restore", "about:blank"); },
+    async newPage() { events.push("new page"); return makePage("blank", "about:blank"); },
     async route(_url: string, value: typeof handler) { handler = value; },
     async unroute() { handler = undefined; },
     async clearCookies() {},
     async addCookies() {},
     newCDPSession: cdpShowingNewTab,
   };
+  const browser = hiddenPageBrowser(context, makePage("restore", "about:blank"));
   // An empty Cloud session for a new profile, and a saved session with DuckDuckGo storage.
   for (const origins of [[], [{ origin: "https://duckduckgo.com", localStorage: [{ name: "theme", value: "dark" }] }]]) {
     events.length = 0;
-    await restoreSession({}, context, { bundle: JSON.stringify({ cookies: [], origins }), urls: [], replacePages: true });
+    await restoreSession(browser, context, { bundle: JSON.stringify({ cookies: [], origins }), urls: [], replacePages: true });
     expect(events.filter((event) => event.includes("new-tab"))).toEqual([]);
-    // The only new page is the one that restores the storage; no blank page replaces the new tab page.
-    expect(events.filter((event) => event === "new page")).toHaveLength(origins.length);
+    // The page that restores the storage is no tab, and no blank page replaces the new tab page.
+    expect(events.filter((event) => event.startsWith("goto restore"))).toEqual(origins.map(({ origin }) => `goto restore ${origin}/robots.txt`));
+    expect(events).not.toContain("new page");
     expect(events).toContain("close stale");
   }
 });
@@ -1379,27 +1414,7 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
         },
         async storageState() { throw new Error("capture used storageState"); },
         pages() { return [livePage, ...extraPages]; },
-        async newPage() {
-          return {
-            currentUrl: "about:blank",
-            async goto(url) {
-              const handler = routes.get(url);
-              if (!handler) throw new Error("route missing");
-              this.currentUrl = url;
-              if (captureMode !== "service-worker" || bypassServiceWorker) await handler({ fulfill: async () => {} });
-            },
-            url() { return this.currentUrl; },
-            async evaluate(_fn, input) {
-              if (input) {
-                if (input.entries?.length !== 1 || input.entries[0].name !== "session" || input.entries[0].value !== "active") throw new Error("wrong localStorage");
-                if (input.databases?.length) throw new Error("unexpected IndexedDB");
-                return true;
-              }
-              return { localStorage: [{ name: "session", value: captureMode === "malformed-storage" ? 42 : "active" }] };
-            },
-            async close() {},
-          };
-        },
+        async newPage() { throw new Error("the restore opened a tab"); },
         async newCDPSession() {
           return {
             async send(method, params) {
@@ -1409,13 +1424,34 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
           };
         },
         async route(url, handler) {
-          if (!url.startsWith("https://example.com/?__aliasmode_session_")) throw new Error("wrong session URL");
+          if (url !== "https://example.com/robots.txt") throw new Error("wrong storage page");
           routes.set(url, handler);
         },
         async unroute(url) { routes.delete(url); },
         async clearCookies() { if (liveUrl !== "about:blank") throw new Error("live target page was not blanked"); },
         async addCookies(cookies) { if (JSON.stringify(cookies) !== JSON.stringify([cookie])) throw new Error("wrong cookies"); },
       };
+      const storagePage = {
+        currentUrl: "about:blank",
+        async goto(url) {
+          const handler = routes.get(url);
+          if (!handler) throw new Error("route missing");
+          this.currentUrl = url;
+          if (captureMode !== "service-worker" || bypassServiceWorker) await handler({ fulfill: async () => {} });
+        },
+        url() { return this.currentUrl; },
+        async evaluate(_fn, input) {
+          if (input) {
+            if (input.entries?.length !== 1 || input.entries[0].name !== "session" || input.entries[0].value !== "active") throw new Error("wrong localStorage");
+            if (input.databases?.length) throw new Error("unexpected IndexedDB");
+            return true;
+          }
+          return { localStorage: [{ name: "session", value: captureMode === "malformed-storage" ? 42 : "active" }] };
+        },
+        async close() {},
+      };
+      ${hiddenPageBrowser}
+      const browser = hiddenPageBrowser(context, storagePage);
       export const chromium = { async connectOverCDP(endpoint) {
         bypassServiceWorker = false;
         if (endpoint.includes("malformed-cookie")) captureMode = "malformed-cookie";
@@ -1425,7 +1461,7 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
         else if (endpoint.includes("internal-origin")) captureMode = "internal-origin";
         else if (endpoint.includes("service-worker")) captureMode = "service-worker";
         else captureMode = "valid";
-        return { contexts: () => [context], async close() {} };
+        return { ...browser, contexts: () => [context], async close() {} };
       } };
     `);
     await chmod(join(root, "node", PACKAGED_NODE), 0o755);
@@ -1669,55 +1705,55 @@ bunAsNodeTest("worker leaves Telegram unread when its IndexedDB read fails and a
       const livePage = { url: () => "https://web.telegram.org/a/" };
       const context = {
         pages: () => mode === "capture" ? [livePage] : [],
-        async newPage() {
-          return {
-            currentUrl: "about:blank",
-            async goto(url) {
-              const handler = routes.get(url);
-              if (!handler) throw new Error("route missing");
-              this.currentUrl = url;
-              await handler({ fulfill: async () => {} });
-            },
-            url() { return this.currentUrl; },
-            async evaluate(fn, input) {
-              if (mode === "capture") {
-                if (Array.isArray(input)) throw new Error("IndexedDB request failed");
-                return { localStorage: [{ name: "dc2_auth_key", value: "live" }] };
-              }
-              const databases = new Set(["tt-passcode", "tweb-common", "tweb-account-2", "cache-db"]);
-              const deleted = [];
-              const values = new Map([["dc2_auth_key", "stale"]]);
-              globalThis.indexedDB = {
-                async databases() { return [...databases].map((name) => ({ name })); },
-                deleteDatabase(name) {
-                  const request = {};
-                  queueMicrotask(() => { databases.delete(name); deleted.push(name); request.onsuccess?.(); });
-                  return request;
-                },
-              };
-              globalThis.localStorage = {};
-              Object.defineProperties(globalThis.localStorage, {
-                getItem: { value: (name) => values.get(name) ?? null },
-                setItem: { value: (name, value) => values.set(name, value) },
-                clear: { value: () => values.clear() },
-              });
-              await fn(input);
-              if (JSON.stringify(deleted.sort()) !== JSON.stringify(["tt-passcode", "tweb-account-2", "tweb-common"])) throw new Error("wrong databases deleted");
-              if (databases.size !== 1 || !databases.has("cache-db")) throw new Error("unrelated database deleted");
-              if (values.size !== 0) throw new Error("localStorage not cleared");
-              return true;
-            },
-            async close() {},
-          };
-        },
         async route(url, handler) { routes.set(url, handler); },
         async unroute(url) { routes.delete(url); },
         async storageState() { return { cookies: [], origins: [] }; },
         async clearCookies() {},
       };
+      const storagePage = {
+        currentUrl: "about:blank",
+        async goto(url) {
+          const handler = routes.get(url);
+          if (!handler) throw new Error("route missing");
+          this.currentUrl = url;
+          await handler({ fulfill: async () => {} });
+        },
+        url() { return this.currentUrl; },
+        async evaluate(fn, input) {
+          if (mode === "capture") {
+            if (Array.isArray(input)) throw new Error("IndexedDB request failed");
+            return { localStorage: [{ name: "dc2_auth_key", value: "live" }] };
+          }
+          const databases = new Set(["tt-passcode", "tweb-common", "tweb-account-2", "cache-db"]);
+          const deleted = [];
+          const values = new Map([["dc2_auth_key", "stale"]]);
+          globalThis.indexedDB = {
+            async databases() { return [...databases].map((name) => ({ name })); },
+            deleteDatabase(name) {
+              const request = {};
+              queueMicrotask(() => { databases.delete(name); deleted.push(name); request.onsuccess?.(); });
+              return request;
+            },
+          };
+          globalThis.localStorage = {};
+          Object.defineProperties(globalThis.localStorage, {
+            getItem: { value: (name) => values.get(name) ?? null },
+            setItem: { value: (name, value) => values.set(name, value) },
+            clear: { value: () => values.clear() },
+          });
+          await fn(input);
+          if (JSON.stringify(deleted.sort()) !== JSON.stringify(["tt-passcode", "tweb-account-2", "tweb-common"])) throw new Error("wrong databases deleted");
+          if (databases.size !== 1 || !databases.has("cache-db")) throw new Error("unrelated database deleted");
+          if (values.size !== 0) throw new Error("localStorage not cleared");
+          return true;
+        },
+        async close() {},
+      };
+      ${hiddenPageBrowser}
+      const browser = hiddenPageBrowser(context, storagePage);
       export const chromium = { async connectOverCDP(endpoint) {
         mode = endpoint.includes("restore") ? "restore" : "capture";
-        return { contexts: () => [context], async close() {} };
+        return { ...(mode === "restore" ? browser : {}), contexts: () => [context], async close() {} };
       } };
     `);
     await chmod(join(root, "node", PACKAGED_NODE), 0o755);
@@ -1799,10 +1835,10 @@ bunAsNodeTest("worker captures current localStorage for a closed known origin", 
       const browserCdp = {
         async send(method, params) {
           if (method === "Browser.getVersion") return { product: "Chrome/146.0.7680.153" };
-          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#__aliasmode_hidden_capture__" } };
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#storage" } };
           if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
           if (method === "Target.closeTarget") { hiddenPage = undefined; return { success: true }; }
-          if (method !== "Target.createTarget" || params.url !== "about:blank#__aliasmode_hidden_capture__"
+          if (method !== "Target.createTarget" || params.url !== "about:blank#storage"
             || params.browserContextId !== undefined || params.background !== true || params.hidden !== true
             || process.env.PW_CHROMIUM_ATTACH_TO_OTHER !== "1") {
             throw new Error("wrong hidden target command");
@@ -1941,7 +1977,7 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
             creates++;
             await note("create");
             if (commands.slice(0, 2).join(",") !== "Browser.getVersion,Target.createTarget"
-              || params?.url !== "about:blank#__aliasmode_hidden_capture__"
+              || params?.url !== "about:blank#storage"
               || params?.background !== true || params?.hidden !== true || params?.browserContextId !== undefined) {
               throw new Error("wrong hidden target command");
             }
@@ -1976,7 +2012,7 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
             return { targetInfo: {
               targetId: mode === "wrong-id" ? "other-target" : params.targetId,
               type: mode === "wrong-type" ? "page" : "other",
-              url: mode === "wrong-url" ? "about:blank#other" : "about:blank#__aliasmode_hidden_capture__",
+              url: mode === "wrong-url" ? "about:blank#other" : "about:blank#storage",
             } };
           }
           if (method === "Browser.getWindowForTarget") {
@@ -2019,7 +2055,7 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
               if (creates !== 1 || navigations !== expectedNavigations || fulfillments !== expectedNavigations
                 || !bypassed || routeHandler || hiddenPage || !targetDetached || !pageClosed || !targetClosed || !browserDetached
                 || (mode === "supported" && (!collisionDetached || collisionNavigated || collisionClosed
-                  || collisionPage?.url() !== "about:blank#__aliasmode_hidden_capture__"))) {
+                  || collisionPage?.url() !== "about:blank#storage"))) {
                 throw new Error("hidden capture target lifecycle was incomplete");
               }
             }
@@ -2148,11 +2184,11 @@ bunAsNodeTest("worker preserves Telegram direct-CDP allowlists through a hidden 
       const browserCdp = {
         async send(method, params) {
           if (method === "Browser.getVersion") return { product: "Chrome/146.0.7680.153" };
-          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#__aliasmode_hidden_capture__" } };
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#storage" } };
           if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
           if (method === "Target.closeTarget") { hiddenPage = undefined; return { success: true }; }
           if (openTabsOnly) throw new Error("an open-tab capture created a temporary page");
-          if (method !== "Target.createTarget" || params.url !== "about:blank#__aliasmode_hidden_capture__"
+          if (method !== "Target.createTarget" || params.url !== "about:blank#storage"
             || params.browserContextId !== undefined || params.background !== true || params.hidden !== true
             || process.env.PW_CHROMIUM_ATTACH_TO_OTHER !== "1") {
             throw new Error("wrong hidden target command");
@@ -2282,7 +2318,7 @@ bunAsNodeTest("worker falls back safely when a live page changes origin during c
       const browserCdp = {
         async send(method, params) {
           if (method === "Browser.getVersion") return { product: "Chrome/146.0.7680.153" };
-          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#__aliasmode_hidden_capture__" } };
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#storage" } };
           if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
           if (method === "Target.closeTarget") { hiddenPage = undefined; return { success: true }; }
           if (method !== "Target.createTarget" || params.browserContextId !== undefined

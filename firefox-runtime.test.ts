@@ -9,8 +9,10 @@ import {
   reserveFirefoxOwner,
   type FirefoxOwner,
 } from "./firefox-runtime.ts";
+import { captureFingerprint } from "./fingerprint-capture.ts";
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
 import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages, waitForProfileUnlocked } from "./firefox-worker.mjs";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -115,8 +117,7 @@ test("Firefox owner sends the config and ASCII-only startup preferences in chunk
   }
 });
 
-test("Firefox owner excludes its temporary fingerprint page from capture history", () => {
-  expect(observedFirefoxCaptureUrl("https://fingerprint.aliasmode.invalid/?__aliasmode_fingerprint__=1")).toBeUndefined();
+test("Firefox owner keeps only web addresses in its capture history", () => {
   expect(observedFirefoxCaptureUrl("http://aliasmode-fixture.test:8080/first")?.origin).toBe("http://aliasmode-fixture.test:8080");
   expect(observedFirefoxCaptureUrl("about:blank")).toBeUndefined();
 });
@@ -183,6 +184,23 @@ test("Firefox owner endpoints are opaque and route worker operations privately",
       version: 1,
       operation: "ensure-cookies",
       payload: { endpoint, cookies: [], ownerGeneration: owner.generation },
+    });
+  } finally {
+    forgetFirefoxOwner(owner);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("the start check of an empty Firefox page gets the hashes that a secure page gives", async () => {
+  // An empty page has no crypto.subtle, so the probe returns the text itself.
+  const { server, owner } = await ownerServer((_incoming, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ version: 1, ok: true, result: { platform: "Win32", canvasHash: "raw:data:image/png;base64,AA", audioHash: "raw:124.5" } }));
+  });
+  try {
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    expect(await captureFingerprint(firefoxEndpoint(owner))).toEqual({
+      platform: "Win32", canvasHash: hash("data:image/png;base64,AA"), audioHash: hash("124.5"),
     });
   } finally {
     forgetFirefoxOwner(owner);

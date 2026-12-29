@@ -227,6 +227,11 @@ function canonicalWebOrigin(value) {
   }
 }
 
+// The page that reads or writes a site's storage opens at this path of the site, and the app answers
+// it. An extension still sees the address, so it does not name AliasMode.
+const STORAGE_PATH = "/robots.txt";
+const HIDDEN_PAGE_URL = "about:blank#storage";
+
 // AliasMode Chromium 155 exits when a document from a route loads on a Chrome Web Store origin, as
 // the storage reads and restores below do. The Web Store keeps no login, so its storage is skipped.
 const WEB_STORE_ORIGINS = new Set(["https://chromewebstore.google.com", "https://chrome.google.com"]);
@@ -457,8 +462,7 @@ async function captureLiveOrigin(context, origin, isFirefox = false) {
     const page = context.pages().find((candidate) => {
       try {
         const url = new URL(candidate.url());
-        return canonicalWebOrigin(url.origin) === origin
-          && !url.searchParams.has("__aliasmode_session_capture__");
+        return canonicalWebOrigin(url.origin) === origin && url.pathname !== STORAGE_PATH;
       } catch {
         return false;
       }
@@ -619,7 +623,8 @@ async function collectTelegramIndexedDB(cdp, origin) {
   return databases;
 }
 
-async function createHiddenPage(browser, context, marker) {
+/** A page that is no tab (no extension sees one open, the history leaves it out) and that no service worker answers. */
+async function createHiddenPage(browser, context) {
   if (typeof context.newCDPSession !== "function" || typeof browser.newBrowserCDPSession !== "function") {
     throw new Error("hidden page target is unavailable");
   }
@@ -649,13 +654,13 @@ async function createHiddenPage(browser, context, marker) {
     process.env.PW_CHROMIUM_ATTACH_TO_OTHER = "1";
     try {
       ({ targetId } = await browserCdp.send("Target.createTarget", {
-        url: marker,
+        url: HIDDEN_PAGE_URL,
         background: true,
         hidden: true,
       }));
       if (typeof targetId !== "string" || !targetId) throw new Error("hidden storage target identity is invalid");
       const target = (await browserCdp.send("Target.getTargetInfo", { targetId }))?.targetInfo;
-      if (target?.targetId !== targetId || target.type !== "other" || target.url !== marker) {
+      if (target?.targetId !== targetId || target.type !== "other" || target.url !== HIDDEN_PAGE_URL) {
         throw new Error("hidden storage target identity is invalid");
       }
       let windowless = false;
@@ -672,7 +677,7 @@ async function createHiddenPage(browser, context, marker) {
       const rejected = new Set();
       for (let attempt = 0; attempt < 100 && !page; attempt++) {
         const candidates = context.pages().filter((candidate) =>
-          !existing.has(candidate) && !rejected.has(candidate) && candidate.url() === marker);
+          !existing.has(candidate) && !rejected.has(candidate) && candidate.url() === HIDDEN_PAGE_URL);
         for (const candidate of candidates) {
           let candidateCdp;
           let identified = false;
@@ -696,6 +701,8 @@ async function createHiddenPage(browser, context, marker) {
       else process.env.PW_CHROMIUM_ATTACH_TO_OTHER = previousAttachToOther;
     }
     if (!page || !cdp) throw new Error("hidden page target is unavailable");
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setBypassServiceWorker", { bypass: true });
   } catch (error) {
     await close();
     throw error;
@@ -705,28 +712,21 @@ async function createHiddenPage(browser, context, marker) {
 }
 
 async function createReadOnlyStorageReader(browser, context) {
-  const { page, cdp, close } = await createHiddenPage(
-    browser,
-    context,
-    "about:blank#__aliasmode_hidden_capture__",
-  );
+  const { page, cdp, close } = await createHiddenPage(browser, context);
   try {
-    await cdp.send("Network.enable");
-    await cdp.send("Network.setBypassServiceWorker", { bypass: true });
     await cdp.send("DOMStorage.enable");
   } catch (error) {
     await close();
     throw error;
   }
 
-  let ordinal = 0;
   return {
     async read(origin) {
-      const url = `${origin}/?__aliasmode_session_capture__=${++ordinal}`;
+      const url = `${origin}${STORAGE_PATH}`;
       let intercepted = false;
       const handler = (route) => {
         intercepted = true;
-        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>capture</title>" });
+        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
       };
       await sessionStep("navigation", () => context.route(url, handler));
       try {
@@ -1029,10 +1029,23 @@ export async function restoreSession(browser, context, payload, options = {}) {
   const storageSource = origins.some((target) => target.indexedDB?.length)
     ? await sessionStep("origin_storage", storageScriptSource)
     : undefined;
-  // In Firefox a new page is a new window. One page then serves all origins: the empty first
-  // window when there is one.
+  // One page serves all origins. In Chromium it is no tab. In Firefox a new page is a new window,
+  // so the empty first window serves when there is one.
   let shared;
-  let sharedIsFirstWindow = false;
+  let closeShared;
+  const openShared = async () => {
+    if (!options.nativeStorage) {
+      const hidden = await createHiddenPage(browser, context);
+      closeShared = hidden.close;
+      return hidden.page;
+    }
+    const empty = context.pages().find((candidate) => {
+      try { return candidate.url() === "about:blank"; } catch { return false; }
+    });
+    const page = empty ?? await context.newPage();
+    closeShared = empty ? () => replaceDocument(page, "about:blank", 5_000).catch(() => {}) : () => page.close().catch(() => {});
+    return page;
+  };
   try {
   for (const target of origins) {
     await sessionStep("origin_storage", async () => {
@@ -1045,28 +1058,16 @@ export async function restoreSession(browser, context, payload, options = {}) {
           await page.goto("about:blank", { waitUntil: "domcontentloaded", timeout: 5_000 });
         } catch {}
       }
-      if (options.nativeStorage && !shared) {
-        const empty = context.pages().find((candidate) => {
-          try { return candidate.url() === "about:blank"; } catch { return false; }
-        });
-        shared = empty ?? await context.newPage();
-        sharedIsFirstWindow = !!empty;
-      }
-      const page = shared ?? await context.newPage();
-      const restoreUrl = `${target.origin}/?__aliasmode_session_restore__=${Date.now()}`;
+      const page = shared ??= await openShared();
+      const restoreUrl = `${target.origin}${STORAGE_PATH}`;
       let intercepted = false;
       const handler = (route) => {
         intercepted = true;
-        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>restore</title>" });
+        return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html>" });
       };
-      const cdp = !options.nativeStorage && typeof context.newCDPSession === "function" ? await context.newCDPSession(page) : null;
       try {
-        if (cdp) {
-          await cdp.send("Network.enable");
-          await cdp.send("Network.setBypassServiceWorker", { bypass: true });
-        }
         await context.route(restoreUrl, handler);
-        if (shared) await replaceDocument(page, restoreUrl, RESTORE_NAVIGATION_TIMEOUT_MS);
+        if (options.nativeStorage) await replaceDocument(page, restoreUrl, RESTORE_NAVIGATION_TIMEOUT_MS);
         else await page.goto(restoreUrl, { waitUntil: "domcontentloaded", timeout: RESTORE_NAVIGATION_TIMEOUT_MS });
         if (!intercepted) throw new Error("Restore navigation was not intercepted");
         if (new URL(page.url()).origin !== target.origin) throw new Error("wrong restore origin");
@@ -1109,15 +1110,10 @@ export async function restoreSession(browser, context, payload, options = {}) {
         });
       } finally {
         await context.unroute(restoreUrl, handler).catch(() => {});
-        if (!shared) await page.close();
-        if (cdp) await cdp.detach().catch(() => {});
       }
     });
   }
-  } finally {
-    if (shared && sharedIsFirstWindow) await replaceDocument(shared, "about:blank", 5_000).catch(() => {});
-    else await shared?.close().catch(() => {});
-  }
+  } finally { await closeShared?.(); }
   await sessionStep("cookie_clear", () => context.clearCookies());
   if (cookies.length) await sessionStep("cookie_add", () => context.addCookies(cookies));
   await sessionStep("navigation", () => navigatePages(context, payload.urls, !!payload.replacePages, !!options.nativeStorage));
@@ -1271,7 +1267,6 @@ async function searchProvider(chromium, payload) {
 }
 
 export async function operatePersistentContext(browser, context, operation, payload, options = {}) {
-  const timeout = Math.max(1, Math.min(Number(payload.connectTimeoutMs) || 30_000, 120_000));
   if (operation === "session-capture") {
     return captureSession(browser, payload, { nativeStorage: !!options.nativeStorage, storageCache: options.storageCache });
   }
@@ -1337,30 +1332,14 @@ export async function operatePersistentContext(browser, context, operation, payl
     } finally { await page.close().catch(() => {}); }
   }
   if (operation === "page" && payload.kind === "fingerprint") {
-    // In Firefox a new page is a new window, and the user sees it open and close at each launch.
-    // The empty first window loads the probe document instead, and then becomes empty again.
+    // In Firefox a new page is a new window, and the user sees it open and close at each launch. The
+    // empty first window answers instead. It gets no address, so no extension or history sees one.
     const empty = context.pages().find((candidate) => {
       try { return candidate.url() === "about:blank"; } catch { return false; }
     });
     const page = empty ?? await context.newPage();
-    const url = "https://fingerprint.aliasmode.invalid/?__aliasmode_fingerprint__=1";
-    let intercepted = false;
-    const handler = async (route) => {
-      if (route.request().url() !== url) return route.abort();
-      intercepted = true;
-      return route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Fingerprint</title>" });
-    };
-    try {
-      await page.route("**/*", handler);
-      if (empty) await replaceDocument(page, url, timeout);
-      else await page.goto(url, { waitUntil: "domcontentloaded", timeout });
-      if (!intercepted || page.url() !== url) throw new Error("fingerprint document was not fulfilled locally");
-      return await page.evaluate(payload.fingerprintScript);
-    } finally {
-      if (empty) await replaceDocument(page, "about:blank", 5_000).catch(() => {});
-      await page.unroute("**/*", handler).catch(() => {});
-      if (!empty) await page.close().catch(() => {});
-    }
+    try { return await page.evaluate(payload.fingerprintScript); }
+    finally { if (!empty) await page.close().catch(() => {}); }
   }
   if (operation === "page") {
     const page = payload.temporary ? await context.newPage() : context.pages()[0] || await context.newPage();
