@@ -1,0 +1,42 @@
+name: Video pictures in plain browsers (test only)
+on:
+  push: { branches: [tmp/armpix18] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac15, runner: macos-15, zip: mac-arm64 }
+          - { name: mac26, runner: macos-26, zip: mac-arm64 }
+          - { name: mac15x, runner: macos-15-intel, zip: mac-x64 }
+          - { name: win, runner: windows-2025, zip: win64, ffwin: win64 }
+          - { name: lin24, runner: ubuntu-24.04, zip: linux64, ff: linux-x86_64 }
+          - { name: linarm, runner: ubuntu-24.04-arm, zip: linux-arm64, ff: linux-aarch64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Plain browsers
+        shell: bash
+        run: |
+          T="${RUNNER_TEMP//\\//}"; mkdir -p out "$T/ff" "$T/c"; V=163.0b7; B=https://archive.mozilla.org/pub/firefox/releases/$V; W=https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/${{ matrix.zip }}/chrome-${{ matrix.zip }}.zip
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/c.zip" "$W"; unzip -q "$T/c.zip" -d "$T/c"
+          case "$RUNNER_OS" in
+            Linux) lscpu | grep Model; chrome=$(ls $T/c/*/chrome); curl -fsSL --retry 6 --retry-all-errors -o "$T/ff.tar.xz" "$B/${{ matrix.ff }}/en-US/firefox-$V.tar.xz"; tar -xJf "$T/ff.tar.xz" -C "$T/ff"; ff=$T/ff/firefox/firefox
+              sudo apt-get update -qq; sudo apt-get install -y -qq libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 xvfb > /dev/null 2>&1 || true; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; (Xvfb :9 -screen 0 1600x1000x24 &); export DISPLAY=:9; sleep 2;;
+            macOS) sysctl -n machdep.cpu.brand_string; chrome="$(ls -d $T/c/*/*.app/Contents/MacOS/* | head -1)"; curl -fsSL --retry 6 --retry-all-errors -o "$T/ff.dmg" "$B/mac/en-US/Firefox%20$V.dmg"; hdiutil attach -nobrowse -readonly -mountpoint "$T/ffmnt" "$T/ff.dmg" | tail -1; cp -R "$T/ffmnt/Firefox.app" "$T/ff/"; ff=$T/ff/Firefox.app/Contents/MacOS/firefox;;
+            Windows) chrome="$(ls $T/c/*/chrome.exe)"; curl -fsSL --retry 6 --retry-all-errors -o "$T/ff.exe" "$B/${{ matrix.ffwin }}/en-US/Firefox%20Setup%20$V.exe"; 7z x "$T/ff.exe" "-o$T/ff" -y > /dev/null; ff=$T/ff/core/firefox.exe;;
+          esac
+          export LIMIT=150
+          for p in venc fzvid vf10 resz; do SECONDS=0
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/chrome.$p.json "$chrome" chromium --disable-accelerated-2d-canvas --enable-unsafe-swiftshader --force-device-scale-factor=1 || true; a=$SECONDS
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/firefox.$p.json "$ff" firefox gfx.canvas.accelerated=false || true; echo "$p: $a s, $((SECONDS-a)) s"; done
+          node scripts/osp/pf.mjs scripts/osp/venc.js out/chrome2.venc.json "$chrome" chromium --disable-accelerated-2d-canvas --enable-unsafe-swiftshader --force-device-scale-factor=1 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "vid-${{ matrix.name }}", path: out, if-no-files-found: warn }
