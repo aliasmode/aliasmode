@@ -893,8 +893,8 @@ const WINDOWS_10_COLORS: Record<string, readonly [string, string]> = {
  * colours (that of selected text follows the accent colour) and, on Windows, the text size (a part of devicePixelRatio) and
  * the width of scroll bars. On Linux the text size is often the only scale of a large screen, so it stays.
  *
- * A picture with a colour profile gets the pixels of a monitor without one. Windows has a file for that monitor, and its
- * curves round a few values unlike Firefox's own sRGB of the other systems. Firefox on a Mac never uses the monitor's.
+ * A picture with a colour profile gets the pixels of a monitor without one: in a Windows profile the engine takes the
+ * numbers of the file that Windows has for that monitor. Firefox on a Mac never uses the monitor's.
  */
 function stockSettingPrefs(os: PersonaOs, host: PersonaOs, release: number | undefined): Record<string, JsonValue> {
   const prefs: Record<string, JsonValue> = {};
@@ -907,9 +907,7 @@ function stockSettingPrefs(os: PersonaOs, host: PersonaOs, release: number | und
     prefs["ui.textScaleFactor"] = 100;
     prefs["widget.non-native-theme.win.scrollbar.use-system-size"] = false;
   }
-  if (host === "windows" && os === "windows")
-    prefs["gfx.color_management.display_profile"] = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\spool\\drivers\\color\\sRGB Color Space Profile.icm`;
-  else if (host !== "macos") prefs["gfx.color_management.force_srgb"] = true;
+  if (host !== "macos") prefs["gfx.color_management.force_srgb"] = true;
   return prefs;
 }
 
