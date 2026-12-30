@@ -60,6 +60,7 @@ import {
   dispatchWithLifecycleAdmission,
   type LifecycleAdmissionOptions,
 } from "./lifecycle-admission.ts";
+import { BACKGROUND_HEADER, LifecycleTickets, TICKET_PATH } from "./lifecycle-ticket.ts";
 
 export interface DashboardServerOptions {
   launcher: Launcher;
@@ -385,6 +386,7 @@ export function serveDashboard(opts: DashboardServerOptions) {
     // A user who already has a Python script gets the runtime before the first run.
     void library.list().then((items) => prefetchPythonFor(python, items), () => {});
   }
+  const tickets = new LifecycleTickets();
   const server = Bun.serve<AgentSocketData>({
     port,
     hostname,
@@ -450,7 +452,8 @@ export function serveDashboard(opts: DashboardServerOptions) {
         server.timeout(req, 0);
       }
 
-      return dispatchWithLifecycleAdmission(req, admission, async () => {
+      if (req.method === "GET" && reqUrl.pathname.startsWith(TICKET_PATH)) return tickets.collect(reqUrl.pathname.slice(TICKET_PATH.length));
+      const dispatch = (req: Request) => dispatchWithLifecycleAdmission(req, admission, async () => {
         const ui = await handleUiRequest(req, launcher, store, opts.remote, {
           appConfig: opts.appConfig,
           paths: opts.paths,
@@ -475,6 +478,9 @@ export function serveDashboard(opts: DashboardServerOptions) {
         if (reqUrl.pathname === "/card") return renderProfileCard(store, reqUrl.searchParams.get("id") ?? "");
         return handleAutomationRequest(req, automationOpts, lifecycle);
       });
+      return req.method === "POST" && reqUrl.pathname.startsWith("/ui/api/profiles/") && req.headers.has(BACKGROUND_HEADER)
+        ? tickets.start(req, dispatch)
+        : dispatch(req);
     },
   });
   void agentHub?.cleanupTemporaryProfiles();

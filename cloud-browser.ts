@@ -100,6 +100,8 @@ export interface CloudBrowserProfile {
       Null until this device has opened the profile (the Cloud summary cannot
       carry it: the proxy lives inside the end-to-end encrypted payload). */
   proxy: string | null;
+  /** This device has not read the profile's proxy from Cloud yet. */
+  proxyUnknown?: boolean;
   proxyError?: string;
   timezone: string;
   cookieCount: number;
@@ -665,6 +667,8 @@ export class CloudBrowserCoordinator implements CloudBrowserLifecycle {
             // Cloud lists the last changed profile first, so its order changes with every open and close.
             ...(cached ? { serial: cached.serial } : {}),
             proxy: cached?.proxy ? proxyHostPort(cached.proxy) : null,
+            // Not read from Cloud yet, so "no proxy" is not known either.
+            ...(cached ? {} : { proxyUnknown: true }),
             ...(cached?.proxyError ? { proxyError: cached.proxyError } : {}),
             timezone: "",
             cookieCount: 0,

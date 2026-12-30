@@ -78,6 +78,7 @@ import { AgentError, type AgentRunner } from "./agent-runner.ts";
 import type { PythonRuntime } from "./python-runtime.ts";
 import { runtimeDownloads } from "./runtime-download.ts";
 import { loadServices } from "./services-directory.ts";
+import { moveChromiumErrorStatus, moveToAliasmodeChromium } from "./move-chromium.ts";
 import { newIdentityErrorStatus, startNewIdentity } from "./new-identity.ts";
 import { payerDeviceId } from "./payer-device.ts";
 import {
@@ -1116,6 +1117,16 @@ export async function handleUiRequest(
     return noStoreJson({ ok: true, hidden: config.servicesHidden === true });
   }
 
+  if (pathname === "/ui/api/no-proxy-reminder" && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    if (!options.appConfig) return noStoreJson({ ok: false, error: "app configuration is unavailable" }, 503);
+    const body = (await req.json().catch(() => ({}))) as { off?: unknown };
+    if (typeof body.off !== "boolean") return noStoreJson({ ok: false, error: "off must be true or false" }, 400);
+    const config = options.appConfig.write({ ...options.appConfig.read(), noProxyReminderOff: body.off });
+    return noStoreJson({ ok: true, off: config.noProxyReminderOff === true });
+  }
+
   if (pathname === "/ui/api/ip-check" && req.method === "POST") {
     const rejected = rejectUntrustedJsonMutation(req);
     if (rejected) return rejected;
@@ -1770,7 +1781,7 @@ export async function handleUiRequest(
     (pathname === "/ui/api/import/upload" && req.method === "POST") ||
     (pathname === "/ui/api/groups/rename" && req.method === "POST") ||
     (req.method === "POST" &&
-      /^\/ui\/api\/profiles\/[^/]+\/(open|close|clear-cache|raise|cookies|restore-session|check-fingerprint|new-identity)$/.test(pathname)) ||
+      /^\/ui\/api\/profiles\/[^/]+\/(open|close|clear-cache|raise|cookies|restore-session|check-fingerprint|new-identity|move-chromium)$/.test(pathname)) ||
     (pathname === "/ui/api/profiles/cookies" && req.method === "POST");
   const cloudEditorRoute =
     (req.method === "GET" && /^\/ui\/api\/profiles\/[^/]+$/.test(pathname)) ||
@@ -1973,6 +1984,23 @@ export async function handleUiRequest(
       return Response.json({ ok: true, ...result });
     } catch (error) {
       return Response.json({ ok: false, error: msg(error) }, { status: newIdentityErrorStatus(error) });
+    }
+  }
+
+  const moveChromium = pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/move-chromium$/);
+  if (moveChromium && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    try {
+      const result = await moveToAliasmodeChromium({
+        launcher, store, remote,
+        cloudBrowser: options.cloudBrowser,
+        cloudClient: options.cloudConnection?.client,
+        scriptBusy: (id) => options.scripts?.runner.usesProfile(id) ?? false,
+      }, decodeURIComponent(moveChromium[1]!));
+      return Response.json({ ok: true, ...result });
+    } catch (error) {
+      return Response.json({ ok: false, error: msg(error) }, { status: moveChromiumErrorStatus(error) });
     }
   }
 

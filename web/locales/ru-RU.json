@@ -1583,5 +1583,17 @@
   "The link from your proxy provider that gives a new IP when it is opened. It stays on this computer.": "Ссылка от вашего прокси-провайдера, открытие которой даёт новый IP. Она хранится только на этом компьютере.",
   "Remove link": "Удалить ссылку",
   "Changing the IP of {name}…": "Меняем IP профиля «{name}»…",
-  "Change the IP of {profile}": "Сменить IP профиля «{profile}»"
+  "Change the IP of {profile}": "Сменить IP профиля «{profile}»",
+  "{name} has no proxy": "У профиля {name} нет прокси",
+  "This profile uses your own network, so websites see your real IP. With its own proxy it gets a separate IP, and your accounts are harder to link.": "Этот профиль использует вашу собственную сеть, поэтому сайты видят ваш реальный IP. С собственным прокси он получит отдельный IP, и связать ваши аккаунты будет сложнее.",
+  "These profiles use your own network, so websites see your real IP. With its own proxy each profile gets a separate IP, and your accounts are harder to link.": "Эти профили используют вашу собственную сеть, поэтому сайты видят ваш реальный IP. С собственным прокси каждый профиль получит отдельный IP, и связать ваши аккаунты будет сложнее.",
+  "Don't show again": "Больше не показывать",
+  "Continue without proxy": "Продолжить без прокси",
+  "Add proxy": "Добавить прокси",
+  "Buy proxy": "Купить прокси",
+  "Remind me before a profile without a proxy opens": "Напоминать перед открытием профиля без прокси",
+  "Move to AliasMode Chromium": "Перенести в AliasMode Chromium",
+  "Move to AliasMode Chromium ({count})": "Перенести в AliasMode Chromium ({count})",
+  "Moved to AliasMode Chromium: {count}": "Перенесено в AliasMode Chromium: {count}",
+  "Move {count} profile(s) to the newer AliasMode Chromium? Each gets a new copy with its proxy, cookies, logins and extensions, and the old profile goes to Trash, where you can restore it. The old browser can open for a moment to save its latest logins. History, bookmarks and saved passwords of the old browser are not copied. A website may ask you to verify the new device.": "Перенести профили ({count}) в более новый AliasMode Chromium? Для каждого создаётся новая копия с прокси, cookies, входами и расширениями, а старый профиль перемещается в корзину, откуда его можно восстановить. Старый браузер может ненадолго открыться, чтобы сохранить последние входы. История, закладки и сохранённые пароли старого браузера не копируются. Сайт может попросить подтвердить новое устройство."
 }
