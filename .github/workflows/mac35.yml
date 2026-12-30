@@ -1,0 +1,37 @@
+name: Pages in our engine and in plain Chrome on Macs (test only)
+on:
+  push: { branches: [tmp/armpix25] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac15x, runner: macos-15-intel, zip: mac-x64, ours: macos-x64, tag: gates-candidate-chromium-160-mac-35 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Pages
+        shell: bash
+        run: |
+          T="$RUNNER_TEMP"; mkdir -p out "$T/c" "$T/o"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/${{ matrix.zip }}/chrome-${{ matrix.zip }}.zip"; ditto -x -k "$T/c.zip" "$T/c"; chrome="$(ls -d "$T"/c/*/*.app)/Contents/MacOS/Google Chrome for Testing"
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/o.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.tag }}/aliasmode-chromium-160.0.8195.83-${{ matrix.ours }}.zip"; ditto -x -k "$T/o.zip" "$T/o"; ours="$(find "$T/o" -path '*/Contents/MacOS/*' -type f -maxdepth 6 | grep -v Helper | head -1)"; echo "$ours" | sed "s#$T##"; "$ours" --version
+          export LIMIT=120 GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; F="--disable-accelerated-2d-canvas --enable-unsafe-swiftshader --force-device-scale-factor=1"
+          for p in opq osc3 snd aud2 sdec venc fzvid resz arcs1 arm fz2d fz2e fzsvg fzgeo fzexp fzwork; do s=$SECONDS
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/stock.$p.json "$chrome" chromium $F || true
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/ourmac.$p.json "$ours" chromium $F --fingerprint=42 --fingerprint-platform=macos || true
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/ourwin.$p.json "$ours" chromium $F --fingerprint=42 --fingerprint-platform=windows || true
+            echo "$p $((SECONDS-s)) s"; done
+          node scripts/osp/pf.mjs scripts/osp/opq.js out/stock.composed.json "$chrome" chromium --force-device-scale-factor=1 || true
+          node scripts/osp/pf.mjs scripts/osp/opq.js out/ourwin.composed.json "$ours" chromium --force-device-scale-factor=1 --fingerprint=42 --fingerprint-platform=windows || true
+          node scripts/osp/pf.mjs scripts/osp/geo.js out/ourwin.bare.json "$ours" chromium --fingerprint=42 --fingerprint-platform=windows --fingerprint-screen-width=1280 --fingerprint-screen-height=720 || true
+          node scripts/osp/pf.mjs scripts/osp/geo.js out/ourmac.bare.json "$ours" chromium --fingerprint=42 --fingerprint-platform=macos || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "ours-${{ matrix.name }}", path: out, if-no-files-found: warn }
