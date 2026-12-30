@@ -501,7 +501,7 @@ test("owner crash never permits duplicate Firefox and stop targets only exact pr
   const f = fixture();
   await f.launcher.start(f.profile.id);
   f.crashOwner();
-  const restarted = new Launcher(f.options);
+  const restarted = new Launcher({ ...f.options, teardownTimeoutMs: 300 });
   await expect(restarted.start(f.profile.id)).rejects.toBeInstanceOf(BrowserLaunchError);
   expect(f.launches()).toBe(1);
   expect(f.store.getLaunch(f.profile.id)).not.toBeNull();
@@ -514,7 +514,7 @@ test("Darwin and Linux Firefox ownership remains exact after an owner crash", as
     const f = fixture(platform, arch);
     await f.launcher.start(f.profile.id);
     f.crashOwner();
-    const restarted = new Launcher(f.options);
+    const restarted = new Launcher({ ...f.options, teardownTimeoutMs: 300 });
     await expect(restarted.start(f.profile.id)).rejects.toBeInstanceOf(BrowserLaunchError);
     expect(f.launches()).toBe(1);
     expect(await restarted.stop(f.profile.id)).toBe(true);

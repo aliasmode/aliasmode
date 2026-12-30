@@ -2121,9 +2121,11 @@ export class Launcher {
         .catch((error) => { throw this.rememberFailedStartGeneration(error, existing!); });
       let liveness = await look();
       // A Firefox whose window was just closed takes a moment to end, and its processes prove nothing until then.
-      for (let left = 20; left > 0 && existing.engine === "firefox" && liveness.process !== "dead"
-        && !(liveness.cdpAlive && liveness.process === "alive"); left--) {
-        await Bun.sleep(100);
+      const until = Date.now() + this.teardownTimeoutMs;
+      while (existing.engine === "firefox" && liveness.process !== "dead"
+        && !(liveness.cdpAlive && liveness.process === "alive") && Date.now() < until) {
+        await Bun.sleep(this.teardownPollMs);
+        cancel.check();
         liveness = await look();
       }
       if (liveness.cdpAlive) {

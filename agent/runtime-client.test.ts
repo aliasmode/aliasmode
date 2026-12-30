@@ -78,6 +78,30 @@ test.skipIf(process.platform === "win32")("a busy AliasMode is asked again after
   }
 });
 
+test.skipIf(process.platform === "win32")("AliasMode is started again when the running one was just closing", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-runtime-client-"));
+  const server = Bun.serve({
+    port: 0,
+    fetch(request, server) {
+      if (server.upgrade(request, { headers: { "Sec-WebSocket-Protocol": AGENT_PROTOCOL } })) return;
+      return Response.json({ ok: true, version: "0.1.0-beta.32", instance: "a".repeat(64) });
+    },
+    websocket: { message() {} },
+  });
+  try {
+    const descriptorPath = join(root, "agent-runtime.json");
+    const desktopExecutable = join(root, "desktop");
+    writeFileSync(join(root, "ready.json"), JSON.stringify({ ...descriptor(), port: server.port, desktopPid: process.pid, sidecarPid: process.pid }));
+    // The first start meets the closing app and ends with code 0; the second one becomes ready.
+    writeFileSync(desktopExecutable, `#!/bin/sh\nif mkdir "${root}/met"; then exit 0; fi\ncp "${root}/ready.json" "${descriptorPath}"\n`, { mode: 0o755 });
+    const { client } = await discoverRuntime({ descriptorPath, desktopExecutable, version: "0.1.0-beta.32", waitMs: 10_000, relaunchMs: 0 });
+    client.close();
+  } finally {
+    await server.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("runtime descriptor path uses the Tauri application data directory", () => {
   expect(defaultRuntimeDescriptorPath({ APPDATA: "C:\\Users\\me\\AppData\\Roaming" } as any, "win32"))
     .toBe(join("C:\\Users\\me\\AppData\\Roaming", "com.aliasmode.desktop", "agent-runtime.json"));
