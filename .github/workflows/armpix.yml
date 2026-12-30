@@ -1,0 +1,34 @@
+name: Pages in our engine and in plain Chrome on Macs (test only)
+on:
+  push: { branches: [tmp/armpix26] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac15x, runner: macos-15-intel, zip: mac-x64, ours: macos-x64, tag: gates-candidate-chromium-160-mac-35, probes: "opq osc3 snd aud2 sdec venc fzvid resz arcs1 arm fz2d fz2e fzsvg fzgeo fzexp fzwork", rounds: "1", flags: "--fingerprint-gpu-host" }
+          - { name: mac27, runner: xcode-27, zip: mac-arm64, ours: macos-arm64, tag: gates-candidate-chromium-160-mac-34, probes: "sdec", rounds: "1 2 3 4 5 6 7 8", flags: "" }
+          - { name: mac26, runner: macos-26, zip: mac-arm64, ours: macos-arm64, tag: gates-candidate-chromium-160-mac-34, probes: "sdec", rounds: "1 2 3 4 5 6 7 8", flags: "" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Pages
+        shell: bash
+        run: |
+          T="$RUNNER_TEMP"; mkdir -p out "$T/c" "$T/o"; sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/${{ matrix.zip }}/chrome-${{ matrix.zip }}.zip"; ditto -x -k "$T/c.zip" "$T/c"; chrome="$(ls -d "$T"/c/*/*.app)/Contents/MacOS/Google Chrome for Testing"
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/o.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.tag }}/aliasmode-chromium-160.0.8195.83-${{ matrix.ours }}.zip"; ditto -x -k "$T/o.zip" "$T/o"; ours="$(find "$T/o" -path '*/Contents/MacOS/*' -type f -maxdepth 6 | grep -v Helper | head -1)"; echo "$ours" | sed "s#$T##"; "$ours" --version
+          export LIMIT=120 GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no; F="--disable-accelerated-2d-canvas --enable-unsafe-swiftshader --force-device-scale-factor=1"
+          for r in ${{ matrix.rounds }}; do for p in ${{ matrix.probes }}; do s=$SECONDS
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/stock$r.$p.json "$chrome" chromium $F || true
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/ourmac$r.$p.json "$ours" chromium $F --fingerprint=42 --fingerprint-platform=macos ${{ matrix.flags }} || true
+            echo "$p $((SECONDS-s)) s"; done; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "ours-${{ matrix.name }}", path: out, if-no-files-found: warn }
