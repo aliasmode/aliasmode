@@ -739,12 +739,15 @@ test("Firefox leaves session cookies to Firefox or the Cloud copy when it does n
     writeFileSync(join(root, "sessionstore.jsonlz4"), mozLz4({
       windows: [{ tabs: [{ entries: [{ url: "https://app.example/" }], index: 1 }] }], cookies,
     }));
+    writeFileSync(join(root, "serviceworker.txt"), "9\n");
     const ensured: unknown[] = [];
     const launcher = new Launcher({ ...f.options, addNativeSessionCookies: async (_ws, added) => { ensured.push(added); return { injected: true }; } });
     const opened = await launcher.start(f.profile.id, [], { autoNavigate: false, ...options });
     expect(ensured).toEqual([]);
     // Startup page 3 loads this device's session; the Cloud coordinator's request for its copy does not.
     expect(opened.nativeSessionLoaded).toBe(options.restoreLastSession === false ? undefined : true);
+    // A site's service worker would answer the page that writes the Cloud copy.
+    expect(existsSync(join(root, "serviceworker.txt"))).toBe(options.restoreLastSession !== false);
     expect(await launcher.stop(f.profile.id)).toBe(true);
   }
 });
