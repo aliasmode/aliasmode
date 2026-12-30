@@ -1,7 +1,7 @@
 name: Claims of another system (test only)
 # Both engines as profiles that claim another system than the runner's: the lab's probes and the wide probes.
 on:
-  push: { branches: [test/xclaims] }
+  push: { branches: [tmp/xclaims-imac] }
 permissions: { contents: read }
 jobs:
   look:
@@ -9,13 +9,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows, runner: windows-latest, others: "macos linux" }
-          - { os: macos, runner: macos-15, others: "windows linux" }
-          - { os: macos-intel, runner: macos-15-intel, others: "windows linux" }
+          - { os: macos-intel, runner: macos-15-intel, others: "" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      ALIASMODE_SWITCHES_OFF: gpu-family
       GOOGLE_API_KEY: "no"
       GOOGLE_DEFAULT_CLIENT_ID: "no"
       GOOGLE_DEFAULT_CLIENT_SECRET: "no"
@@ -74,7 +73,7 @@ jobs:
           fonts() { ls -d "$T/rt/firefox-fonts/$1"-*/fonts | head -1; }
           native() { if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$1"; else echo "$1"; fi; }
           card() { case "$1-$RUNNER_OS" in tex-Windows) echo --use-angle=d3d11-warp --ignore-gpu-blocklist;; wgpu-Windows) echo --enable-unsafe-webgpu --ignore-gpu-blocklist;; esac; }
-          for os in windows macos linux; do
+          for os in macos; do
             extra=(); case "$os-$own" in windows-macos) extra=("--aliasmode-windows-fonts=$(native "$(fonts windows)")" --fingerprint-os-release=11);; windows-windows) extra=(--fingerprint-os-release=11);; macos-windows) extra=("--aliasmode-mac-fonts=$(native "$(fonts macos)")");; esac
             for probe in osb aud160 mw aud2 tex wgpu; do
               PROBE=./$probe.js ONCE=1 SANDBOX=1 node scripts/osp/p.mjs "$exe" --fingerprint=42 --fingerprint-noise=2,fonts=0,webgl=0 --fingerprint-gpu-catalogue=2 --fingerprint-media-catalogue=2 --fingerprint-screen-width=1920 --fingerprint-screen-height=1080 --use-mock-keychain --fingerprint-platform=$os "${extra[@]}" $(card $probe) > "$T/out/$os-$probe.json" 2> "$T/out/$os-$probe.err"
