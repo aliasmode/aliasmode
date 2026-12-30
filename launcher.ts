@@ -294,6 +294,8 @@ const PREFLIGHT_GUIDANCE = {
 const CANCELLED_START_GRACE_MS = 10_000;
 /** How long a start still waits for an answer after the browser's first process ended. */
 const EXITED_START_GRACE_MS = 15_000;
+/** The same after a clean exit: Chrome on Windows, run as administrator, goes on in a second process. */
+const HANDED_OVER_START_GRACE_MS = 60_000;
 
 type PreflightReason = keyof typeof PREFLIGHT_GUIDANCE;
 
@@ -5881,7 +5883,7 @@ export const defaultSpawn: SpawnFn = (binary, args, env) => {
     // A browser that ends right after its start (security software, a missing library) never answers.
     // Chrome can end its first process and go on in a second one, so that one gets time to answer.
     ended: proc.exited.then((code) => new Promise<number>((resolve) => {
-      setTimeout(() => resolve(code), EXITED_START_GRACE_MS).unref?.();
+      setTimeout(() => resolve(code), code === 0 ? HANDED_OVER_START_GRACE_MS : EXITED_START_GRACE_MS).unref?.();
     })),
     ...(ownsGroup ? { processGroupId: proc.pid, rootStartTime: root.startTime } : {}),
   };
