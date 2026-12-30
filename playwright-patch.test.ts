@@ -267,6 +267,22 @@ describe("Playwright CDP compatibility patch", () => {
     }
   });
 
+  test("a service worker of the site does not answer a Firefox storage helper", async () => {
+    const { FFPage } = require(firefoxPagePath);
+    const { FFNetworkManager } = require(firefoxNetworkPath);
+    for (const isStorageStatePage of [true, false]) {
+      const sent: Array<{ method: string; params: unknown }> = [];
+      const _networkManager = Object.create(FFNetworkManager.prototype);
+      _networkManager._session = { async send(method: string, params: unknown) { sent.push({ method, params }); } };
+      await FFPage.prototype.updateRequestInterception.call({
+        _page: { isStorageStatePage, needsRequestInterception: () => true }, _networkManager,
+      });
+      expect(sent[0]).toEqual({
+        method: "Network.setRequestInterception", params: { enabled: true, bypassServiceWorker: isStorageStatePage },
+      });
+    }
+  });
+
   test("unfiltered cookie clearing skips the unnecessary cookie read", async () => {
     const { BrowserContext } = require(browserContextPath);
     const events: string[] = [];

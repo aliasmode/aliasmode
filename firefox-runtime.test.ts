@@ -9,8 +9,10 @@ import {
   reserveFirefoxOwner,
   type FirefoxOwner,
 } from "./firefox-runtime.ts";
+import { captureFingerprint } from "./fingerprint-capture.ts";
 import { runPlaywrightWorker } from "./playwright-runtime.ts";
 import { camouEnvironment, downloadsDirectory, firefoxLaunchOptions, reserveDownloadPath, saveDownload, saveFirefoxDownloads, zoneIdentifier, observedFirefoxCaptureUrl, trackFirefoxPages, waitForProfileUnlocked } from "./firefox-worker.mjs";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -96,6 +98,7 @@ test("Firefox owner sends the config and ASCII-only startup preferences in chunk
     .map((key) => process.env[key]!).join("");
   try {
     process.env.CAMOU_PREFS_3 = "stale";
+    process.env.SESSION_MANAGER = "local/x";
     const config = { voices: Array.from({ length: 120 }, (_, i) => ({ name: `Amélie ${i}`, lang: "fr-CA" })) };
     camouEnvironment(config, { "intl.locale.requested": "fr-CA", label: "Zoë" });
     expect(chunks("CAMOU_CONFIG")).toMatch(/^[\x00-\x7f]*$/);
@@ -105,6 +108,7 @@ test("Firefox owner sends the config and ASCII-only startup preferences in chunk
     expect(prefs).toMatch(/^[\x00-\x7f]*$/);
     expect(JSON.parse(prefs)).toEqual({ "intl.locale.requested": "fr-CA", label: "Zoë" });
     expect(process.env.CAMOU_PREFS_3).toBeUndefined();
+    expect(process.env.SESSION_MANAGER).toBeUndefined();
     camouEnvironment({}, undefined);
     expect(Object.keys(process.env).filter((key) => key.startsWith("CAMOU_PREFS"))).toEqual([]);
   } finally {
@@ -113,8 +117,7 @@ test("Firefox owner sends the config and ASCII-only startup preferences in chunk
   }
 });
 
-test("Firefox owner excludes its temporary fingerprint page from capture history", () => {
-  expect(observedFirefoxCaptureUrl("https://fingerprint.aliasmode.invalid/?__aliasmode_fingerprint__=1")).toBeUndefined();
+test("Firefox owner keeps only web addresses in its capture history", () => {
   expect(observedFirefoxCaptureUrl("http://aliasmode-fixture.test:8080/first")?.origin).toBe("http://aliasmode-fixture.test:8080");
   expect(observedFirefoxCaptureUrl("about:blank")).toBeUndefined();
 });
@@ -181,6 +184,23 @@ test("Firefox owner endpoints are opaque and route worker operations privately",
       version: 1,
       operation: "ensure-cookies",
       payload: { endpoint, cookies: [], ownerGeneration: owner.generation },
+    });
+  } finally {
+    forgetFirefoxOwner(owner);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("the start check of an empty Firefox page gets the hashes that a secure page gives", async () => {
+  // An empty page has no crypto.subtle, so the probe returns the text itself.
+  const { server, owner } = await ownerServer((_incoming, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ version: 1, ok: true, result: { platform: "Win32", canvasHash: "raw:data:image/png;base64,AA", audioHash: "raw:124.5" } }));
+  });
+  try {
+    const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+    expect(await captureFingerprint(firefoxEndpoint(owner))).toEqual({
+      platform: "Win32", canvasHash: hash("data:image/png;base64,AA"), audioHash: hash("124.5"),
     });
   } finally {
     forgetFirefoxOwner(owner);

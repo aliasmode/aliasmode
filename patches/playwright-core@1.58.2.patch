@@ -1,3 +1,78 @@
+diff --git a/lib/server/firefox/ffBrowser.js b/lib/server/firefox/ffBrowser.js
+--- a/lib/server/firefox/ffBrowser.js
++++ b/lib/server/firefox/ffBrowser.js
+@@ -221,7 +221,8 @@ class FFBrowserContext extends import_browserContext.BrowserContext {
+   }
+   async doCreateNewPage() {
+     const { targetId } = await this._browser.session.send("Browser.newPage", {
+-      browserContextId: this._browserContextId
++      browserContextId: this._browserContextId,
++      ...this._creatingStorageStatePage ? { hidden: true } : {}
+     }).catch((e) => {
+       if (e.message.includes("Failed to override timezone"))
+         throw new Error(`Invalid timezone ID: ${this._options.timezoneId}`);
+diff --git a/lib/server/firefox/ffNetworkManager.js b/lib/server/firefox/ffNetworkManager.js
+--- a/lib/server/firefox/ffNetworkManager.js
++++ b/lib/server/firefox/ffNetworkManager.js
+@@ -48,9 +48,9 @@
+   dispose() {
+     import_eventsHelper.eventsHelper.removeEventListeners(this._eventListeners);
+   }
+-  async setRequestInterception(enabled) {
++  async setRequestInterception(enabled, bypassServiceWorker) {
+     await Promise.all([
+-      this._session.send("Network.setRequestInterception", { enabled }),
++      this._session.send("Network.setRequestInterception", { enabled, bypassServiceWorker }),
+       this._session.send("Page.setCacheDisabled", { cacheDisabled: enabled })
+     ]);
+   }
+@@ -123,6 +123,14 @@
+     if (!request)
+       return;
+     const response = request.request._existingResponse();
++    // AliasMode: a Juggler error can drop a request's response event. A throw here would end the
++    // connection and the browser with it, so the request fails instead.
++    if (!response) {
++      this._requests.delete(request._id);
++      request.request._setFailureText("NS_ERROR_FAILURE");
++      this._page.frameManager.requestFailed(request.request, false);
++      return;
++    }
+     response.setTransferSize(event.transferSize);
+     response.setEncodedBodySize(event.encodedBodySize);
+     const isRedirected = response.status() >= 300 && response.status() <= 399;
+diff --git a/lib/server/firefox/ffPage.js b/lib/server/firefox/ffPage.js
+--- a/lib/server/firefox/ffPage.js
++++ b/lib/server/firefox/ffPage.js
+@@ -169,6 +169,9 @@
+     this._page.frameManager.frameAbortedNavigation(params.frameId, params.errorText, params.navigationId);
+   }
+   _onNavigationCommitted(params) {
++    // A frame that was just removed can still report its page change.
++    if (!this._page.frameManager.frame(params.frameId))
++      return;
+     for (const [workerId, worker] of this._workers) {
+       if (worker.frameId === params.frameId)
+         this._onWorkerDestroyed({ workerId });
+@@ -179,6 +182,9 @@
+     this._page.frameManager.frameCommittedSameDocumentNavigation(params.frameId, params.url);
+   }
+   _onFrameAttached(params) {
++    // The parent was just removed. Without it, this frame would replace the page's main frame.
++    if (params.parentFrameId && !this._page.frameManager.frame(params.parentFrameId))
++      return;
+     this._page.frameManager.frameAttached(params.frameId, params.parentFrameId);
+   }
+   _onFrameDetached(params) {
+@@ -312,7 +318,7 @@
+     });
+   }
+   async updateRequestInterception() {
+-    await this._networkManager.setRequestInterception(this._page.needsRequestInterception());
++    await this._networkManager.setRequestInterception(this._page.needsRequestInterception(), this._page.isStorageStatePage);
+   }
+   async updateFileChooserInterception() {
+     const enabled = this._page.fileChooserIntercepted();
 diff --git a/lib/utilsBundle.js b/lib/utilsBundle.js
 index 188aa33465d8f91ca457237873952f966be4272e..7324a9f0d4b7f7d9370d428216952ba26cf82dfc 100644
 --- a/lib/utilsBundle.js
@@ -344,19 +419,7 @@ diff --git a/lib/server/chromium/crBrowser.js b/lib/server/chromium/crBrowser.js
 +    const { targetId } = await this._browser._session.send("Target.createTarget", { url: "about:blank", browserContextId: this._browserContextId, background: !this._browser.opensPagesInFront });
      return this._browser._crPages.get(targetId)._page;
    }
-   async doGetCookies(urls) {diff --git a/lib/server/firefox/ffBrowser.js b/lib/server/firefox/ffBrowser.js
---- a/lib/server/firefox/ffBrowser.js
-+++ b/lib/server/firefox/ffBrowser.js
-@@ -221,7 +221,8 @@ class FFBrowserContext extends import_browserContext.BrowserContext {
-   }
-   async doCreateNewPage() {
-     const { targetId } = await this._browser.session.send("Browser.newPage", {
--      browserContextId: this._browserContextId
-+      browserContextId: this._browserContextId,
-+      ...this._creatingStorageStatePage ? { hidden: true } : {}
-     }).catch((e) => {
-       if (e.message.includes("Failed to override timezone"))
-         throw new Error(`Invalid timezone ID: ${this._options.timezoneId}`);
+   async doGetCookies(urls) {
 diff --git a/lib/server/chromium/chromium.js b/lib/server/chromium/chromium.js
 --- a/lib/server/chromium/chromium.js
 +++ b/lib/server/chromium/chromium.js
@@ -371,45 +434,3 @@ diff --git a/lib/server/chromium/chromium.js b/lib/server/chromium/chromium.js
        const browserOptions = {
          slowMo: options.slowMo,
          name: "chromium",
-diff --git a/lib/server/firefox/ffNetworkManager.js b/lib/server/firefox/ffNetworkManager.js
---- a/lib/server/firefox/ffNetworkManager.js
-+++ b/lib/server/firefox/ffNetworkManager.js
-@@ -123,6 +123,14 @@
-     if (!request)
-       return;
-     const response = request.request._existingResponse();
-+    // AliasMode: a Juggler error can drop a request's response event. A throw here would end the
-+    // connection and the browser with it, so the request fails instead.
-+    if (!response) {
-+      this._requests.delete(request._id);
-+      request.request._setFailureText("NS_ERROR_FAILURE");
-+      this._page.frameManager.requestFailed(request.request, false);
-+      return;
-+    }
-     response.setTransferSize(event.transferSize);
-     response.setEncodedBodySize(event.encodedBodySize);
-     const isRedirected = response.status() >= 300 && response.status() <= 399;
-diff --git a/lib/server/firefox/ffPage.js b/lib/server/firefox/ffPage.js
-index 7abe499..ff2575f 100644
---- a/lib/server/firefox/ffPage.js
-+++ b/lib/server/firefox/ffPage.js
-@@ -169,6 +169,9 @@ class FFPage {
-     this._page.frameManager.frameAbortedNavigation(params.frameId, params.errorText, params.navigationId);
-   }
-   _onNavigationCommitted(params) {
-+    // A frame that was just removed can still report its page change.
-+    if (!this._page.frameManager.frame(params.frameId))
-+      return;
-     for (const [workerId, worker] of this._workers) {
-       if (worker.frameId === params.frameId)
-         this._onWorkerDestroyed({ workerId });
-@@ -179,6 +182,9 @@ class FFPage {
-     this._page.frameManager.frameCommittedSameDocumentNavigation(params.frameId, params.url);
-   }
-   _onFrameAttached(params) {
-+    // The parent was just removed. Without it, this frame would replace the page's main frame.
-+    if (params.parentFrameId && !this._page.frameManager.frame(params.parentFrameId))
-+      return;
-     this._page.frameManager.frameAttached(params.frameId, params.parentFrameId);
-   }
-   _onFrameDetached(params) {

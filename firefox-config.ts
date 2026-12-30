@@ -402,6 +402,9 @@ export function firefoxLaunchConfig(
   }
   // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
   if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
+  // The engine refuses an add-on that opens a tab unless told otherwise. A wallet opens its first page
+  // in one, and its settings.
+  config["allowAddonNewtab"] = true;
   // The engine shows the label in the native window title, adding its own separator, and next to the
   // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
   // icon. An engine without the badge ignores the key.
@@ -598,6 +601,16 @@ export function firefoxStartupPrefs(profile: Profile, hostPlatform?: NodeJS.Plat
     "geo.provider.ms-windows-location": false,
     "geo.provider.use_geoclue": false,
     "geo.provider.network.url": "",
+    // What the computer starts by itself has neither this configuration nor the proxy, in a window that looks
+    // like the profile's. So on Windows: no pages and tasks in the menu of the taskbar button, no site on the
+    // taskbar, no entry in the Start menu, no start after an update or with the computer, and none by a click
+    // on a notification of a closed profile.
+    "browser.taskbar.lists.enabled": false,
+    "browser.taskbarTabs.enabled": false,
+    "browser.privateWindowSeparation.enabled": false,
+    "toolkit.winRegisterApplicationRestart": false,
+    "browser.startup.windowsLaunchOnLogin.enabled": false,
+    "alerts.useSystemBackend.windows.notificationserver.enabled": false,
     // "Save proxy traffic": no images (2 = block), and no video that plays before a click (5 = block all).
     ...(profile.blockMedia ? { "permissions.default.image": 2, "media.autoplay.default": 5 } : {}),
   };

@@ -23,6 +23,78 @@ async function fakePackagedNode(root: string): Promise<void> {
 
 const bunAsNodeTest = process.platform === "win32" ? test.skip : test;
 
+/**
+ * A fake page for the storage of closed sites, whose loads the app must answer. `run` gets the scripts of the app
+ * with the origin of the page. `load` gives the address where the browser lands, or throws. The fake drivers use its text.
+ */
+function storagePage(
+  run: (origin: string, input: any, script: any) => unknown = () => {},
+  load: (url: string, form: boolean) => string = (url) => url,
+): any {
+  const routes = new Map<any, any>();
+  let current = "about:blank";
+  let loading: Promise<void> | undefined;
+  const open = async (url: string, form = false) => {
+    const landed = load(url, form);
+    if (landed.startsWith("http")) {
+      const route = [...routes].find(([matches]) => matches(new URL(landed)))?.[1];
+      if (!route) throw new Error("the app does not answer this page");
+      await route({ fulfill: async () => {} });
+    }
+    current = landed;
+  };
+  return {
+    url: () => current,
+    goto: (url: string) => open(url),
+    async route(matches: any, handler: any) { routes.set(matches, handler); },
+    async unroute(matches: any) { routes.delete(matches); },
+    async waitForURL(matches: any) {
+      await Promise.resolve();
+      await loading;
+      if (!matches(new URL(current))) throw new Error("page.waitForURL: Timeout exceeded.");
+    },
+    async evaluate(script: any, input: any) {
+      // Only the form for a site without encryption gets an address with a path.
+      if (String(input).endsWith("/robots.txt")) return loading = open(input, true);
+      return run(new URL(current).origin, input, script);
+    },
+    async close() {},
+  };
+}
+
+/** A fake browser that opens `page` as its hidden page, as a Chromium restore asks for it. The fake drivers use its text. */
+function hiddenPageBrowser(context: any, page: any): any {
+  const { pages, newCDPSession } = context;
+  const { url, goto } = page;
+  let open = false, fresh = true;
+  page.url = () => (fresh ? "about:blank#storage" : url.call(page));
+  page.goto = (...args: unknown[]) => { fresh = false; return goto.apply(page, args); };
+  context.pages = () => (open ? [...pages.call(context), page] : pages.call(context));
+  context.newCDPSession = async (target: any) => (target !== page ? newCDPSession.call(context, target) : {
+    async send(method: string) { return method === "Target.getTargetInfo" ? { targetInfo: { targetId: "hidden", type: "other" } } : {}; },
+    async detach() {},
+  });
+  return {
+    async newBrowserCDPSession() {
+      return {
+        async send(method: string, params: any) {
+          if (method === "Browser.getVersion") return { product: "Chrome/160.0.0.0" };
+          if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "hidden", type: "other", url: "about:blank#storage" } };
+          if (method === "Target.createTarget") {
+            if (params.hidden !== true) throw new Error("the restore opened a tab");
+            open = true;
+            return { targetId: "hidden" };
+          }
+          if (method === "Target.closeTarget") open = false;
+          return {};
+        },
+        async detach() {},
+      };
+    },
+  };
+}
+
 test("Firefox and Chromium captures distinguish a closed window from a live blank page", async () => {
   for (const nativeStorage of [true, false]) {
     for (const urls of [[], ["about:blank"], ["https://one.example/", "https://one.example/"]]) {
@@ -35,6 +107,59 @@ test("Firefox and Chromium captures distinguish a closed window from a live blan
       expect(captured.cookies).toEqual([]);
     }
   }
+});
+
+test("a Firefox save keeps the cookie that a site gets itself, not one that it set inside another site", async () => {
+  const cookie = (name: string, value: string, domain = ".one.example") => ({ name, value, domain, path: "/" });
+  let jar = [
+    cookie("id", "embedded"), cookie("id", "own"), cookie("ad", "in one site"), cookie("ad", "in another"), cookie("single", "1"),
+    cookie("word", "名"), cookie("word", "ü"), cookie("turn", "a"), cookie("turn", "b"),
+    cookie("unknown", "a", "blocked.example"), cookie("unknown", "b", "blocked.example"),
+  ];
+  const own = ["single=1", "id=own", "word=ü", "turn=new"];
+  const change = (from: string, to: string) => { jar = jar.map((saved) => (`${saved.name}=${saved.value}` === from ? { ...saved, value: to } : saved)); };
+  let asked: string[] = [];
+  const context = {
+    pages: () => [],
+    cookies: async () => jar,
+    async newPage() {
+      let answer: any;
+      return {
+        async route(_matches: unknown, handler: unknown) { answer = handler; },
+        async unroute() {},
+        async goto(url: string) {
+          asked.push(url);
+          if (url.includes("blocked")) throw new Error("page.goto: NS_BINDING_ABORTED");
+          // As in Firefox, the header holds the bytes of a value.
+          await answer({ request: () => ({ headers: () => ({ cookie: Buffer.from(own.join("; ")).toString("latin1") }) }), fulfill: async () => {} });
+        },
+        async close() {},
+      };
+    },
+  };
+  const storageCache = new Map();
+  const save = async () => JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true, storageCache }))
+    .cookies.map(({ name, value }: { name: string; value: string }) => `${name}=${value}`);
+  // The site's own "turn" changed after the browser listed its cookies, and one site does not open: both copies stay.
+  const unknown = ["unknown=a", "unknown=b"];
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=a", "turn=b", ...unknown]);
+  expect(asked).toEqual(["https://one.example/", "https://blocked.example/"]);
+  // The next save asks again for what it does not know yet.
+  asked = [];
+  change("turn=b", "new");
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=new", ...unknown]);
+  expect(asked).toEqual(["https://one.example/", "https://blocked.example/"]);
+  // A changed embedded cookie asks for nothing again, because the site's own one is known.
+  asked = [];
+  change("id=embedded", "embedded again");
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=new", ...unknown]);
+  expect(asked).toEqual(["https://blocked.example/"]);
+  // Two copies with one value are asked for again when one of them changes.
+  change("turn=a", "new");
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=new", "turn=new", ...unknown]);
+  jar = jar.map((saved, index) => (index === 8 ? { ...saved, value: "newer" } : saved));
+  own[3] = "turn=newer";
+  expect(await save()).toEqual(["id=own", "single=1", "word=ü", "turn=newer", ...unknown]);
 });
 
 test("uses packaged Node bootstrap and keeps requests off argv", () => {
@@ -348,53 +473,44 @@ bunAsNodeTest("importing the worker has no stdin or stdout side effects", async 
   expect(stderr).toBe("");
 });
 
-test("native capture reads closed observed origins through storageState without CDP", async () => {
-  let storageStateCalls = 0;
-  const registered: string[] = [];
+test("a Firefox capture reads all closed origins in one hidden page, without CDP", async () => {
+  const storage: Record<string, unknown[]> = {
+    "https://closed.example": [{ name: "session", value: "fresh" }],
+    "https://empty.example": [],
+  };
+  const events: string[] = [];
+  const page = storagePage((origin) => ({ origin, localStorage: storage[origin] }));
+  page.close = async () => { events.push("close"); };
+  // Playwright's own context makes a hidden page when newPage gets true.
+  const native: any = Object.create({ newPage(_progress: unknown, hidden?: boolean) { events.push(hidden ? "hidden page" : "window"); } });
   const context = {
     pages: () => [],
-    _connection: {
-      toImpl(value: unknown) {
-        expect(value).toBe(context);
-        return { addVisitedOrigin: (origin: string) => registered.push(origin) };
-      },
-    },
+    _connection: { toImpl: (value: unknown) => (value === context ? native : undefined) },
+    async newPage() { native.newPage({}); return page; },
     async cookies() { return []; },
-    async storageState(options: unknown) {
-      storageStateCalls++;
-      expect(options).toEqual({ indexedDB: false });
-      return {
-        origins: [{
-          origin: "https://closed.example",
-          localStorage: [{ name: "session", value: "fresh" }],
-          indexedDB: [{ name: "unrelated", version: 1, stores: [] }],
-        }],
-      };
-    },
+    async storageState() { throw new Error("storageState opens the real page of a site"); },
     async newCDPSession() { throw new Error("Firefox capture must not use CDP"); },
   };
-  const result = JSON.parse(await captureSession({ contexts: () => [context] }, {
-    captureSeed: { origins: ["https://closed.example"] },
-  }, { nativeStorage: true }));
-  expect(storageStateCalls).toBe(1);
-  expect(registered).toEqual(["https://closed.example"]);
-  expect(result).toEqual({
+  expect(JSON.parse(await captureSession({ contexts: () => [context] }, {
+    captureSeed: { origins: Object.keys(storage) },
+  }, { nativeStorage: true }))).toEqual({
     cookies: [],
-    origins: [{ origin: "https://closed.example", localStorage: [{ name: "session", value: "fresh" }] }],
+    origins: Object.entries(storage).map(([origin, localStorage]) => ({ origin, localStorage })),
   });
+  expect(events).toEqual(["hidden page", "close"]);
+  // Pages that open later are windows again.
+  await context.newPage();
+  expect(events.at(-1)).toBe("window");
 });
 
 test("native closed-origin capture reads each closed origin once until it loads again", async () => {
-  let storageStateCalls = 0;
+  let reads = 0;
   let value = "first";
   const pages: { url: () => string }[] = [];
   const context = {
     pages: () => pages,
     async cookies() { return []; },
-    async storageState() {
-      storageStateCalls++;
-      return { origins: [{ origin: "https://closed.example", localStorage: [{ name: "session", value }] }] };
-    },
+    async newPage() { return storagePage((origin) => { reads++; return { origin, localStorage: [{ name: "session", value }] }; }); },
   };
   const storageCache = new Map();
   const capture = async () => JSON.parse(await captureSession({ contexts: () => [context] }, {
@@ -403,149 +519,62 @@ test("native closed-origin capture reads each closed origin once until it loads 
   expect(await capture()).toBe("first");
   value = "changed without a page";
   expect(await capture()).toBe("first");
-  expect(storageStateCalls).toBe(1);
+  expect(reads).toBe(1);
   storageCache.delete("https://closed.example");
   expect(await capture()).toBe("changed without a page");
-  expect(storageStateCalls).toBe(2);
+  expect(reads).toBe(2);
   // A read taken while a page is still open is not reused.
   pages.push({ url: () => "https://closed.example/" });
   storageCache.clear();
   await capture();
   pages.length = 0;
   await capture();
-  expect(storageStateCalls).toBe(4);
+  expect(reads).toBe(4);
 });
 
-test("native closed-origin capture scopes storageState to the requested origin", async () => {
-  const origins = new Set(["https://live.example"]);
+test("native closed-origin capture reads the passcode databases of a closed Telegram", async () => {
+  const indexedDB = [{
+    name: "tweb-common",
+    version: 1,
+    stores: [{
+      name: "localStorage__encrypted",
+      autoIncrement: false,
+      indexes: [],
+      records: [{ key: "data", value: "synthetic-auth" }],
+    }],
+  }];
   const context = {
     pages: () => [],
-    _connection: {
-      toImpl(value: unknown) {
-        expect(value).toBe(context);
-        return { _origins: origins, addVisitedOrigin: (origin: string) => origins.add(origin) };
-      },
-    },
     async cookies() { return []; },
-    async storageState(options: unknown) {
-      expect(options).toEqual({ indexedDB: false });
-      expect([...origins]).toEqual(["https://closed.example"]);
-      origins.add("https://observed-during-capture.example");
-      return { origins: [{ origin: "https://closed.example", localStorage: [{ name: "session", value: "fresh" }] }] };
-    },
-    async newCDPSession() { throw new Error("Firefox capture must not use CDP"); },
-  };
-  await captureSession({ contexts: () => [context] }, {
-    captureSeed: { origins: ["https://closed.example"] },
-  }, { nativeStorage: true });
-  expect([...origins]).toEqual([
-    "https://live.example",
-    "https://closed.example",
-    "https://observed-during-capture.example",
-  ]);
-});
-
-test("native closed-origin capture records a scoped successful empty state", async () => {
-  const origins = new Set<string>();
-  const context = {
-    pages: () => [],
-    _connection: {
-      toImpl() {
-        return { _origins: origins, addVisitedOrigin: (origin: string) => origins.add(origin) };
-      },
-    },
-    async cookies() { return []; },
-    async storageState() {
-      expect([...origins]).toEqual(["https://closed.example"]);
-      return { origins: [] };
-    },
-  };
-  const result = JSON.parse(await captureSession({ contexts: () => [context] }, {
-    captureSeed: { origins: ["https://closed.example"] },
-  }, { nativeStorage: true }));
-  expect(result.origins).toEqual([{ origin: "https://closed.example", localStorage: [] }]);
-});
-
-test("native closed-origin capture uses IndexedDB only for Telegram", async () => {
-  const origins = new Set<string>();
-  const context = {
-    pages: () => [],
-    _connection: {
-      toImpl() {
-        return { _origins: origins, addVisitedOrigin: (origin: string) => origins.add(origin) };
-      },
-    },
-    async cookies() { return []; },
-    async storageState(options: unknown) {
-      expect(options).toEqual({ indexedDB: true });
-      return {
-        origins: [{
-          origin: "https://web.telegram.org",
-          localStorage: [],
-          indexedDB: [{
-            name: "tweb-common",
-            version: 1,
-            stores: [{
-              name: "localStorage__encrypted",
-              autoIncrement: false,
-              indexes: [],
-              records: [{ key: "data", value: "synthetic-auth" }],
-            }],
-          }],
-        }],
-      };
+    async newPage() {
+      return storagePage((origin, input) => (typeof input === "string" ? { origin, localStorage: [] } : { localStorage: [], indexedDB }));
     },
   };
   const result = JSON.parse(await captureSession({ contexts: () => [context] }, {
     captureSeed: { origins: ["https://web.telegram.org"], telegramClient: "k" },
   }, { nativeStorage: true }));
-  expect(result.origins[0].indexedDB).toHaveLength(1);
+  expect(result.origins).toEqual([{ origin: "https://web.telegram.org", localStorage: [], indexedDB }]);
 });
 
-test("native closed-origin capture restores tracked origins after storageState fails", async () => {
-  const origins = new Set(["https://live.example"]);
+test("native capture names a closed origin that the browser does not open and reads the others", async () => {
+  const cookies = [{ name: "sid", value: "fresh", domain: ".example.com", path: "/" }];
   const context = {
     pages: () => [],
-    _connection: {
-      toImpl() {
-        return { _origins: origins, addVisitedOrigin: (origin: string) => origins.add(origin) };
-      },
-    },
-    async cookies() { return []; },
-    async storageState() {
-      origins.add("https://observed-during-capture.example");
-      throw new Error("storage failed");
+    async cookies() { return cookies; },
+    async newPage() {
+      return storagePage((origin) => ({ origin, localStorage: [] }), (url) => {
+        if (url.includes("ads.example")) throw new Error("page.goto: NS_ERROR_ABORT");
+        return url;
+      });
     },
   };
-  // An origin that the browser does not open must not stop the capture. The worker names it, and
-  // the caller keeps the storage that it saved for this origin before.
-  const captured = JSON.parse(await captureSession({ contexts: () => [context] }, {
-    captureSeed: { origins: ["https://closed.example"] },
-  }, { nativeStorage: true }));
-  expect(captured.unreadableOrigins).toEqual(["https://closed.example"]);
-  expect(captured.origins.map((entry: { origin: string }) => entry.origin)).not.toContain("https://closed.example");
-  expect([...origins]).toEqual([
-    "https://live.example",
-    "https://closed.example",
-    "https://observed-during-capture.example",
-  ]);
-});
-
-test("native capture names a closed origin that native origin tracking cannot scope", async () => {
-  const context = {
-    pages: () => [],
-    _connection: { toImpl() { return {}; } },
-    async cookies() { return [{ name: "sid", value: "fresh", domain: ".example.com", path: "/" }]; },
-    async storageState() { return { origins: [] }; },
-    async newPage() { throw new Error("native capture must not create a visible page"); },
-  };
-  // An unscoped read cannot tell an empty origin from an unread one; the caller keeps the saved copy.
+  // The caller keeps the storage that it saved for this origin before.
   expect(JSON.parse(await captureSession({ contexts: () => [context] }, {
-    captureSeed: { origins: ["https://closed.example"] },
+    captureSeed: { origins: ["https://ads.example", "https://closed.example"] },
   }, { nativeStorage: true }))).toEqual({
-    cookies: [{ name: "sid", value: "fresh", domain: ".example.com", path: "/" }],
-    origins: [],
-    unreadableOrigins: ["https://closed.example"],
+    cookies,
+    origins: [{ origin: "https://closed.example", localStorage: [] }],
+    unreadableOrigins: ["https://ads.example"],
   });
 });
 
@@ -577,105 +606,62 @@ test("a hung origin read is bounded, starts no further read, and keeps the cooki
   });
 });
 
-test("native restore does not call Firefox CDP methods", async () => {
-  let handler: ((route: { fulfill: () => Promise<void> }) => Promise<void>) | undefined;
-  let routeUrl = "";
-  let closed = false;
-  const page = {
-    async goto(url: string) {
-      routeUrl = url;
-      await handler?.({ fulfill: async () => {} });
-    },
-    url: () => routeUrl,
-    async waitForURL() {},
-    // The restore page loads its document with location.replace.
-    async evaluate(_script: unknown, input?: unknown) { if (typeof input === "string") await page.goto(input); },
-    async close() { closed = true; },
+test("native restore writes every origin in one hidden page and leaves the first window alone", async () => {
+  const written: Record<string, unknown> = {};
+  let opened = 0;
+  let closed = 0;
+  const page = storagePage((origin, input) => { written[origin] = input.entries; });
+  page.close = async () => { closed++; };
+  const first = {
+    url: () => "about:blank",
+    async goto() { throw new Error("the restore used the first window"); },
+    async close() { throw new Error("the restore closed the first window"); },
   };
   const context = {
-    pages: () => [],
-    async newPage() { return page; },
-    async route(_url: string, value: typeof handler) { handler = value; },
-    async unroute() { handler = undefined; },
+    pages: () => [first],
+    async newPage() { opened++; return page; },
     async clearCookies() {},
     async addCookies() {},
     async newCDPSession() { throw new Error("Firefox restore must not use CDP"); },
   };
-  await restoreSession({}, context, {
-    bundle: JSON.stringify({ cookies: [], origins: [{
-      origin: "https://restored.example",
-      localStorage: [{ name: "session", value: "restored" }],
-    }] }),
-    urls: [],
-  }, { nativeStorage: true });
-  expect(closed).toBe(true);
+  const origins = ["one", "two"].map((name) => ({ origin: `https://${name}.example`, localStorage: [{ name: "session", value: name }] }));
+  await restoreSession({}, context, { bundle: JSON.stringify({ cookies: [], origins }), urls: [] }, { nativeStorage: true });
+  expect(written).toEqual(Object.fromEntries(origins.map(({ origin, localStorage }) => [origin, localStorage])));
+  expect([opened, closed]).toEqual([1, 1]);
 });
 
-test("native restore uses the empty first window for every origin and opens no other window", async () => {
-  let handler: ((route: { fulfill: () => Promise<void> }) => Promise<void>) | undefined;
-  let currentUrl = "about:blank";
-  const visited: string[] = [];
-  let opened = 0;
-  let closed = false;
+test("a capture reads an entry whose name is a member of Storage", async () => {
+  // Such an entry is no property of the object, so Object.keys does not know it.
+  const entries = new Map([["key", "a"], ["clear", "b"], ["token", "c"]]);
+  const localStorage = {
+    length: entries.size,
+    key: (index: number) => [...entries.keys()][index],
+    getItem: (name: string) => entries.get(name),
+    token: "c",
+  };
   const page = {
-    async goto(url: string) {
-      currentUrl = url;
-      visited.push(new URL(url).origin);
-      await handler?.({ fulfill: async () => {} });
+    url: () => "https://site.example/",
+    async evaluate(script: unknown, input: unknown) {
+      return runInNewContext(`(${script})(input)`, { input, localStorage, location: { origin: "https://site.example" } });
     },
-    async waitForURL() {},
-    url: () => currentUrl,
-    async evaluate(_script: unknown, input?: unknown) { if (typeof input === "string") await page.goto(input); },
-    async close() { closed = true; },
   };
-  const context = {
-    pages: () => [page],
-    async newPage() { opened++; return page; },
-    async route(_url: string, value: typeof handler) { handler = value; },
-    async unroute() { handler = undefined; },
-    async clearCookies() {},
-    async addCookies() {},
-  };
-  await restoreSession({}, context, {
-    bundle: JSON.stringify({ cookies: [], origins: [
-      { origin: "https://one.example", localStorage: [{ name: "a", value: "1" }] },
-      { origin: "https://two.example", localStorage: [{ name: "b", value: "2" }] },
-    ] }),
-    urls: [],
-  }, { nativeStorage: true });
-  expect(opened).toBe(0);
-  expect(closed).toBe(false);
-  expect(visited).toEqual(["https://one.example", "https://two.example", "null"]);
-  expect(currentUrl).toBe("about:blank");
+  const context = { pages: () => [page], cookies: async () => [] };
+  const [site] = JSON.parse(await captureSession({ contexts: () => [context] }, {}, { nativeStorage: true })).origins;
+  expect(site.localStorage).toEqual([...entries].map(([name, value]) => ({ name, value })));
 });
 
 test("native restore applies an explicit empty localStorage capture", async () => {
-  let handler: ((route: { fulfill: () => Promise<void> }) => Promise<void>) | undefined;
-  let currentUrl = "about:blank";
   const localStorage = { stale: "value" } as Record<string, unknown>;
   Object.defineProperties(localStorage, {
     getItem: { value(name: string) { return typeof this[name] === "string" ? this[name] : null; } },
     setItem: { value(name: string, value: string) { this[name] = value; } },
     clear: { value() { for (const name of Object.keys(this)) delete this[name]; } },
   });
-  const page = {
-    async goto(url: string) {
-      currentUrl = url;
-      await handler?.({ fulfill: async () => {} });
-    },
-    url: () => currentUrl,
-    async waitForURL() {},
-    async evaluate(script: (input: unknown) => Promise<void>, input: unknown) {
-      if (typeof input === "string") return page.goto(input);
-      await runInNewContext(`(${script.toString()})(input)`, { input, localStorage });
-    },
-    async close() {},
-  };
   const context = {
     pages: () => [],
-    async newPage() { return page; },
-    async route(_url: string, value: typeof handler) { handler = value; },
-    async unroute() { handler = undefined; },
+    async newPage() {
+      return storagePage((_origin, input, script) => runInNewContext(`(${script.toString()})(input)`, { input, localStorage }));
+    },
     async clearCookies() {},
     async addCookies() {},
   };
@@ -689,28 +675,17 @@ test("native restore applies an explicit empty localStorage capture", async () =
 
 test("a Chromium restore never loads a Chrome Web Store origin and still restores the cookies", async () => {
   // AliasMode Chromium 155 exits when a routed document loads on a Web Store origin.
-  let handler: ((route: { fulfill: () => Promise<void> }) => Promise<void>) | undefined;
   const visited: string[] = [];
   let cookies: unknown[] = [];
-  const makePage = () => {
-    let current = "about:blank";
-    return {
-      url: () => current,
-      async goto(url: string) { current = url; visited.push(new URL(url).origin); await handler?.({ fulfill: async () => {} }); },
-      async evaluate() {},
-      async close() {},
-    };
-  };
+  const page = storagePage(undefined, (url) => { visited.push(new URL(url).origin); return url; });
   const context = {
     pages: () => [],
-    async newPage() { return makePage(); },
-    async route(_url: string, value: typeof handler) { handler = value; },
-    async unroute() { handler = undefined; },
+    async newPage() { throw new Error("the restore opened a tab"); },
     async clearCookies() {},
     async addCookies(value: unknown[]) { cookies = value; },
   };
   const cookie = { name: "sid", value: "1", domain: ".example.com", path: "/" };
-  await restoreSession({}, context, {
+  await restoreSession(hiddenPageBrowser(context, page), context, {
     bundle: JSON.stringify({ cookies: [cookie], origins: [
       { origin: "https://chrome.google.com", localStorage: [{ name: "a", value: "1" }] },
       { origin: "https://chromewebstore.google.com", localStorage: [] },
@@ -720,6 +695,81 @@ test("a Chromium restore never loads a Chrome Web Store origin and still restore
   });
   expect(visited).toEqual(["https://example.com"]);
   expect(cookies).toEqual([cookie]);
+});
+
+// A saved session goes to another computer whole, apart from the sites that the browser there does not open.
+for (const nativeStorage of [false, true]) {
+  const engine = nativeStorage ? "Firefox" : "Chromium";
+  const restored = async (names: string[], load: (url: string, form: boolean) => string) => {
+    const written: string[] = [];
+    let cookies: unknown[] = [];
+    const page = storagePage((origin) => { written.push(origin); }, load);
+    const context = {
+      pages: () => [],
+      async newPage() { return page; },
+      async clearCookies() {},
+      async addCookies(value: unknown[]) { cookies = value; },
+    };
+    const cookie = { name: "sid", value: "1", domain: ".example.com", path: "/" };
+    await restoreSession(nativeStorage ? {} : hiddenPageBrowser(context, page), context, {
+      bundle: JSON.stringify({ cookies: [cookie], origins: names.map((origin) => ({ origin, localStorage: [{ name: "a", value: "1" }] })) }),
+      urls: [],
+    }, { nativeStorage });
+    expect(cookies).toEqual([cookie]);
+    return written;
+  };
+
+  // uBlock Origin stops the load, and uBlock Origin Lite shows its own page instead.
+  for (const refusal of nativeStorage ? ["page.goto: NS_ERROR_ABORT", "page.goto: NS_BINDING_ABORTED", ""] : ["page.goto: net::ERR_BLOCKED_BY_CLIENT", ""]) {
+    test(`a ${engine} restore goes on when an extension refuses one site: ${refusal || "its own page"}`, async () => {
+      expect(await restored(["https://one.example", "https://ads.example", "http://ads.example", "https://two.example"], (url) => {
+        if (!url.includes("ads.example")) return url;
+        if (refusal) throw new Error(refusal);
+        return `${nativeStorage ? "moz" : "chrome"}-extension://blocker/refused.html`;
+      })).toEqual(["https://one.example", "https://two.example"]);
+    });
+  }
+
+  test(`a ${engine} restore opens a site without encryption at its own address`, async () => {
+    expect(await restored(["https://one.example", "http://plain.example", "http://secure.example", "https://two.example"], (url, form) => {
+      // Browsers open only a form at an http address, and not even that when the site asked for https before.
+      if (form && url.includes("plain.example")) return url;
+      return url.replace(/^http:/, "https:");
+    })).toEqual(["https://one.example", "http://plain.example", "https://two.example"]);
+  });
+}
+
+test("one cookie that the browser refuses does not stop the others", async () => {
+  // A browser refuses the whole list, and Firefox drops a cookie that lives longer than 400 days.
+  const cookie = (name: string, expires?: number) => ({ name, value: "1", domain: ".example.com", path: "/", ...(expires ? { expires } : {}) });
+  const jar = new Map<string, number | undefined>();
+  const context = {
+    pages: () => [],
+    async clearCookies() { jar.clear(); },
+    async addCookies(list: ReturnType<typeof cookie>[]) {
+      if (list.some(({ name }) => name.startsWith("bad"))) throw new Error("Protocol error (Storage.setCookies): Invalid cookie fields");
+      for (const { name, expires } of list) jar.set(name, expires);
+    },
+  };
+  const restore = (cookies: unknown[]) => restoreSession({}, context, { bundle: JSON.stringify({ cookies, origins: [] }), urls: [] });
+  const soon = Math.floor(Date.now() / 1000) + 1_000;
+  await restore([cookie("a", soon), cookie("bad"), cookie("b"), cookie("c", soon * 1_000), cookie("bad2"), cookie("d")]);
+  expect([...jar.keys()].sort()).toEqual(["a", "b", "c", "d"]);
+  expect(jar.get("a")).toBe(soon);
+  expect(jar.get("c")! - soon).toBeLessThan(400 * 86_400);
+  expect(jar.get("c")! - soon).toBeGreaterThan(399 * 86_400);
+  // Nothing accepted is a failure, as with a browser that has gone.
+  await expect(restore([cookie("bad"), cookie("bad2")])).rejects.toThrow();
+  await restore([]);
+});
+
+test("a restore fails when a site does not load for another reason", async () => {
+  const page = storagePage(undefined, () => { throw new Error("page.goto: Timeout 60000ms exceeded."); });
+  const context = { pages: () => [], async clearCookies() {}, async addCookies() {} };
+  await expect(restoreSession(hiddenPageBrowser(context, page), context, {
+    bundle: JSON.stringify({ cookies: [], origins: [{ origin: "https://one.example", localStorage: [] }] }),
+    urls: [],
+  })).rejects.toThrow();
 });
 
 test("a Chromium capture keeps a Chrome Web Store tab but reads no Web Store storage", async () => {
@@ -752,38 +802,30 @@ const cdpShowingNewTab = async (page: { url: () => string }) => ({
 });
 
 test("a Cloud open keeps the search engine's new tab page and does not leave a blank page", async () => {
-  let handler: ((route: { fulfill: () => Promise<void> }) => Promise<void>) | undefined;
   const events: string[] = [];
-  const makePage = (name: string, url: string) => {
-    const page = {
-      url: () => url,
-      async goto(target: string) {
-        url = target;
-        events.push(`goto ${name} ${target}`);
-        await handler?.({ fulfill: async () => {} });
-      },
-      async evaluate() {},
-      async close() { events.push(`close ${name}`); },
-    };
-    return page;
-  };
+  const makePage = (name: string, url: string) => ({
+    url: () => url,
+    async goto(target: string) { url = target; events.push(`goto ${name} ${target}`); },
+    async evaluate() {},
+    async close() { events.push(`close ${name}`); },
+  });
   const pages = [makePage("new-tab", SEARCH_NEW_TAB_URL), makePage("stale", "https://stale.example/")];
   const context = {
     pages: () => pages,
-    async newPage() { events.push("new page"); return makePage("restore", "about:blank"); },
-    async route(_url: string, value: typeof handler) { handler = value; },
-    async unroute() { handler = undefined; },
+    async newPage() { events.push("new page"); return makePage("blank", "about:blank"); },
     async clearCookies() {},
     async addCookies() {},
     newCDPSession: cdpShowingNewTab,
   };
+  const browser = hiddenPageBrowser(context, storagePage(undefined, (url) => { events.push(`goto restore ${url}`); return url; }));
   // An empty Cloud session for a new profile, and a saved session with DuckDuckGo storage.
   for (const origins of [[], [{ origin: "https://duckduckgo.com", localStorage: [{ name: "theme", value: "dark" }] }]]) {
     events.length = 0;
-    await restoreSession({}, context, { bundle: JSON.stringify({ cookies: [], origins }), urls: [], replacePages: true });
+    await restoreSession(browser, context, { bundle: JSON.stringify({ cookies: [], origins }), urls: [], replacePages: true });
     expect(events.filter((event) => event.includes("new-tab"))).toEqual([]);
-    // The only new page is the one that restores the storage; no blank page replaces the new tab page.
-    expect(events.filter((event) => event === "new page")).toHaveLength(origins.length);
+    // The page that restores the storage is no tab, and no blank page replaces the new tab page.
+    expect(events.filter((event) => event.startsWith("goto restore"))).toEqual(origins.map(({ origin }) => `goto restore ${origin}/robots.txt`));
+    expect(events).not.toContain("new page");
     expect(events).toContain("close stale");
   }
 });
@@ -841,6 +883,8 @@ test("a Chromium capture reads a site tab's storage in an isolated world, not in
   expect(calls).toContain("Runtime.evaluate");
 });
 
+const IN_A_DAY = Math.floor(Date.now() / 1_000) + 86_400;
+
 bunAsNodeTest("worker imports all sites without replacing existing cookies and restores complete Cloud jars", async () => {
   const root = await mkdtemp(join(tmpdir(), "aliasmode-worker-cookie-import-"));
   const existing = { name: "session", value: "rotated", domain: "example.org", path: "/", secure: true };
@@ -852,7 +896,7 @@ bunAsNodeTest("worker imports all sites without replacing existing cookies and r
     { ...existing, path: "/account", value: "path-session" },
     { ...existing, partitionKey: "https://example.net", _crHasCrossSiteAncestor: false },
     { ...existing, partitionKey: "https://example.net", _crHasCrossSiteAncestor: true },
-    { name: "SID", value: "google-session", domain: ".google.com", path: "/", httpOnly: true, secure: true, sameSite: "None", expires: 4_070_908_800 },
+    { name: "SID", value: "google-session", domain: ".google.com", path: "/", httpOnly: true, secure: true, sameSite: "None", expires: IN_A_DAY },
     ...["bcookie", "bscookie", "li_rm"].flatMap((name) => [".linkedin.com", "example.net"].map((domain) => ({
       name, value: "device", domain, path: "/",
     }))),
@@ -921,7 +965,7 @@ bunAsNodeTest("worker adds exactly one cookie without clearing the live jar", as
         value: "private-cookie-value",
         domain: "example.com",
         path: "/",
-        expires: 4_070_908_800,
+        expires: IN_A_DAY,
         secure: true,
         sameSite: "Lax",
       })};
@@ -951,7 +995,7 @@ bunAsNodeTest("worker adds exactly one cookie without clearing the live jar", as
         value: "private-cookie-value",
         domain: "example.com",
         path: "/",
-        expires: 4_070_908_800,
+        expires: IN_A_DAY,
         secure: true,
         sameSite: "Lax",
       }],
@@ -1350,7 +1394,6 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
     await writeFile(join(root, "node_modules", "playwright-core", "index.mjs"), `
       const cookie = { name: "custom_auth", value: "value", domain: ".example.com", path: "/", partitionKey: "https://example.com", _crHasCrossSiteAncestor: false };
       let captureMode = "valid";
-      let bypassServiceWorker = false;
       let liveUrl = "https://example.com/dashboard";
       const livePage = {
         url() { return liveUrl; },
@@ -1369,7 +1412,6 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
         { url: () => "http://127.0.0.1:50400/card?id=profile1" },
         { url: () => "about:blank" },
       ];
-      const routes = new Map();
       const context = {
         async cookies() {
           return captureMode === "malformed-cookie" ? [{ name: "broken" }]
@@ -1379,53 +1421,27 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
         },
         async storageState() { throw new Error("capture used storageState"); },
         pages() { return [livePage, ...extraPages]; },
-        async newPage() {
-          return {
-            currentUrl: "about:blank",
-            async goto(url) {
-              const handler = routes.get(url);
-              if (!handler) throw new Error("route missing");
-              this.currentUrl = url;
-              if (captureMode !== "service-worker" || bypassServiceWorker) await handler({ fulfill: async () => {} });
-            },
-            url() { return this.currentUrl; },
-            async evaluate(_fn, input) {
-              if (input) {
-                if (input.entries?.length !== 1 || input.entries[0].name !== "session" || input.entries[0].value !== "active") throw new Error("wrong localStorage");
-                if (input.databases?.length) throw new Error("unexpected IndexedDB");
-                return true;
-              }
-              return { localStorage: [{ name: "session", value: captureMode === "malformed-storage" ? 42 : "active" }] };
-            },
-            async close() {},
-          };
-        },
-        async newCDPSession() {
-          return {
-            async send(method, params) {
-              if (method === "Network.setBypassServiceWorker" && params?.bypass === true) bypassServiceWorker = true;
-            },
-            async detach() {},
-          };
-        },
-        async route(url, handler) {
-          if (!url.startsWith("https://example.com/?__aliasmode_session_")) throw new Error("wrong session URL");
-          routes.set(url, handler);
-        },
-        async unroute(url) { routes.delete(url); },
+        async newPage() { throw new Error("the restore opened a tab"); },
         async clearCookies() { if (liveUrl !== "about:blank") throw new Error("live target page was not blanked"); },
         async addCookies(cookies) { if (JSON.stringify(cookies) !== JSON.stringify([cookie])) throw new Error("wrong cookies"); },
       };
+      ${storagePage}
+      ${hiddenPageBrowser}
+      const browser = hiddenPageBrowser(context, storagePage((_origin, input) => {
+        if (input.entries.length !== 1 || input.entries[0].name !== "session" || input.entries[0].value !== "active") throw new Error("wrong localStorage");
+        if (input.databases.length) throw new Error("unexpected IndexedDB");
+      }, (url) => {
+        if (url !== "https://example.com/robots.txt") throw new Error("wrong storage page");
+        return url;
+      }));
       export const chromium = { async connectOverCDP(endpoint) {
-        bypassServiceWorker = false;
         if (endpoint.includes("malformed-cookie")) captureMode = "malformed-cookie";
         else if (endpoint.includes("bad-partition-key")) captureMode = "bad-partition-key";
         else if (endpoint.includes("bad-cross-site-ancestor")) captureMode = "bad-cross-site-ancestor";
         else if (endpoint.includes("malformed-storage")) captureMode = "malformed-storage";
         else if (endpoint.includes("internal-origin")) captureMode = "internal-origin";
-        else if (endpoint.includes("service-worker")) captureMode = "service-worker";
         else captureMode = "valid";
-        return { contexts: () => [context], async close() {} };
+        return { ...browser, contexts: () => [context], async close() {} };
       } };
     `);
     await chmod(join(root, "node", PACKAGED_NODE), 0o755);
@@ -1462,10 +1478,6 @@ bunAsNodeTest("worker captures arbitrary web sessions, rejects malformed capture
       tabs: captured.tabs,
       unreadableOrigins: ["https://example.com"],
     });
-
-    expect(JSON.parse(await runPlaywrightWorker<string>("session-capture", {
-      endpoint: "ws://service-worker",
-    }, { runtimeRoot: root, timeoutMs: 5_000 }))).toEqual(captured);
 
     await expect(runPlaywrightWorker("session-restore", {
       endpoint: "ws://browser",
@@ -1665,59 +1677,46 @@ bunAsNodeTest("worker leaves Telegram unread when its IndexedDB read fails and a
     await writeFile(join(root, "node_modules", "playwright-core", "package.json"), JSON.stringify({ name: "playwright-core", version: "1.58.2", type: "module" }));
     await writeFile(join(root, "node_modules", "playwright-core", "index.mjs"), `
       let mode = "capture";
-      const routes = new Map();
-      const livePage = { url: () => "https://web.telegram.org/a/" };
+      const livePage = {
+        url: () => "https://web.telegram.org/a/",
+        async evaluate(_fn, input) {
+          if (Array.isArray(input)) throw new Error("IndexedDB request failed");
+          return { origin: input, localStorage: [{ name: "dc2_auth_key", value: "live" }] };
+        },
+      };
       const context = {
         pages: () => mode === "capture" ? [livePage] : [],
-        async newPage() {
-          return {
-            currentUrl: "about:blank",
-            async goto(url) {
-              const handler = routes.get(url);
-              if (!handler) throw new Error("route missing");
-              this.currentUrl = url;
-              await handler({ fulfill: async () => {} });
-            },
-            url() { return this.currentUrl; },
-            async evaluate(fn, input) {
-              if (mode === "capture") {
-                if (Array.isArray(input)) throw new Error("IndexedDB request failed");
-                return { localStorage: [{ name: "dc2_auth_key", value: "live" }] };
-              }
-              const databases = new Set(["tt-passcode", "tweb-common", "tweb-account-2", "cache-db"]);
-              const deleted = [];
-              const values = new Map([["dc2_auth_key", "stale"]]);
-              globalThis.indexedDB = {
-                async databases() { return [...databases].map((name) => ({ name })); },
-                deleteDatabase(name) {
-                  const request = {};
-                  queueMicrotask(() => { databases.delete(name); deleted.push(name); request.onsuccess?.(); });
-                  return request;
-                },
-              };
-              globalThis.localStorage = {};
-              Object.defineProperties(globalThis.localStorage, {
-                getItem: { value: (name) => values.get(name) ?? null },
-                setItem: { value: (name, value) => values.set(name, value) },
-                clear: { value: () => values.clear() },
-              });
-              await fn(input);
-              if (JSON.stringify(deleted.sort()) !== JSON.stringify(["tt-passcode", "tweb-account-2", "tweb-common"])) throw new Error("wrong databases deleted");
-              if (databases.size !== 1 || !databases.has("cache-db")) throw new Error("unrelated database deleted");
-              if (values.size !== 0) throw new Error("localStorage not cleared");
-              return true;
-            },
-            async close() {},
-          };
-        },
-        async route(url, handler) { routes.set(url, handler); },
-        async unroute(url) { routes.delete(url); },
         async storageState() { return { cookies: [], origins: [] }; },
         async clearCookies() {},
       };
+      ${storagePage}
+      ${hiddenPageBrowser}
+      const browser = hiddenPageBrowser(context, storagePage(async (_origin, input, fn) => {
+        const databases = new Set(["tt-passcode", "tweb-common", "tweb-account-2", "cache-db"]);
+        const deleted = [];
+        const values = new Map([["dc2_auth_key", "stale"]]);
+        globalThis.indexedDB = {
+          async databases() { return [...databases].map((name) => ({ name })); },
+          deleteDatabase(name) {
+            const request = {};
+            queueMicrotask(() => { databases.delete(name); deleted.push(name); request.onsuccess?.(); });
+            return request;
+          },
+        };
+        globalThis.localStorage = {};
+        Object.defineProperties(globalThis.localStorage, {
+          getItem: { value: (name) => values.get(name) ?? null },
+          setItem: { value: (name, value) => values.set(name, value) },
+          clear: { value: () => values.clear() },
+        });
+        await fn(input);
+        if (JSON.stringify(deleted.sort()) !== JSON.stringify(["tt-passcode", "tweb-account-2", "tweb-common"])) throw new Error("wrong databases deleted");
+        if (databases.size !== 1 || !databases.has("cache-db")) throw new Error("unrelated database deleted");
+        if (values.size !== 0) throw new Error("localStorage not cleared");
+      }));
       export const chromium = { async connectOverCDP(endpoint) {
         mode = endpoint.includes("restore") ? "restore" : "capture";
-        return { contexts: () => [context], async close() {} };
+        return { ...(mode === "restore" ? browser : {}), contexts: () => [context], async close() {} };
       } };
     `);
     await chmod(join(root, "node", PACKAGED_NODE), 0o755);
@@ -1774,8 +1773,6 @@ bunAsNodeTest("worker captures current localStorage for a closed known origin", 
       const context = {
         pages: () => hiddenPage ? [livePage, hiddenPage] : [livePage],
         async newPage() { throw new Error("capture used context.newPage"); },
-        async route(_url, handler) { routeHandler = handler; },
-        async unroute() { routeHandler = undefined; },
         async storageState() { throw new Error("capture used mutating storageState"); },
         async cookies(...urls) { if (urls.length) throw new Error("capture cookies were targeted"); return []; },
         async newCDPSession(page) {
@@ -1799,10 +1796,10 @@ bunAsNodeTest("worker captures current localStorage for a closed known origin", 
       const browserCdp = {
         async send(method, params) {
           if (method === "Browser.getVersion") return { product: "Chrome/146.0.7680.153" };
-          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#__aliasmode_hidden_capture__" } };
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#storage" } };
           if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
           if (method === "Target.closeTarget") { hiddenPage = undefined; return { success: true }; }
-          if (method !== "Target.createTarget" || params.url !== "about:blank#__aliasmode_hidden_capture__"
+          if (method !== "Target.createTarget" || params.url !== "about:blank#storage"
             || params.browserContextId !== undefined || params.background !== true || params.hidden !== true
             || process.env.PW_CHROMIUM_ATTACH_TO_OTHER !== "1") {
             throw new Error("wrong hidden target command");
@@ -1810,6 +1807,8 @@ bunAsNodeTest("worker captures current localStorage for a closed known origin", 
           hiddenPage = {
             currentUrl: params.url,
             url() { return this.currentUrl; },
+            async route(_matches, handler) { routeHandler = handler; },
+            async unroute() { routeHandler = undefined; },
             async goto(url) {
               this.currentUrl = url;
               if (!routeHandler) throw new Error("capture route missing");
@@ -1888,12 +1887,6 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
         async newPage() { await note("newPage"); throw new Error("capture used context.newPage"); },
         async cookies(...urls) { if (urls.length) throw new Error("capture cookies were targeted"); return []; },
         async storageState() { throw new Error("capture used storageState"); },
-        async route(_url, handler) {
-          await note("route");
-          if (commands.at(-1) !== "Browser.getWindowForTarget") throw new Error("route preceded hidden-target proof");
-          routeHandler = handler;
-        },
-        async unroute() { routeHandler = undefined; },
         async newCDPSession(page) {
           if (page === collisionPage) return {
             async send(method, params) {
@@ -1941,7 +1934,7 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
             creates++;
             await note("create");
             if (commands.slice(0, 2).join(",") !== "Browser.getVersion,Target.createTarget"
-              || params?.url !== "about:blank#__aliasmode_hidden_capture__"
+              || params?.url !== "about:blank#storage"
               || params?.background !== true || params?.hidden !== true || params?.browserContextId !== undefined) {
               throw new Error("wrong hidden target command");
             }
@@ -1954,6 +1947,12 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
             hiddenPage = {
               currentUrl: params.url,
               url() { return this.currentUrl; },
+              async route(_matches, handler) {
+                await note("route");
+                if (commands.at(-1) !== "Browser.getWindowForTarget") throw new Error("route preceded hidden-target proof");
+                routeHandler = handler;
+              },
+              async unroute() { routeHandler = undefined; },
               async goto(url) {
                 navigations++;
                 await note("goto");
@@ -1976,7 +1975,7 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
             return { targetInfo: {
               targetId: mode === "wrong-id" ? "other-target" : params.targetId,
               type: mode === "wrong-type" ? "page" : "other",
-              url: mode === "wrong-url" ? "about:blank#other" : "about:blank#__aliasmode_hidden_capture__",
+              url: mode === "wrong-url" ? "about:blank#other" : "about:blank#storage",
             } };
           }
           if (method === "Browser.getWindowForTarget") {
@@ -2019,7 +2018,7 @@ bunAsNodeTest("worker proves hidden target identity through marker collisions an
               if (creates !== 1 || navigations !== expectedNavigations || fulfillments !== expectedNavigations
                 || !bypassed || routeHandler || hiddenPage || !targetDetached || !pageClosed || !targetClosed || !browserDetached
                 || (mode === "supported" && (!collisionDetached || collisionNavigated || collisionClosed
-                  || collisionPage?.url() !== "about:blank#__aliasmode_hidden_capture__"))) {
+                  || collisionPage?.url() !== "about:blank#storage"))) {
                 throw new Error("hidden capture target lifecycle was incomplete");
               }
             }
@@ -2105,8 +2104,6 @@ bunAsNodeTest("worker preserves Telegram direct-CDP allowlists through a hidden 
       let openTabsOnly = false;
       const context = {
         pages: () => hiddenPage ? [anchor, hiddenPage] : [anchor],
-        async route(_url, handler) { routeHandler = handler; },
-        async unroute() { routeHandler = undefined; },
         async storageState() { throw new Error("capture used storageState"); },
         async cookies() { return []; },
         async newCDPSession(page) {
@@ -2148,11 +2145,11 @@ bunAsNodeTest("worker preserves Telegram direct-CDP allowlists through a hidden 
       const browserCdp = {
         async send(method, params) {
           if (method === "Browser.getVersion") return { product: "Chrome/146.0.7680.153" };
-          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#__aliasmode_hidden_capture__" } };
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#storage" } };
           if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
           if (method === "Target.closeTarget") { hiddenPage = undefined; return { success: true }; }
           if (openTabsOnly) throw new Error("an open-tab capture created a temporary page");
-          if (method !== "Target.createTarget" || params.url !== "about:blank#__aliasmode_hidden_capture__"
+          if (method !== "Target.createTarget" || params.url !== "about:blank#storage"
             || params.browserContextId !== undefined || params.background !== true || params.hidden !== true
             || process.env.PW_CHROMIUM_ATTACH_TO_OTHER !== "1") {
             throw new Error("wrong hidden target command");
@@ -2160,6 +2157,8 @@ bunAsNodeTest("worker preserves Telegram direct-CDP allowlists through a hidden 
           hiddenPage = {
             currentUrl: params.url,
             url() { return this.currentUrl; },
+            async route(_matches, handler) { routeHandler = handler; },
+            async unroute() { routeHandler = undefined; },
             async goto(url) {
               this.currentUrl = url;
               if (!routeHandler) throw new Error("capture route missing");
@@ -2252,8 +2251,6 @@ bunAsNodeTest("worker falls back safely when a live page changes origin during c
       let routeHandler;
       const context = {
         pages: () => hiddenPage ? [livePage, hiddenPage] : [livePage],
-        async route(_url, handler) { routeHandler = handler; },
-        async unroute() { routeHandler = undefined; },
         async newCDPSession(page) {
           if (page === livePage) return {
             async send(method) {
@@ -2282,7 +2279,7 @@ bunAsNodeTest("worker falls back safely when a live page changes origin during c
       const browserCdp = {
         async send(method, params) {
           if (method === "Browser.getVersion") return { product: "Chrome/146.0.7680.153" };
-          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#__aliasmode_hidden_capture__" } };
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: params.targetId, type: "other", url: "about:blank#storage" } };
           if (method === "Browser.getWindowForTarget") throw new Error("Protocol error (Browser.getWindowForTarget): Browser window not found");
           if (method === "Target.closeTarget") { hiddenPage = undefined; return { success: true }; }
           if (method !== "Target.createTarget" || params.browserContextId !== undefined
@@ -2293,6 +2290,8 @@ bunAsNodeTest("worker falls back safely when a live page changes origin during c
           hiddenPage = {
             currentUrl: params.url,
             url() { return this.currentUrl; },
+            async route(_matches, handler) { routeHandler = handler; },
+            async unroute() { routeHandler = undefined; },
             async goto(url) {
               this.currentUrl = url;
               if (!routeHandler) throw new Error("capture route missing");
@@ -2496,21 +2495,14 @@ test("Firefox opens the IP check beside the open tabs and closes the old one", a
   expect(closed).toEqual(["old"]);
 });
 
-test("Firefox restore waits for a slow first window while many browsers start at once", async () => {
-  let currentUrl = "about:blank";
-  const waits: number[] = [];
-  const page = {
-    async goto(url: string) { currentUrl = url; },
-    async waitForURL(_target: string, options: { timeout: number }) { waits.push(options.timeout); },
-    url: () => currentUrl,
-    async evaluate(_script: unknown, input?: unknown) { if (typeof input === "string") await page.goto(input); },
-    async close() {},
-  };
+test("Firefox restore waits for a slow page while many browsers start at once", async () => {
+  const page = storagePage();
+  const { goto } = page;
+  let timeout = 0;
+  page.goto = (url: string, options: { timeout: number }) => { timeout = options.timeout; return goto(url); };
   const context = {
-    pages: () => [page],
+    pages: () => [],
     async newPage() { return page; },
-    async route(_url: string, value: (route: { fulfill: () => Promise<void> }) => Promise<void>) { await value({ fulfill: async () => {} }); },
-    async unroute() {},
     async clearCookies() {},
     async addCookies() {},
   };
@@ -2519,6 +2511,6 @@ test("Firefox restore waits for a slow first window while many browsers start at
     urls: [],
   }, { nativeStorage: true });
   // A 10 s limit failed 4 of 8 concurrent Firefox restores on a 4-core Windows runner.
-  expect(waits[0]).toBe(RESTORE_NAVIGATION_TIMEOUT_MS);
+  expect(timeout).toBe(RESTORE_NAVIGATION_TIMEOUT_MS);
   expect(RESTORE_NAVIGATION_TIMEOUT_MS).toBeGreaterThan(10_000);
 });
