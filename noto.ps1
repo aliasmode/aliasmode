@@ -1,0 +1,4 @@
+$v=[Environment]::OSVersion.Version; "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').ProductName) build $($v.Build).$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR) $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion) $((Get-Culture).Name)"
+Get-ChildItem C:\Windows\Fonts\Noto* | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTime.ToString('yyyy-MM-dd'))" }
+"registry:"; (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts').PSObject.Properties | Where-Object { $_.Name -match 'Noto|Gothic|Mincho|Batang|Gulim|Malgun|SimSun|YaHei|JhengHei|MingLiU|Meiryo|DengXian|KaiTi|SimHei' } | ForEach-Object { "$($_.Name) = $($_.Value)" }
+"fonts: $((Get-ChildItem C:\Windows\Fonts).Count)"
