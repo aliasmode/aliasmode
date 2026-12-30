@@ -343,13 +343,15 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
     const prefs = firefoxStartupPrefs(persona, platform, "x64");
     return ["layout.css.osx-font-smoothing.enabled", "dom.webnotifications.requireinteraction.enabled", "dom.webgpu.external-texture.enabled",
       "ui.key.contentAccess", "accessibility.mouse_focuses_formcontrol", "dom.w3c_touch_events.enabled", "full-screen-api.transition-duration.enter",
-      "javascript.options.use_fdlibm_for_sin_cos_tan", "javascript.options.pow_library"].map((key) => prefs[key]);
+      "javascript.options.use_fdlibm_for_sin_cos_tan", "javascript.options.pow_library",
+      // A right click selects the word under it on a Mac, a double click the space after the word on Windows.
+      "ui.mouse.right_click.select_under_cursor", "layout.word_select.eat_space_to_next_word"].map((key) => prefs[key]);
   };
-  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined]);
-  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2]);
-  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1]);
-  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1]);
-  expect(built(apple, "darwin")).toEqual(Array(9).fill(undefined));
+  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined, false, true]);
+  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2, true, false]);
+  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1, false, false]);
+  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1, false, undefined]);
+  expect(built(apple, "darwin")).toEqual(Array(11).fill(undefined));
   expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
   expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
   // Another processor type: 1 Intel, 2 AMD, 3 ARM.
@@ -603,16 +605,17 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     expect(list.every((font) => linuxStock.includes(font) || linuxOwn.includes(font))).toBe(true);
   }
   expect(firefoxLaunchConfig(stocked(1, "Linux x86_64")).fonts).toEqual(lists[0]!);
-  // Every macOS profile shows the fonts of a stock macOS 15. With the font pack on another OS the names stay out
-  // that macOS keeps from pages, the system font and legacy STIX fonts among them.
+  // Every macOS profile shows the fonts of a stock macOS, by their names in Indian scripts too. With the font pack on
+  // another OS the names stay out that macOS keeps from pages, the system font and legacy STIX fonts among them.
   const macStock = [...new Set(stocked(1, "MacIntel").firefox!.config.fonts as string[])];
-  const macos15 = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+  const macAdded = (firefoxLaunchConfig(stocked(1, "MacIntel")).fonts as string[]).slice(macStock.length);
+  for (const font of ["PingFang MO", "Noto Sans WarangCiti", "华文宋体", "Kefa III", "कोहिनूर बांग्ला", "தமிழ் சங்கம் எம்என்", "نوٹو نستعلیق اردو"]) expect(macAdded).toContain(font);
   for (let seed = 1; seed <= 12; seed++) {
-    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, ...macos15]);
+    expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, ...macAdded]);
     const other = firefoxLaunchConfig(stocked(seed, "MacIntel"), undefined, "/data/runtimes/firefox-fonts/macos-2/fonts").fonts as string[];
-    for (const font of [...core.MacIntel!, ...macos15, "Zapfino", "PT Sans", "Noto Sans Gothic"]) expect(other).toContain(font);
+    for (const font of [...core.MacIntel!, ...macAdded, "Zapfino", "PT Sans", "Noto Sans Gothic"]) expect(other).toContain(font);
     for (const font of ["System Font", "Police système", "STIXGeneral", "STIXSizeOneSym", "Noto Sans Canadian Aboriginal"]) expect(other).not.toContain(font);
-    expect(other.length).toBe(macStock.length - 54 + macos15.length);
+    expect(other.length).toBe(macStock.length - 54 + macAdded.length);
   }
   // Every Windows profile shows the whole stock list, on Windows with the named styles of Sitka:
   // Pixelscan treats the handwriting, supplemental, historic and CJK Extension B families as core fonts.
