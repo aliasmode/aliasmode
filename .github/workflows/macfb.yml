@@ -1,0 +1,18 @@
+name: fallback fonts of a Mac
+on: { push: { branches: [tmp/macfb] } }
+permissions: { contents: read }
+jobs:
+  fb:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-26], half: [0, 1] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sw_vers; mkdir -p out; swiftc -O scripts/osp/macfb2.swift -o macfb2; tar xf scripts/osp/macfb2-fonts.tar
+          awk -v h=${{ matrix.half }} 'NR % 2 == h' scripts/osp/macfb2-bases.txt > all.txt; for k in 0 1 2 3; do awk -v k=$k 'NR % 4 == k' all.txt > part-$k; done
+          for p in part-*; do (time ./macfb2 "$p" "out/$p.json") > "out/$p.log" 2>&1 & done
+          wait; tail -n 6 out/*.log; gzip -9 out/*.json; ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "macfb2-${{ matrix.os }}-${{ matrix.half }}", path: out }
