@@ -1819,6 +1819,11 @@ button.access-twist:hover:not(:disabled) { color: var(--ink); background: var(--
 .continue-local:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
 .mode-confirm { max-width: 460px; }
 .mode-confirm .modal-body p { margin: 0; color: var(--ink-soft); line-height: 1.65; }
+.no-proxy-reminder .modal-body { display: grid; gap: 12px; }
+.no-proxy-reminder .modal-head { overflow-wrap: anywhere; }
+.no-proxy-reminder .modal-foot { flex-wrap: wrap; }
+.no-proxy-reminder .modal-foot a.btn { text-decoration: none; }
+.no-proxy-reminder .extchk { padding-left: 0; }
 /* App confirm dialog (web/confirm.tsx): sits above any dialog that asked. */
 .confirm-backdrop { z-index: 90; }
 .confirm-message { color: var(--ink-soft); line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }

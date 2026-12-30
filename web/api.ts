@@ -62,6 +62,8 @@ export interface UiProfile {
   tags: string[];
   notes?: string;
   proxy: string | null;
+  /** Cloud mode: this device has not read the profile's proxy yet. */
+  proxyUnknown?: boolean;
   proxyError?: string;
   timezone: string;
   cookieCount: number;
@@ -144,6 +146,7 @@ export interface AppModeConfig {
   /** The user hid the Services page from the sidebar. */
   servicesHidden?: boolean;
   ipCheckOff?: boolean;
+  noProxyReminderOff?: boolean;
   restartRequired?: boolean;
   legacyRemote?: boolean;
   /** Set when this host runs every Chromium profile on one runtime, so there is no version to choose. */
@@ -204,6 +207,17 @@ export async function saveIpCheckOff(off: boolean): Promise<void> {
   });
   const body = await apiJson(response, path);
   if (!response.ok || body.ok !== true) throw new Error(body.error || "Could not save the IP check setting");
+}
+
+export async function saveNoProxyReminderOff(off: boolean): Promise<void> {
+  const path = "/ui/api/no-proxy-reminder";
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ off }),
+  });
+  const body = await apiJson(response, path);
+  if (!response.ok || body.ok !== true) throw new Error(body.error || "Could not save the proxy reminder setting");
 }
 
 export async function saveServicesHidden(hidden: boolean): Promise<void> {
@@ -575,6 +589,25 @@ async function post(path: string): Promise<any> {
   return apiJson(r, path);
 }
 
+const TICKET_POLL_MS = 250;
+/**
+ * For actions that take as long as a browser needs. The page has six connections to the server, so
+ * six waiting opens stopped every other button. The server answers with a ticket at once, and short
+ * requests ask for the result (lifecycle-ticket.ts).
+ */
+async function postInBackground(path: string, json = false): Promise<any> {
+  let response = await fetch(path, {
+    method: "POST",
+    headers: { "X-AliasMode-Background": "1", ...(json ? { "Content-Type": "application/json" } : {}) },
+    ...(json ? { body: "{}" } : {}),
+  });
+  for (let ticket = response.headers?.get("x-aliasmode-ticket"); ticket; ticket = response.headers.get("x-aliasmode-ticket")) {
+    await new Promise((resolve) => setTimeout(resolve, TICKET_POLL_MS));
+    response = await fetch(`/ui/api/pending/${ticket}`, { cache: "no-store" });
+  }
+  return apiJson(response, path);
+}
+
 export async function fetchProfiles(): Promise<UiRoster> {
   const path = "/ui/api/profiles";
   const r = await fetch(path);
@@ -645,8 +678,8 @@ export async function clearPendingCookies(id: string): Promise<{ ok: boolean; re
 }
 
 export const openProfile = (id: string, force = false) =>
-  post(`/ui/api/profiles/${encodeURIComponent(id)}/open${force ? "?force=1" : ""}`);
-export const closeProfile = (id: string) => post(`/ui/api/profiles/${encodeURIComponent(id)}/close`);
+  postInBackground(`/ui/api/profiles/${encodeURIComponent(id)}/open${force ? "?force=1" : ""}`);
+export const closeProfile = (id: string) => postInBackground(`/ui/api/profiles/${encodeURIComponent(id)}/close`);
 /** Close and open again, so saved proxy and fingerprint changes apply. */
 export async function restartProfile(id: string): Promise<any> {
   const closed = await closeProfile(id);
@@ -675,10 +708,11 @@ export const stopSync = () => synchronizer("DELETE");
 
 export const raiseProfile = (id: string) => post(`/ui/api/profiles/${encodeURIComponent(id)}/raise`);
 /** Delete a profile's cookies, logins and history and give it a new fingerprint. An open profile opens again. */
-export async function newProfileIdentity(id: string): Promise<any> {
-  const path = `/ui/api/profiles/${encodeURIComponent(id)}/new-identity`;
-  return apiJson(await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), path);
-}
+export const newProfileIdentity = (id: string) =>
+  postInBackground(`/ui/api/profiles/${encodeURIComponent(id)}/new-identity`, true);
+/** Copy a CloakBrowser profile to AliasMode Chromium with its logins, and put the old one in Trash. */
+export const moveProfileToChromium = (id: string) =>
+  postInBackground(`/ui/api/profiles/${encodeURIComponent(id)}/move-chromium`, true);
 /** Opens the AliasMode fingerprint test (`page`: en, ru or zh-cn) in a new tab of a running profile. */
 export async function checkFingerprint(id: string, page: string): Promise<any> {
   const path = `/ui/api/profiles/${encodeURIComponent(id)}/check-fingerprint`;
@@ -686,7 +720,7 @@ export async function checkFingerprint(id: string, page: string): Promise<any> {
   return apiJson(response, path);
 }
 export const restoreParkedSession = (id: string) =>
-  post(`/ui/api/profiles/${encodeURIComponent(id)}/restore-session`);
+  postInBackground(`/ui/api/profiles/${encodeURIComponent(id)}/restore-session`);
 export const importInbox = () => post("/ui/api/import");
 
 // ---- Extensions registry ----------------------------------------------------
