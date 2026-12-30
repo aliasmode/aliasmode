@@ -315,12 +315,11 @@ test("no profile shows the colours, text size, scroll bars and monitor that the 
   // Windows 10 has another blue; a profile of another system does not follow the computer's release.
   expect(firefoxStartupPrefs(windows, "win32", "x64", 10)).toMatchObject({ "ui.highlight": "#0078d7", "ui.highlight.dark": "rgba(0, 221, 255, 0.306)", "ui.accentcolor": "#0060df" });
   expect(firefoxStartupPrefs(linux, "win32", "x64", 10)).toMatchObject({ "ui.highlight": "#3584e4" });
-  // Text size and scroll bars are settings of Windows; the file is that of a Windows monitor without a colour profile.
+  // Text size and scroll bars are settings of Windows. No profile shows the colour profile of this computer's monitor.
   const others = (persona: Profile, platform: NodeJS.Platform) => Object.fromEntries(Object.entries(settings(persona, platform)).filter(([key]) => !(key in colours(persona, platform))));
   const ofWindows = { "ui.textScaleFactor": 100, "widget.non-native-theme.win.scrollbar.use-system-size": false };
-  expect(others(windows, "win32")).toEqual({ ...ofWindows, "gfx.color_management.display_profile": expect.stringMatching(/\\color\\sRGB Color Space Profile\.icm$/) as never });
-  for (const persona of [macos, linux]) expect(others(persona, "win32")).toEqual({ ...ofWindows, "gfx.color_management.force_srgb": true });
   for (const persona of [windows, macos, linux]) {
+    expect(others(persona, "win32")).toEqual({ ...ofWindows, "gfx.color_management.force_srgb": true });
     expect(others(persona, "linux")).toEqual({ "gfx.color_management.force_srgb": true });
     expect(others(persona, "darwin")).toEqual({});
   }

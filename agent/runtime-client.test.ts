@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AGENT_PROTOCOL,
   AgentRuntimeClient,
   RUNTIME_PROTOCOL,
   defaultRuntimeDescriptorPath,
+  discoverRuntime,
   validateRuntimeDescriptor,
 } from "./runtime-client.mjs";
 
@@ -49,6 +53,53 @@ test("invalid agent responses terminate their WebSocket", () => {
   expect(socket.terminated).toBe(1);
   client.close();
   expect(socket.readyState).toBe(3);
+});
+
+test.skipIf(process.platform === "win32")("a busy AliasMode is asked again after a second one ended because the first already runs", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-runtime-client-"));
+  let looks = 0;
+  const server = Bun.serve({
+    port: 0,
+    fetch(request, server) {
+      if (server.upgrade(request, { headers: { "Sec-WebSocket-Protocol": AGENT_PROTOCOL } })) return;
+      return ++looks < 4 ? new Response(null, { status: 503 }) : Response.json({ ok: true, version: "0.1.0-beta.32", instance: "a".repeat(64) });
+    },
+    websocket: { message() {} },
+  });
+  try {
+    const descriptorPath = join(root, "agent-runtime.json");
+    writeFileSync(descriptorPath, JSON.stringify({ ...descriptor(), port: server.port, desktopPid: process.pid, sidecarPid: process.pid }));
+    const { client } = await discoverRuntime({ descriptorPath, desktopExecutable: "/usr/bin/true", version: "0.1.0-beta.32", waitMs: 10_000 });
+    client.close();
+    expect(looks).toBe(4);
+  } finally {
+    await server.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")("AliasMode is started again when the running one was just closing", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-runtime-client-"));
+  const server = Bun.serve({
+    port: 0,
+    fetch(request, server) {
+      if (server.upgrade(request, { headers: { "Sec-WebSocket-Protocol": AGENT_PROTOCOL } })) return;
+      return Response.json({ ok: true, version: "0.1.0-beta.32", instance: "a".repeat(64) });
+    },
+    websocket: { message() {} },
+  });
+  try {
+    const descriptorPath = join(root, "agent-runtime.json");
+    const desktopExecutable = join(root, "desktop");
+    writeFileSync(join(root, "ready.json"), JSON.stringify({ ...descriptor(), port: server.port, desktopPid: process.pid, sidecarPid: process.pid }));
+    // The first start meets the closing app and ends with code 0; the second one becomes ready.
+    writeFileSync(desktopExecutable, `#!/bin/sh\nif mkdir "${root}/met"; then exit 0; fi\ncp "${root}/ready.json" "${descriptorPath}"\n`, { mode: 0o755 });
+    const { client } = await discoverRuntime({ descriptorPath, desktopExecutable, version: "0.1.0-beta.32", waitMs: 10_000, relaunchMs: 0 });
+    client.close();
+  } finally {
+    await server.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("runtime descriptor path uses the Tauri application data directory", () => {

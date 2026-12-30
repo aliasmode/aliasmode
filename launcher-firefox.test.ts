@@ -341,6 +341,18 @@ test.each(["stop", "reconcile", "reopen"])("Linux Firefox recovers native exit t
   expect(await f.launcher.stop(f.profile.id)).toBe(true);
 });
 
+test("Firefox opens again while the browser of its closed window still ends", async () => {
+  const f = fixture();
+  await f.launcher.start(f.profile.id);
+  f.setSnapshotIncomplete(true);
+  const again = f.launcher.start(f.profile.id);
+  await Bun.sleep(150);
+  await f.options.firefoxRuntime!.close(f.store.getLaunch(f.profile.id)!.firefoxOwner!);
+  f.setSnapshotIncomplete(false);
+  expect((await again).reattached).toBeFalsy();
+  expect(f.launches()).toBe(2);
+});
+
 test("Linux Firefox retains native-exit ownership while its process scan is incomplete", async () => {
   const f = fixture("linux", "x64");
   await f.launcher.start(f.profile.id);
@@ -482,7 +494,7 @@ test("owner crash never permits duplicate Firefox and stop targets only exact pr
   const f = fixture();
   await f.launcher.start(f.profile.id);
   f.crashOwner();
-  const restarted = new Launcher(f.options);
+  const restarted = new Launcher({ ...f.options, teardownTimeoutMs: 300 });
   await expect(restarted.start(f.profile.id)).rejects.toBeInstanceOf(BrowserLaunchError);
   expect(f.launches()).toBe(1);
   expect(f.store.getLaunch(f.profile.id)).not.toBeNull();
@@ -495,7 +507,7 @@ test("Darwin and Linux Firefox ownership remains exact after an owner crash", as
     const f = fixture(platform, arch);
     await f.launcher.start(f.profile.id);
     f.crashOwner();
-    const restarted = new Launcher(f.options);
+    const restarted = new Launcher({ ...f.options, teardownTimeoutMs: 300 });
     await expect(restarted.start(f.profile.id)).rejects.toBeInstanceOf(BrowserLaunchError);
     expect(f.launches()).toBe(1);
     expect(await restarted.stop(f.profile.id)).toBe(true);

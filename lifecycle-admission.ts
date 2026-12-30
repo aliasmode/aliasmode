@@ -235,7 +235,7 @@ export async function classifyLifecycleRequest(req: Request): Promise<Classified
     } catch {}
     return { kind: "cleanup", profileIds, protocol: "adspower" };
   }
-  const ui = url.pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/(open|close|clear-cache|restore-session|new-identity)$/);
+  const ui = url.pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/(open|close|clear-cache|restore-session|new-identity|move-chromium)$/);
   if (!ui || req.method !== "POST") return null;
   let profileId = ui[1]!;
   try {
@@ -243,8 +243,8 @@ export async function classifyLifecycleRequest(req: Request): Promise<Classified
   } catch {}
   const action = ui[2]!;
   return {
-    // A restore registers and closes a Cloud open, so it queues like a start.
-    kind: action === "open" || action === "restore-session"
+    // A restore registers and closes a Cloud open, and a move opens the old browser once more: both queue like a start.
+    kind: action === "open" || action === "restore-session" || action === "move-chromium"
       ? "start"
       : action === "close" ? "stop" : "cleanup",
     profileIds: normalizeProfileIds(profileId),

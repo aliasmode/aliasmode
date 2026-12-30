@@ -273,6 +273,7 @@ export async function discoverRuntime(options = {}) {
   const desktopExecutable = options.desktopExecutable || defaultDesktopExecutable(options.env);
   const deadline = Date.now() + (options.waitMs ?? STARTUP_WAIT_MS);
   let launched;
+  let launchedAt = 0;
   let lastError = new Error("AliasMode runtime is not ready");
 
   while (Date.now() < deadline) {
@@ -285,10 +286,15 @@ export async function discoverRuntime(options = {}) {
       return { client, descriptor };
     } catch (error) {
       lastError = error instanceof Error ? error : lastError;
-      if (launched?.exitCode !== null && launched?.exitCode !== undefined) {
+      // A second AliasMode ends at once with code 0: the running one is busy, so it is asked again, or it was
+      // just closing, so another one is started after a while.
+      if (launched?.exitCode) {
         throw new Error(`AliasMode desktop exited before runtime readiness with code ${launched.exitCode}`);
       }
-      if (!launched) launched = launchBackground(desktopExecutable);
+      if (!launched || (launched.exitCode === 0 && Date.now() - launchedAt > (options.relaunchMs ?? 10_000))) {
+        launched = launchBackground(desktopExecutable);
+        launchedAt = Date.now();
+      }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }

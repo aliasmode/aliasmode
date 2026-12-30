@@ -1227,6 +1227,11 @@ export class ProfileStore {
   }
 
   /** This profile's serial (SQLite rowid) — AdsPower's serial_number stand-in. Null if unknown. */
+  /** The profile's most recent launch here, ms; 0 before the first one. */
+  lastOpenAt(profileId: string): number {
+    return this.db.query<{ at: number }, [string]>("SELECT last_open_at AS at FROM profiles WHERE id = ?").get(profileId)?.at ?? 0;
+  }
+
   getSerial(profileId: string): number | null {
     const row = this.db
       .query<{ s: number }, [string]>(`SELECT rowid AS s FROM profiles WHERE id = ?`)

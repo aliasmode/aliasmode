@@ -2234,18 +2234,38 @@ test("buildArgs accepts the fixed Automation runtime flag bundle", () => {
   store.close();
 });
 
+const chromiumDisabledFeatures = "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching";
+const windowsDisabledFeatures = `${chromiumDisabledFeatures},AutofillAiWalletPrivatePasses,AutofillAmbientAutofill`;
+
+test("buildArgs disables Autofill checks that trigger event 4625 by Windows host, not profile OS", () => {
+  const store = seeded();
+  const f = fleet();
+  const expected = {
+    win32: windowsDisabledFeatures, linux: chromiumDisabledFeatures, darwin: `${chromiumDisabledFeatures},OverlayScrollbar`,
+  };
+  for (const hostPlatform of ["win32", "linux", "darwin"] as const) {
+    const launcher = new Launcher({ store, hostPlatform, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn });
+    const platformOs = hostPlatform === "win32" ? "linux" : "windows";
+    const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false);
+    const args = launcher.buildArgs(profile, 9333, "/data", []);
+    expect(args.filter((arg) => arg.startsWith("--disable-features=")))
+      .toEqual([expected[hostPlatform]]);
+  }
+  store.close();
+});
+
 test("buildArgs keeps Chromium 155 Google logins off the TPM binding and merges a forwarded --disable-features", () => {
   const store = seeded();
   const f = fleet();
-  const launcher = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn });
+  const launcher = new Launcher({ hostPlatform: "win32", store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn });
   const cloak = store.getProfile("k1d0cd11")!;
   const chromium155 = { ...cloak, chromiumRuntime: "aliasmode" as const };
   const features = (args: string[]) => args.filter((arg) => arg.startsWith("--disable-features="));
 
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", [])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching"]);
+    .toEqual([windowsDisabledFeatures]);
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", ["--disable-features=BackForwardCache"])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,BackForwardCache"]);
+    .toEqual([`${windowsDisabledFeatures},BackForwardCache`]);
   expect(features(launcher.buildArgs(cloak, 9333, "/data", []))).toEqual([]);
   // A Mac's scroll bars take no room in a page, so a Windows or Linux profile there gets those of Windows and Linux.
   const mac = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn, hostPlatform: "darwin" });
@@ -4806,9 +4826,11 @@ test("start() maps an unknown preparation failure to a fixed safe category", asy
 
   expect(failure).toEqual(new BrowserLaunchError("profile_directory"));
   const publicOutput = `${failure}\n${logs.join("\n")}`;
-  for (const secret of [rawFailure, dataRoot, "k1d0cd11"]) {
+  for (const secret of [rawFailure, dataRoot]) {
     expect(publicOutput).not.toContain(secret);
   }
+  expect(String(failure)).not.toContain("k1d0cd11");
+  expect(logs).toContain("start k1d0cd11 rejected: profile_directory");
 
   rmSync(dataRoot, { recursive: true, force: true });
   store.close();
@@ -5141,6 +5163,29 @@ test("a spawner that proves the browser never started fails immediately with a s
     new BrowserLaunchError("process_spawn"),
   );
   expect(spawnedArgs.length).toBe(1);
+  store.close();
+});
+
+test("a browser that ends during its start fails the open with a reason, not after the whole wait", async () => {
+  const store = seeded();
+  const f = fleet();
+  const launcher = new Launcher({
+    store,
+    binaryPath: "/fake/cloak",
+    dataRoot: testDataRoot(store),
+    portProbe: () => true,
+    spawn: () => ({ pid: 4242, kill: () => {}, ended: Promise.resolve(3) }),
+    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    ensureCookies: async () => ({ injected: true }),
+    navigate: async () => {},
+    isPidAlive: f.isPidAlive,
+    findOwnedBrowserPids: async () => [],
+    findProfileDirHolderPids: async () => [],
+    cdpReadyTimeoutMs: 60_000,
+  });
+  const error = await launcher.start("k1d0cd11").catch((failure) => failure);
+  expect(error).toEqual(new BrowserLaunchError("process_spawn", "browser_ended"));
+  expect(error.guidance).toContain("security software");
   store.close();
 });
 
@@ -6482,7 +6527,8 @@ test("Chromium 155 beta is refused on unsupported hosts before any download", as
 test("on a computer that draws in software, AliasMode Chromium shows the host's renderer, no noise, and the profile's text bucket", async () => {
   const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined, ownCard = false) => {
     const store = new ProfileStore(":memory:");
-    const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false);
+    // No stored GPU anchor: only the software rendering probe should select the host renderer.
+    const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false, undefined, "");
     if (ownCard) profile.identity = { ...profile.identity, gpu: { vendor: "nvidia", anchor: "host" } };
     store.upsertProfile(profile);
     const f = fleet();
@@ -6516,7 +6562,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(linux.args).toContain("--fingerprint-gpu-host");
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-anchor"))).toBe(false);
-  expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,AllowSwiftShaderFallback");
+  expect(features(linux.args)).toBe(`${chromiumDisabledFeatures},AllowSwiftShaderFallback`);
   const bucket = textBucket(linux.seed, "linux")!;
   expect(linux.env?.FONTCONFIG_FILE).toEndWith(`${bucket.id}.conf`);
   expect(readFileSync(linux.env!.FONTCONFIG_FILE!, "utf8")).toBe(textBucketFontconfig(bucket, process.env.FONTCONFIG_FILE || undefined));
@@ -6525,7 +6571,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(windows.args).toContain("--fingerprint-gpu-host");
   // As stock Chrome there: WebGL on the Basic Render Driver, with Chrome's blocklist for the rest.
   for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).not.toContain(arg);
-  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,AllowSwiftShaderFallback");
+  expect(features(windows.args)).toBe(`${windowsDisabledFeatures},AllowSwiftShaderFallback`);
   expect(windows.args.filter((arg) => arg.startsWith("--text-"))).toEqual(chromiumTextBucketArgs(textBucket(windows.seed, "windows")));
   expect(windows.env?.FONTCONFIG_FILE).toBeUndefined();
 
@@ -6535,7 +6581,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
     expect(other.args).toContain("--fingerprint-noise=2,fonts=0,webgl=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
-    expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching");
+    expect(features(other.args)).toBe(host === "win32" ? windowsDisabledFeatures : chromiumDisabledFeatures);
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
@@ -6544,7 +6590,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   const own = await launch(process.platform, hostPlatformOs(), false, true);
   expect(own.args).toContain("--fingerprint-gpu-host");
   expect(own.args).toContain(`--fingerprint-noise=${process.platform === "darwin" ? "2,fonts=0,emoji=0,webgl=0" : "2,fonts=0,webgl=0"}`);
-  expect(features(own.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,AllowSwiftShaderFallback");
+  expect(features(own.args)).toBe(`${process.platform === "win32" ? windowsDisabledFeatures : chromiumDisabledFeatures},AllowSwiftShaderFallback`);
 });
 
 test("start() persists extensions.ui.developer_mode for local uploads and userScripts extensions without clobbering existing prefs", async () => {
