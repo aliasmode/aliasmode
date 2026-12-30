@@ -1,0 +1,48 @@
+name: Cookies and storage at a save and a restore (test only)
+on:
+  push: { branches: [tmp/own, tmp/own-linux] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: win25, runner: windows-latest, claim: windows }
+          - { name: win22, runner: windows-2022, claim: windows }
+          - { name: maca, runner: macos-15, claim: macos }
+          - { name: macx, runner: macos-15-intel, claim: macos }
+          - { name: linux, runner: ubuntu-latest, claim: linux }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      CLAIM: ${{ matrix.claim }}
+      GOOGLE_API_KEY: "no"
+      GOOGLE_DEFAULT_CLIENT_ID: "no"
+      GOOGLE_DEFAULT_CLIENT_SECRET: "no"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - name: Engines
+        shell: bash
+        run: |
+          mkdir -p kit/own/https
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 5 -subj "/CN=ownsitea.com" -addext "subjectAltName=DNS:ownsitea.com,DNS:ownsiteb.com" -keyout kit/own/https/key.pem -out kit/own/https/cert.pem 2> /dev/null
+          bun kit/own/engines.ts "${RUNNER_TEMP//\\//}/engines"
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y -q xvfb > /dev/null; (Xvfb :97 -screen 0 1920x1080x24 > /dev/null 2>&1 &); echo "DISPLAY=:97" >> "$GITHUB_ENV"; fi
+          if [ "$RUNNER_OS" = macOS ]; then echo "FLAGS=--use-mock-keychain" >> "$GITHUB_ENV"; for i in $(seq 2 20); do sudo ifconfig lo0 alias 127.0.0.$i up; done; fi
+      - name: Save and restore
+        shell: bash
+        run: |
+          set +e; export OWNTMP="${RUNNER_TEMP//\\//}/own-"; W="${GITHUB_WORKSPACE//\\//}"; APP="file:///${W#/}"
+          run() { echo "== $*"; node --import ./kit/own/limit.mjs "$@" 2>&1 | grep -vE "^JavaScript|^\*\*\*|^console" | cut -c1-900; }
+          for e in chromium firefox; do x="$OWN_CHROMIUM"; [ $e = firefox ] && x="$OWN_FIREFOX"
+            for k in cookies refuse storage https; do run kit/own/$k.mjs "$APP" $e "$x"; done
+          done
+          run kit/own/twins.mjs "$APP" "$OWN_FIREFOX"
+          true
