@@ -285,7 +285,8 @@ export async function discoverRuntime(options = {}) {
       return { client, descriptor };
     } catch (error) {
       lastError = error instanceof Error ? error : lastError;
-      if (launched?.exitCode !== null && launched?.exitCode !== undefined) {
+      // A second AliasMode ends at once with code 0: the running one is only busy, so it is asked again.
+      if (launched?.exitCode) {
         throw new Error(`AliasMode desktop exited before runtime readiness with code ${launched.exitCode}`);
       }
       if (!launched) launched = launchBackground(desktopExecutable);
