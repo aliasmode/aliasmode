@@ -209,6 +209,33 @@ test("dashboard and automation API share lifecycle admission", async () => {
   }
 });
 
+test("a waiting open frees its connection: the page gets a ticket at once and the answer later", async () => {
+  const store = new ProfileStore(":memory:");
+  const profile = buildNewProfile({ engine: "chromium", name: "A" } as any, () => false);
+  store.upsertProfiles([profile]);
+  let finish = () => {};
+  const server = serveDashboard({
+    port: 0, store, log: () => {},
+    launcher: { start: () => new Promise((resolve) => { finish = () => resolve({ ws: "ws://x", port: 1 }); }) } as any,
+  });
+  const url = `http://127.0.0.1:${server.port}`;
+  try {
+    const first = await fetch(`${url}/ui/api/profiles/${profile.id}/open`, { method: "POST", headers: { "x-aliasmode-background": "1" } });
+    expect(first.status).toBe(202);
+    const ticket = first.headers.get("x-aliasmode-ticket")!;
+    const ask = () => fetch(`${url}/ui/api/pending/${ticket}`);
+    expect((await ask()).status).toBe(202);
+    finish();
+    await Bun.sleep(20);
+    const answer = await ask();
+    expect([answer.status, (await answer.json()).ok]).toEqual([200, true]);
+    expect((await ask()).status).toBe(404);
+  } finally {
+    await server.stop(true);
+    store.close();
+  }
+});
+
 test("desktop automation API owns 127.0.0.1:50400 and desktop startup survives conflicts", async () => {
   const store = new ProfileStore(":memory:");
   const logs: string[] = [];

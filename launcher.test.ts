@@ -5102,6 +5102,29 @@ test("a spawner that proves the browser never started fails immediately with a s
   store.close();
 });
 
+test("a browser that ends during its start fails the open with a reason, not after the whole wait", async () => {
+  const store = seeded();
+  const f = fleet();
+  const launcher = new Launcher({
+    store,
+    binaryPath: "/fake/cloak",
+    dataRoot: testDataRoot(store),
+    portProbe: () => true,
+    spawn: () => ({ pid: 4242, kill: () => {}, ended: Promise.resolve(3) }),
+    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    ensureCookies: async () => ({ injected: true }),
+    navigate: async () => {},
+    isPidAlive: f.isPidAlive,
+    findOwnedBrowserPids: async () => [],
+    findProfileDirHolderPids: async () => [],
+    cdpReadyTimeoutMs: 60_000,
+  });
+  const error = await launcher.start("k1d0cd11").catch((failure) => failure);
+  expect(error).toEqual(new BrowserLaunchError("process_spawn", "browser_ended"));
+  expect(error.guidance).toContain("security software");
+  store.close();
+});
+
 test("a healthy CDP endpoint still wins over a late spawn-failure report", async () => {
   const store = seeded();
   makeDirect(store);
