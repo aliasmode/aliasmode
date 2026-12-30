@@ -2005,7 +2005,7 @@ export class Launcher {
       .catch((error) => {
         if (error instanceof LaunchCancelled) this.log(`start ${profileId}: closed while opening`);
         if (error instanceof BrowserLaunchError || error instanceof SessionRestoreError || error instanceof LaunchCancelled) {
-          if (error instanceof BrowserLaunchError && error.guidance) this.log(`start ${profileId} rejected: ${error.guidance}`);
+          if (error instanceof BrowserLaunchError) this.log(`start ${profileId} rejected: ${error.guidance ?? error.failure}`);
           throw error;
         }
         this.log(`start ${profileId} rejected before launch: ${error instanceof Error ? error.message : String(error)}`);

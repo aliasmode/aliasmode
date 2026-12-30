@@ -4826,9 +4826,11 @@ test("start() maps an unknown preparation failure to a fixed safe category", asy
 
   expect(failure).toEqual(new BrowserLaunchError("profile_directory"));
   const publicOutput = `${failure}\n${logs.join("\n")}`;
-  for (const secret of [rawFailure, dataRoot, "k1d0cd11"]) {
+  for (const secret of [rawFailure, dataRoot]) {
     expect(publicOutput).not.toContain(secret);
   }
+  expect(String(failure)).not.toContain("k1d0cd11");
+  expect(logs).toContain("start k1d0cd11 rejected: profile_directory");
 
   rmSync(dataRoot, { recursive: true, force: true });
   store.close();
