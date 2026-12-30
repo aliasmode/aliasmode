@@ -1,0 +1,36 @@
+name: Extension workers on Macs (test only)
+on: { push: { branches: [tmp/mac-ext] } }
+permissions: { contents: read, actions: read }
+env: { V: 160.0.8195.83 }
+jobs:
+  ext:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { name: mac15x, runner: macos-15-intel, arch: x64, tag: gates-candidate-chromium-160-mac-38 }
+          - { name: mac26, runner: macos-26, arch: arm64, tag: gates-candidate-chromium-160-mac-40 }
+    name: ${{ matrix.os.name }}
+    runs-on: ${{ matrix.os.runner }}
+    timeout-minutes: 40
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - shell: bash
+        run: |
+          set -e; T=$RUNNER_TEMP; mkdir "$T/b" "$T/out"; a=${{ matrix.os.arch }}
+          curl -sSfL --retry 6 --retry-all-errors -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.os.tag }}/aliasmode-chromium-$V-macos-$a.zip"
+          ditto -x -k "$T/b.zip" "$T/b"; xattr -cr "$T/b"; e=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1); test -x "$e"; echo "E=$e" >> "$GITHUB_ENV"
+          curl -sSfL --retry 6 --retry-all-errors -o "$T/s.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/mac-$a/chrome-mac-$a.zip"
+          mkdir "$T/s"; ditto -x -k "$T/s.zip" "$T/s"; xattr -cr "$T/s"; s=$(find "$T/s" -path '*Contents/MacOS/Google Chrome for Testing' | head -1); test -x "$s"; echo "S=$s" >> "$GITHUB_ENV"
+      - shell: bash
+        run: |
+          export GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no
+          H="--headless=new"; M="--fingerprint=41;--fingerprint-platform=macos"
+          C="--fingerprint-hardware-concurrency=8"
+          python3 scripts/osp/ext3.py "$RUNNER_TEMP/out" 2 "stock=$S" "host=$E;--fingerprint=host" "mac=$E;--fingerprint=41;--fingerprint-platform=macos" "mac8=$E;--fingerprint=41;--fingerprint-platform=macos;$C" "win=$E;--fingerprint=41;--fingerprint-platform=windows" "win8=$E;--fingerprint=41;--fingerprint-platform=windows;$C" "linux8=$E;--fingerprint=41;--fingerprint-platform=linux;$C" > "$RUNNER_TEMP/out/all.txt" 2>&1 || true
+          bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/ext.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "ext-${{ matrix.os.name }}", path: "${{ runner.temp }}/ext.enc" }
