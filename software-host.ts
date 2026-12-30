@@ -10,6 +10,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { windowsSystemTool } from "./browser-install.ts";
+import { WINDOWS_AUTOFILL_CHECKS } from "./chromium-features.ts";
 import { switchOff } from "./fingerprint.ts";
 
 /** Mesa's llvmpipe, softpipe and lavapipe, Google's SwiftShader, Windows' Basic Render Driver (WARP). */
@@ -38,6 +39,13 @@ export type EngineKind = "chromium" | "firefox";
 /** The argv of a headless launch that opens `url` with a throwaway profile. */
 export function probeArgs(kind: EngineKind, executable: string, profileDir: string, url: string, hostOs: string, extraArgs: string[] = []): string[] {
   if (kind === "chromium") {
+    if (hostOs === "windows") {
+      // Chromium only honors the last --disable-features, so merge the caller's list into ours.
+      const prefix = "--disable-features=";
+      const features: string[] = [...WINDOWS_AUTOFILL_CHECKS];
+      for (const arg of extraArgs) if (arg.startsWith(prefix)) features.push(arg.slice(prefix.length));
+      extraArgs = [`${prefix}${features.join(",")}`, ...extraArgs.filter((arg) => !arg.startsWith(prefix))];
+    }
     // The host's own GPU, not a composed one, on a persona of this computer's OS.
     return [executable, "--headless=new", `--user-data-dir=${profileDir}`, "--no-first-run", "--no-default-browser-check",
       "--disable-background-networking", "--disable-component-update", "--disable-sync",
