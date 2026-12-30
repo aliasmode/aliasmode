@@ -1,0 +1,12 @@
+name: How systems answer a closed port (temporary)
+on: { push: { branches: ["tmp/pair"] } }
+permissions: { contents: read }
+jobs:
+  ports:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm, macos-26, macos-15-intel, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: python scripts/pair.py || python3 scripts/pair.py
+        shell: bash
