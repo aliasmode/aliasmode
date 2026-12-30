@@ -15,6 +15,7 @@ import { HeartIcon, SupportPanel, SupportPromptCard, SupporterBadge, DEFAULT_SUP
 import { ProxiesPage, ProxyMoved, changeProxyIp, newExitText, proxyProblemCount, ProxyToolsError, proxyRequest, useProxyAutoCheck, type ProxyFilter } from "./proxies.tsx";
 import type { ProxyHealth, SavedProxyView } from "../proxy-tools-types.ts";
 import { readPref, writePref } from "./shell-prefs.ts";
+import { NoProxyReminder, opensWithoutProxy } from "./no-proxy-reminder.tsx";
 import { ServicesPage } from "./services.tsx";
 import { CartIcon, ProxyProviderOffer, ProxyStoreContext, proxyOfferUrl, type ProxySrc } from "./proxy-offer.tsx";
 import { ReplacementBuy, StorePage, useCloudStore } from "./store.tsx";
@@ -110,6 +111,8 @@ import {
   clearPendingCookies,
   openProfile,
   closeProfile,
+  moveProfileToChromium,
+  saveNoProxyReminderOff,
   restartProfile,
   raiseProfile,
   fetchSync,
@@ -3157,6 +3160,16 @@ function App() {
       setServicesSettingErr(error instanceof Error ? error.message : String(error));
     }
   };
+  const showNoProxyReminder = async (shown: boolean) => {
+    setServicesSettingErr("");
+    setAppMode((current) => current ? { ...current, noProxyReminderOff: !shown } : current);
+    try {
+      await saveNoProxyReminderOff(!shown);
+    } catch (error) {
+      setAppMode((current) => current ? { ...current, noProxyReminderOff: shown } : current);
+      setServicesSettingErr(error instanceof Error ? error.message : String(error));
+    }
+  };
   const toggleSidebar = () =>
     setSidebarCollapsed((collapsed) => {
       writeSetting(SIDEBAR_KEY, collapsed ? "0" : "1");
@@ -3320,6 +3333,23 @@ function App() {
     }
   };
 
+  // Opening a profile without a proxy asks first, until the user says "Don't show again".
+  const [noProxyAsk, setNoProxyAsk] = useState<{ profiles: UiProfile[]; open: () => void } | null>(null);
+  const openWithReminder = (picked: UiProfile[], open: () => void) => {
+    const without = appMode?.noProxyReminderOff ? [] : picked.filter(opensWithoutProxy);
+    if (without.length) setNoProxyAsk({ profiles: without, open });
+    else open();
+  };
+  const closeNoProxyAsk = useCallback((never: boolean) => {
+    setNoProxyAsk(null);
+    if (never) void showNoProxyReminder(false);
+  }, []);
+  const addMissingProxy = (picked: UiProfile[]) => {
+    if (picked.length === 1) { openEdit(picked[0]!.id); return; }
+    setProxyAsk((current) => ({ filter: "missing", key: current.key + 1 }));
+    setView("proxies");
+  };
+
   /** The row's Open or Close button. It keeps one width in every state, so nothing beside it moves. */
   const openCloseButton = (p: UiProfile) => {
     const kind = busy[p.id]?.kind;
@@ -3355,7 +3385,7 @@ function App() {
         aria-label={t("Open {name}", { name: p.name })}
         title={p.lockedBy ? t("Open — session writer: {name}; this browser will not save its session back", { name: p.lockedBy }) : undefined}
         disabled={kind === "working"}
-        onClick={() => act(p.id, openCountedProfile, "opening")}
+        onClick={() => openWithReminder([p], () => void act(p.id, openCountedProfile, "opening"))}
       >
         <Icon name="play" className="sm" />{t("Open")}
       </button>
@@ -4256,7 +4286,10 @@ function App() {
     await Promise.all(settled);
     if (issues.length > 0) setActionErr(issues.join("; "));
   };
-  const openSelected = () => bulkRun(openCountedProfile, (p) => !p.running && !p.mobilePersona && !busy[p.id], "opening");
+  const openSelected = () => {
+    const openable = (p: UiProfile) => !p.running && !p.mobilePersona && !busy[p.id];
+    openWithReminder(profiles.filter((p) => selected.has(p.id) && openable(p)), () => void bulkRun(openCountedProfile, openable, "opening"));
+  };
   const closeSelected = () => bulkRun(closeProfile, (p) => p.running && busy[p.id]?.kind !== "closing", "closing");
   // Saves the preset's settings on each selected profile through the same editor as the Edit dialog.
   const applyPresetToSelected = async () => {
@@ -4317,6 +4350,37 @@ function App() {
     if (failed.length) setActionErr(`${ids.length - failed.length} converted; ${failed.length} failed — ${failed.join("; ")}`);
     else flash(`Converted ${ids.length} mobile persona(s) to stable desktop personas`);
   };
+
+  // ---- CloakBrowser profile → AliasMode Chromium ----
+  const canMoveToChromium = (p: UiProfile) => appMode?.defaultChromiumRuntime === "aliasmode" && !appMode.legacyRemote
+    && p.engine === "chromium" && !p.chromiumRuntime && !p.mobilePersona && !p.proxyUnknown && (!isCloudMode || (p.permission === "edit" && !p.lockedBy));
+  const moveToChromium = async (picked: UiProfile[]) => {
+    if (!picked.length || !await confirm({
+      title: t("Move to AliasMode Chromium"),
+      message: t("Move {count} profile(s) to the newer AliasMode Chromium? Each gets a new copy with its proxy, cookies, logins and extensions, and the old profile goes to Trash, where you can restore it. The old browser can open for a moment to save its latest logins. History, bookmarks and saved passwords of the old browser are not copied. A website may ask you to verify the new device.", { count: picked.length }),
+      confirmLabel: t("Move"),
+    })) return;
+    setActionErr(null);
+    const actions = new Map(picked.map((p) => [p.id, beginRow(p.id, "working")]));
+    const issues: string[] = [];
+    let moved = 0;
+    await runPool(picked, 2, async (p) => {
+      try {
+        const r = await moveProfileToChromium(p.id);
+        if (r?.ok) moved++;
+        if (r?.ok !== true) issues.push(`${p.name}: ${r?.error || "action failed"}`);
+        else if (r.warning) issues.push(`${p.name}: ${r.warning}`);
+      } catch (error) {
+        issues.push(`${p.name}: ${String(error)}`);
+      }
+    });
+    await load().catch(() => {});
+    actions.forEach((action, id) => endRow(id, action));
+    setSelected(new Set());
+    if (moved) flash(t("Moved to AliasMode Chromium: {count}", { count: moved }));
+    if (issues.length) setActionErr(issues.join("; "));
+  };
+  const selectedMovableToChromium = profiles.filter((p) => selected.has(p.id) && canMoveToChromium(p));
 
   // ---- Export selected → file ----
   const exportSelected = async (format: ExportFormat) => {
@@ -5139,6 +5203,10 @@ function App() {
       {/* Never on the Agent page, where the credit notice lives. */}
       {supportPrompt.visible && !supportSource && view !== "agent" && !telegramPrompt.visible && <SupportPromptCard bonusCents={supportBonusCents(tiersOf(support.state), DEFAULT_SUPPORT_CENTS)}
         onSupport={() => { supportPrompt.hide(); setSupportSource("prompt-card"); }} onSnooze={supportPrompt.snooze} />}
+      {noProxyAsk && <NoProxyReminder names={noProxyAsk.profiles.map((p) => p.name)} onClose={closeNoProxyAsk}
+        onContinue={(never) => { closeNoProxyAsk(never); noProxyAsk.open(); }}
+        onAdd={noProxyAsk.profiles.every((p) => !isCloudMode || (p.permission === "edit" && !p.lockedBy))
+          ? (never) => { closeNoProxyAsk(never); addMissingProxy(noProxyAsk.profiles); } : undefined} />}
       {view === "profiles" ? (
       <div className="workspace">
         {showImportOffer && profilesWithoutProxy > 0 && (
@@ -5243,6 +5311,11 @@ function App() {
                 {!isCloudMode && selectedMobileCount > 0 && (
                   <button className="pop-item" role="menuitem" onClick={() => { setExportOpen(false); convertSelectedMobile(); }}>
                     <Icon name="laptop" className="sm" />{t("Convert mobile ({count})", { count: selectedMobileCount })}
+                  </button>
+                )}
+                {selectedMovableToChromium.length > 0 && (
+                  <button className="pop-item" role="menuitem" onClick={() => { setExportOpen(false); void moveToChromium(selectedMovableToChromium); }}>
+                    <Icon name="sync" className="sm" />{t("Move to AliasMode Chromium ({count})", { count: selectedMovableToChromium.length })}
                   </button>
                 )}
                 {/* Export and file edits work in Cloud; mobile conversion remains Local-only. */}
@@ -5472,6 +5545,14 @@ function App() {
                             ><Icon name="more" className="sm" /></button>
                             {rowMenu?.id === p.id && <span className="popover row-menu" role="menu" style={{ left: rowMenu.left, top: rowMenu.top, bottom: rowMenu.bottom }} onClick={() => setRowMenu(null)}>
                               {isCloudMode && canManageCloudFolders && <button className="pop-item" role="menuitem" aria-label={t("Manage access for {profile}", { profile: p.name })} onClick={() => openAccess({ kind: "profile", id: p.id, name: p.name, folder: p.group })}><Icon name="user" className="sm" />{t("Manage access")}</button>}
+                              {canMoveToChromium(p) && (
+                                <button
+                                  className="pop-item"
+                                  role="menuitem"
+                                  disabled={!!busy[p.id]}
+                                  onClick={() => void moveToChromium([p])}
+                                ><Icon name="sync" className="sm" />{t("Move to AliasMode Chromium")}</button>
+                              )}
                               {canEditRow && !appMode?.legacyRemote && (
                                 <button
                                   className="pop-item danger"
@@ -5786,6 +5867,10 @@ function App() {
               {appMode && <label className="extchk">
                 <input type="checkbox" checked={!appMode.ipCheckOff} onChange={(event) => void showIpCheck(event.target.checked)} />
                 <span>{t("Check the IP on ipscore.gg when a profile opens without saved tabs or with a new proxy")}</span>
+              </label>}
+              {appMode && <label className="extchk">
+                <input type="checkbox" checked={!appMode.noProxyReminderOff} onChange={(event) => void showNoProxyReminder(event.target.checked)} />
+                <span>{t("Remind me before a profile without a proxy opens")}</span>
               </label>}
               {servicesSettingErr && <p className="modal-err" role="alert">{t(servicesSettingErr)}</p>}
             </div>

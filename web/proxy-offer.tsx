@@ -6,7 +6,7 @@ import { useTranslation } from "./i18n.tsx";
  * NobleProxy link; Cloud mode records it with the in-app store events.
  */
 export const PROXY_SRC = [
-  "sidebar-cart", "profile-dialog", "profile-dialog-check-failed", "import-no-proxy",
+  "sidebar-cart", "profile-dialog", "profile-dialog-check-failed", "import-no-proxy", "open-no-proxy",
   "proxies-no-proxy", "proxies-check", "proxies-check-failed",
   // In-app store only.
   "proxies-tab", "my-proxies-buy-more", "success-buy-more", "direct",

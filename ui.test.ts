@@ -3328,6 +3328,23 @@ test("Services API serves the list and remembers when the user hides the page", 
   s.close();
 });
 
+test("the reminder for profiles without a proxy stays off once the user turned it off", async () => {
+  const s = store();
+  const appConfig = new AppConfigStore(join(mkdtempSync(join(tmpdir(), "aliasmode-ui-reminder-")), "config.json"));
+  appConfig.setMode("local");
+  const off = (value: unknown, type = "application/json") => handleUiRequest(new Request("http://x/ui/api/no-proxy-reminder", {
+    method: "POST", headers: { "content-type": type }, body: JSON.stringify({ off: value }),
+  }), {} as any, s, null, { appConfig });
+  expect((await off(true, "text/plain"))!.status).toBe(415);
+  expect((await off("yes"))!.status).toBe(400);
+  expect(await (await off(true))!.json()).toEqual({ ok: true, off: true });
+  const mode = await handleUiRequest(new Request("http://x/ui/api/app-mode"), {} as any, s, null, { appConfig });
+  expect((await mode!.json()).noProxyReminderOff).toBe(true);
+  expect(await (await off(false))!.json()).toEqual({ ok: true, off: false });
+  expect(appConfig.read().noProxyReminderOff).toBeUndefined();
+  s.close();
+});
+
 test("app mode API keeps restart-required state across dashboard reloads", async () => {
   const s = store();
   const root = mkdtempSync(join(tmpdir(), "aliasmode-ui-config-"));

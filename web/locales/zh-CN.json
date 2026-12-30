@@ -1583,5 +1583,17 @@
   "The link from your proxy provider that gives a new IP when it is opened. It stays on this computer.": "代理服务商提供的链接，打开后即可获得新 IP。它仅保存在本机。",
   "Remove link": "删除链接",
   "Changing the IP of {name}…": "正在更换 {name} 的 IP…",
-  "Change the IP of {profile}": "更换 {profile} 的 IP"
+  "Change the IP of {profile}": "更换 {profile} 的 IP",
+  "{name} has no proxy": "环境 {name} 未配置代理",
+  "This profile uses your own network, so websites see your real IP. With its own proxy it gets a separate IP, and your accounts are harder to link.": "此环境使用您自己的网络，网站会看到您的真实 IP。为它配置专属代理后，它将拥有独立 IP，您的账号更难被关联。",
+  "These profiles use your own network, so websites see your real IP. With its own proxy each profile gets a separate IP, and your accounts are harder to link.": "这些环境使用您自己的网络，网站会看到您的真实 IP。为每个环境配置专属代理后，它们将各自拥有独立 IP，您的账号更难被关联。",
+  "Don't show again": "不再提醒",
+  "Continue without proxy": "不使用代理继续",
+  "Add proxy": "添加代理",
+  "Buy proxy": "购买代理",
+  "Remind me before a profile without a proxy opens": "打开未配置代理的环境前提醒我",
+  "Move to AliasMode Chromium": "迁移到 AliasMode Chromium",
+  "Move to AliasMode Chromium ({count})": "迁移到 AliasMode Chromium（{count}）",
+  "Moved to AliasMode Chromium: {count}": "已迁移到 AliasMode Chromium：{count}",
+  "Move {count} profile(s) to the newer AliasMode Chromium? Each gets a new copy with its proxy, cookies, logins and extensions, and the old profile goes to Trash, where you can restore it. The old browser can open for a moment to save its latest logins. History, bookmarks and saved passwords of the old browser are not copied. A website may ask you to verify the new device.": "将 {count} 个环境迁移到较新的 AliasMode Chromium？每个环境都会生成一个新副本，保留代理、Cookie、登录状态和扩展；旧环境会移到回收站，可随时恢复。旧浏览器可能会短暂打开，以保存最新的登录状态。旧浏览器中的历史记录、书签和已保存的密码不会复制。网站可能会要求您验证新设备。"
 }
