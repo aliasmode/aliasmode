@@ -132,8 +132,8 @@ test("Firefox re-imports preserve the saved config and reject identity replaceme
     engine: "firefox" as const,
     firefox: {
       version: 1 as const,
-      runtimeVersion: "159.0-beta.43",
-      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0", nested: { value: true } },
+      runtimeVersion: "163.0b7-beta.43",
+      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/163.0", nested: { value: true } },
     },
   };
   store.upsertProfile(original);
