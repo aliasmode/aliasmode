@@ -1,0 +1,44 @@
+name: Popups per system (test only)
+on: { push: { branches: [tmp/popups] } }
+permissions: { contents: read }
+env: { V: 160.0.8195.83, CR: "acf6bd19ed099d882156c1b9c6144fc5b62efb6c" }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac26, runner: macos-26, tag: gates-candidate-chromium-160-mac-36, pkg: macos-arm64, cft: mac-arm64 }
+          - { name: mac15, runner: macos-15, tag: gates-candidate-chromium-160-mac-36, pkg: macos-arm64, cft: mac-arm64 }
+          - { name: mac27, runner: xcode-27, tag: gates-candidate-chromium-160-mac-36, pkg: macos-arm64, cft: mac-arm64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Popups
+        shell: bash
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; mkdir -p "$T/b" "$T/c" "$T/out"
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/b.zip" "https://github.com/aliasmode/aliasmode-chromium/releases/download/${{ matrix.tag }}/aliasmode-chromium-$V-${{ matrix.pkg }}.zip"
+          curl -fsSL --retry 6 --retry-all-errors -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/${{ matrix.cft }}/chrome-${{ matrix.cft }}.zip"
+          git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-chromium "$T/cr" && git -C "$T/cr" checkout -q "$CR"
+          if [ "$RUNNER_OS" = Windows ]; then
+            for x in b c; do 7z x -y "-o$(cygpath -w "$T/$x")" "$(cygpath -w "$T/$x.zip")" > /dev/null; done
+            e=$(find "$T/b" -name chrome.exe | head -1); c=$(find "$T/c" -name chrome.exe | head -1)
+            for x in "$e" "$c"; do icacls "$(cygpath -w "$(dirname "$x")")" //grant '*S-1-15-2-2:(OI)(CI)(RX)' //T > /dev/null; done
+            powershell -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true; python -m venv "$T/venv"; py="$T/venv/Scripts/python.exe"; e=$(cygpath -w "$e"); c=$(cygpath -w "$c"); PP="$(cygpath -w "$T/cr/python")"
+          else
+            ditto -x -k "$T/b.zip" "$T/b"; ditto -x -k "$T/c.zip" "$T/c"; xattr -cr "$T/b" "$T/c"
+            e=$(find "$T/b" -path '*Chromium.app/Contents/MacOS/Chromium' | head -1); c=$(ls -d "$T"/c/*/*.app)/Contents/MacOS/"Google Chrome for Testing"; python3 -m venv "$T/venv"; py="$T/venv/bin/python"; PP="$T/cr/python"
+          fi
+          "$py" -m pip install -q playwright==1.66.1; cp scripts/osp/pop.py "$T/pop.py"; export CHROME_BIN="$c" PYTHONPATH="$PP"; cd "$T/cr/tests"
+          for m in window headless; do for s in 1 2; do "$py" "$T/pop.py" "$e" $m linux,windows,macos15,macos26,stock $s > "$T/out/${{ matrix.name }}-$m-$s.txt" 2>&1 || true; wc -l < "$T/out/${{ matrix.name }}-$m-$s.txt"; done; done
+          cd "$GITHUB_WORKSPACE"; bun scripts/gates/lab.mjs seal "$T/out" "$T/pop.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "pop-${{ matrix.name }}", path: "${{ runner.temp }}/pop.enc" }
