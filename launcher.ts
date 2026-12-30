@@ -2117,8 +2117,15 @@ export class Launcher {
     }
     if (existing) {
       const trackedProc = this.procs.get(profileId);
-      const liveness = await this.inspectLaunchLiveness(profileId, existing, trackedProc, true)
+      const look = () => this.inspectLaunchLiveness(profileId, existing!, trackedProc, true)
         .catch((error) => { throw this.rememberFailedStartGeneration(error, existing!); });
+      let liveness = await look();
+      // A Firefox whose window was just closed takes a moment to end, and its processes prove nothing until then.
+      for (let left = 20; left > 0 && existing.engine === "firefox" && liveness.process !== "dead"
+        && !(liveness.cdpAlive && liveness.process === "alive"); left--) {
+        await Bun.sleep(100);
+        liveness = await look();
+      }
       if (liveness.cdpAlive) {
         // A responding port alone is never ownership proof, including for a
         // retained in-memory handle whose PID may have died and been recycled.
@@ -5648,7 +5655,8 @@ async function readDarwinFirefoxProcessSnapshot(): Promise<HostProcessSnapshot |
 
 async function scanDarwinFirefoxProcesses(): Promise<HostProcessSnapshot | null> {
   try {
-    const child = Bun.spawn(["ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "args="], { stdout: "pipe", stderr: "ignore" });
+    // Only this user's processes: macOS keeps the arguments of another user's, and one such process made every scan incomplete.
+    const child = Bun.spawn(["ps", "-xww", "-o", "pid=", "-o", "ppid=", "-o", "args="], { stdout: "pipe", stderr: "ignore" });
     const result = await readSnapshotChildBounded(
       child as unknown as { stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): unknown },
       DARWIN_PROCESS_SCAN_TIMEOUT_MS,
