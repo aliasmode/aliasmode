@@ -1,0 +1,28 @@
+(async () => {
+  let s = 90210;
+  const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const int = (n) => Math.floor(rnd() * n), pick = (a) => a[int(a.length)], f = (a, b) => a + rnd() * (b - a);
+  const crc = (list) => { let c = ~0 >>> 0; for (const b of list) { const a = new Uint8Array(b.buffer, b.byteOffset, b.byteLength); for (let i = 0; i < a.length; i++) { c ^= a[i]; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; } } return (~c >>> 0).toString(16).padStart(8, "0"); };
+  const out = [], kinds = [];
+  // One sound: one source, at most one effect, 256 frames.
+  const one = async (kind, build, channels = 1, frames = 256) => {
+    const x = new OfflineAudioContext(channels, frames, 44100); let r;
+    try { const extra = build(x); const b = await x.startRendering(); const list = Array.from({ length: channels }, (_, i) => b.getChannelData(i)); r = crc(extra ? [...list, ...extra()] : list); } catch (e) { r = String(e).slice(0, 40); }
+    out.push(r); kinds.push(kind); };
+  const wave = (x, hertz) => { const o = x.createOscillator(); o.type = "sawtooth"; o.frequency.value = hertz; o.start(); return o; };
+  const types = ["sine", "square", "sawtooth", "triangle"], ways = ["lowpass", "highpass", "bandpass", "lowshelf", "highshelf", "peaking", "notch", "allpass"];
+  for (let i = 0; i < 200; i++) await one("oscillator", (x) => { const o = x.createOscillator(); o.type = types[i % 4]; o.frequency.value = f(20, 12000); o.connect(x.destination); o.start(); });
+  for (let i = 0; i < 200; i++) await one("detune", (x) => { const o = x.createOscillator(); o.type = types[i % 4]; o.frequency.value = f(100, 3000); o.detune.value = f(-1200, 1200); o.connect(x.destination); o.start(); });
+  for (let i = 0; i < 100; i++) await one("detune ramp", (x) => { const o = x.createOscillator(); o.type = types[i % 4]; o.frequency.value = f(100, 3000); o.detune.setValueAtTime(f(-1200, 1200), 0); o.detune.linearRampToValueAtTime(f(-1200, 1200), 0.006); o.connect(x.destination); o.start(); });
+  for (let i = 0; i < 100; i++) await one("frequency ramp", (x) => { const o = x.createOscillator(); o.type = types[i % 4]; o.frequency.setValueAtTime(f(100, 9000), 0); pick([() => o.frequency.linearRampToValueAtTime(f(100, 9000), 0.006), () => o.frequency.exponentialRampToValueAtTime(f(100, 9000), 0.006), () => o.frequency.setTargetAtTime(f(100, 9000), 0.001, f(0.001, 0.1))])(); o.connect(x.destination); o.start(); });
+  for (let i = 0; i < 160; i++) await one("filter " + ways[i % 8], (x) => { const b = x.createBiquadFilter(); b.type = ways[i % 8]; b.frequency.value = f(30, 15000); b.Q.value = f(-20, 30); b.gain.value = f(-40, 40); b.detune.value = f(-2400, 2400); wave(x, 440).connect(b).connect(x.destination); });
+  for (let i = 0; i < 80; i++) await one("filter answer", (x) => { const b = x.createBiquadFilter(), m = new Float32Array(40), p = new Float32Array(40); b.type = ways[i % 8]; b.frequency.value = f(30, 15000); b.Q.value = f(-20, 30); b.gain.value = f(-40, 40); b.getFrequencyResponse(Float32Array.from({ length: 40 }, (_, k) => 20 * 1.18 ** k), m, p); return () => [m, p]; });
+  for (let i = 0; i < 80; i++) await one("panner equalpower", (x) => { const p = new PannerNode(x, { panningModel: "equalpower", distanceModel: pick(["linear", "inverse", "exponential"]), positionX: f(-9, 9), positionY: f(-9, 9), positionZ: f(-9, 9), coneInnerAngle: f(0, 200), coneOuterAngle: f(200, 360), coneOuterGain: f(0, 1), orientationX: f(-1, 1), orientationY: f(-1, 1), orientationZ: f(-1, 1), rolloffFactor: f(0, 1) }); wave(x, 440).connect(p).connect(x.destination); }, 2);
+  for (let i = 0; i < 40; i++) await one("panner stereo", (x) => { const p = new StereoPannerNode(x, { pan: f(-1, 1) }); wave(x, 440).connect(p).connect(x.destination); }, 2);
+  for (let i = 0; i < 80; i++) await one("compressor", (x) => { const c = new DynamicsCompressorNode(x, { threshold: f(-90, 0), knee: f(0, 40), ratio: f(1, 20), attack: f(0, 0.05), release: f(0, 0.5) }); wave(x, f(100, 3000)).connect(c).connect(x.destination); }, 1, 1024);
+  for (let i = 0; i < 40; i++) await one("analyser", (x) => { const a = new AnalyserNode(x, { fftSize: pick([32, 256, 2048]), smoothingTimeConstant: f(0, 1) }); wave(x, f(100, 9000)).connect(a); const m = new Float32Array(a.frequencyBinCount); return () => { a.getFloatFrequencyData(m); return [m]; }; }, 1, 2048);
+  for (let i = 0; i < 40; i++) await one("iir", (x) => { const r = f(0.1, 0.95), t = f(0, 3); const n = new IIRFilterNode(x, { feedforward: [f(-1, 1), f(-1, 1), f(-1, 1)], feedback: [1, -2 * r * Math.cos(t), r * r] }); wave(x, 440).connect(n).connect(x.destination); const m = new Float32Array(20), p = new Float32Array(20); n.getFrequencyResponse(Float32Array.from({ length: 20 }, (_, k) => 30 * 1.35 ** k), m, p); return () => [m, p]; });
+  for (let i = 0; i < 60; i++) await one("own wave", (x) => { const o = x.createOscillator(); o.setPeriodicWave(x.createPeriodicWave(Float32Array.from({ length: 9 }, () => f(-1, 1)), Float32Array.from({ length: 9 }, () => f(-1, 1)))); o.frequency.value = f(20, 9000); o.connect(x.destination); o.start(); });
+  for (let i = 0; i < 60; i++) await one("curve", (x) => { const c = new ConstantSourceNode(x), p = c.offset; p.setValueAtTime(f(0.01, 1), 0); pick([() => p.exponentialRampToValueAtTime(f(0.01, 1), 0.005), () => p.setTargetAtTime(f(0, 1), 0.001, f(0.001, 0.1)), () => p.linearRampToValueAtTime(f(0, 1), 0.005)])(); c.connect(x.destination); c.start(); });
+  return { out, kinds };
+})()

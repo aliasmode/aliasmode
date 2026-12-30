@@ -1,0 +1,30 @@
+name: Pages in plain Chrome on Windows (test only)
+on:
+  push: { branches: [tmp/armpix22] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: winarm, runner: windows-11-arm }
+          - { name: win, runner: windows-2025 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Pages
+        shell: bash
+        run: |
+          mkdir -p out; chrome="C:/Program Files/Google/Chrome/Application/chrome.exe"; ls "C:/Program Files/Google/Chrome/Application" | head -3 | tee out/version.txt; echo "$PROCESSOR_ARCHITECTURE $PROCESSOR_IDENTIFIER"
+          export LIMIT=150; F="--disable-accelerated-2d-canvas --enable-unsafe-swiftshader --force-device-scale-factor=1"
+          for p in opq osc3 snd aud2 sdec venc resz arcs1 arm fz2d fz2e fzsvg fzgeo fzexp fzwork; do s=$SECONDS
+            node scripts/osp/pf.mjs scripts/osp/$p.js out/stock.$p.json "$chrome" chromium $F || true
+            echo "$p $((SECONDS-s)) s"; done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "ours-${{ matrix.name }}", path: out, if-no-files-found: warn }
