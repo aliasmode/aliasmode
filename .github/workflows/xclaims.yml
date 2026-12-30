@@ -1,7 +1,7 @@
 name: Claims of another system (test only)
 # Both engines as profiles that claim another system than the runner's: the lab's probes and the wide probes.
 on:
-  push: { branches: [test/xclaims] }
+  push: { branches: [tmp/xclaims-win] }
 permissions: { contents: read }
 jobs:
   look:
@@ -10,8 +10,6 @@ jobs:
       matrix:
         include:
           - { os: windows, runner: windows-latest, others: "macos linux" }
-          - { os: macos, runner: macos-15, others: "windows linux" }
-          - { os: macos-intel, runner: macos-15-intel, others: "windows linux" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
