@@ -559,8 +559,27 @@ const WINDOWS_11_FONTS = [
   "Sans Serif Collection", "Segoe UI Variable Text", "SimSun-ExtG",
 ];
 
-/** Families of a stock macOS 15 that the engine's stock list lacks (read in stock Firefox on both kinds of Mac); the macOS font pack holds them. */
-const MACOS_15_FONTS = ["PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体"];
+/**
+ * Families of a stock macOS that the engine's stock list lacks (read in stock Firefox on both kinds of Mac): some
+ * newer ones, and the names that Apple's fonts for India and Urdu have in their own scripts. The macOS font pack
+ * holds all but Kefa III, as macOS 26 calls Kefa.
+ */
+const MACOS_FONTS = [
+  "PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体", "Kefa III",
+  "نوٹو نستعلیق اردو", "ڈیمسکس", "گیزا پرو", "आईटीएफ़ देवनागरी", "आईटीएफ़ देवनागरी मराठी", "आयटीएफ देवनागरी", "आयटीएफ देवनागरी मराठी", "इनाईमाथी",
+  "उड़िया एमएन", "उड़िया संग एमएन", "कन्नड़ एमएन", "कन्नड़ संगम एमएन", "कोहिनूर गुजराती", "कोहिनूर तेलुगु", "कोहिनूर बांग्ला", "गीज़ा प्रो",
+  "गुजराती एचटी", "गुजराती संगम एमएन", "गुरुमुखी एमएन", "गुरुमुखी एमटी", "गुरुमुखी संगति एमएन", "ग्रंथ संगम एमएन", "तमिल एमएन", "तमिल संगम एमएन",
+  "तेलुगु एमएन", "तेलुगु संगम एमएन", "दमिश्कश", "देवनागरी एमटी", "देवनागरी संगम एमएन", "नोटो नास्तालिक़ उर्दू", "नोटो संस कन्नड़",
+  "नोटो संस कन्नड़ एक्स्ट्रा बोल्ड", "नोटो संस कन्नड़ एक्स्ट्रा लाइट", "नोटो संस कन्नड़ थिन", "नोटो संस कन्नड़ ब्लैक", "नोटो संस कन्नड़ मीडियम",
+  "नोटो संस कन्नड़ लाइट", "नोटो संस कन्नड़ सेमी बोल्ड", "नोटो सैंस उडिया", "बांग्ला एमएन", "बांग्ला संगम एमएन", "मलयालम एमएन", "मलयालम संगम एमएन",
+  "मुक्ता माही", "मुक्ता माही एक्स्ट्रा बोल्ड", "मुक्ता माही एक्स्ट्रा लाइट", "मुक्ता माही मीडियम", "मुक्ता माही लाइट", "मुक्ता माही सेमी बोल्ड",
+  "श्री देवनागरी 714", "কোহিনূর বাংলা", "বাংলা এমএন", "বাংলা সংগ্রাম এমএন", "ਗੁਰਮੁਖੀ ਐਮਐੱਨ", "ਗੁਰਮੁਖੀ ਐਮਜੀ", "ਗੁਰਮੁਖੀ ਸੰਗਮ ਐਮਐੱਨ", "ਮੁਕਤਾ ਮਾਹੀ",
+  "ਮੁਕਤਾ ਮਾਹੀ ਐਕਸਟ੍ਰਾਬੋਲਡ", "ਮੁਕਤਾ ਮਾਹੀ ਐਕਸਟ੍ਰਾਲਾਈਟ", "ਮੁਕਤਾ ਮਾਹੀ ਮੀਡੀਅਮ", "ਮੁਕਤਾ ਮਾਹੀ ਲਾਈਟ", "ਮੁਕਤਾ ਮਾਹੀ ਸੈਮੀਬੋਲਡ", "કોહિનૂર ગુજરાતી",
+  "ગુજરાતી એમટી", "ગુજરાતી સંગમ એમએન", "ଓରିୟା ଏମ୍ଏନ୍", "ଓରିୟା ସଙ୍ଗମ ଏମ୍ଏନ୍", "ନୋଟୋ ସାନ୍ସ ଓରିୟା", "இணைமதி", "கிரந்த சங்கம் எம்என்", "தமிழ் எம்என்",
+  "தமிழ் சங்கம் எம்என்", "కోహినూర్ తెలుగు", "తెలుగు ఎమ్ఎన్", "తెలుగు సంగం ఎమ్ఎన్", "ಕನ್ನಡ ಎಮ್ಎನ್", "ಕನ್ನಡ ಸಂಗಂ ಎಮ್ಎನ್", "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ",
+  "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಎಕ್ಸ್‌ಟ್ರಾ ಲೈಟ್", "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಎಕ್ಸ್‌ಟ್ರಾಬೋಲ್ಡ್", "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಥಿನ್", "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಬ್ಲ್ಯಾಕ್",
+  "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಮೀಡಿಯಮ್", "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಲೈಟ್", "ನೊಟೊ ಸ್ಯಾನ್ಸ್ ಕನ್ನಡ ಸೆಮಿಬೋಲ್ಡ್", "മലയാളം എംഎൻ", "മലയാളം സംഗം എംഎൻ",
+];
 
 /**
  * Families in the font files of macOS that macOS gives to no page, by name or by local() (stock Firefox, macOS 15): the
@@ -588,7 +607,7 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
     "Sitka Small", "Sitka Text", "Sitka Subheading", "Sitka Heading", "Sitka Display", "Sitka Banner",
     "Segoe UI Variable Display", "Segoe UI Variable Small", ...WINDOWS_11_FONTS,
   ],
-  macos: MACOS_15_FONTS,
+  macos: MACOS_FONTS,
 };
 
 /**
@@ -597,7 +616,7 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
  * New Roman with Arimo, Cousine and Tinos (measured in stock Firefox on Linux); on another OS they are that
  * computer's own, with the same metrics.
  */
-const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_15_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
+const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
 
 /**
  * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
@@ -928,7 +947,7 @@ const WINDOWS_BEHAVIOR = {
  * Stock defaults that depend on the system Firefox was built for and that a page can see
  * (modules/libpref/init): -moz-osx-font-smoothing, Notification.requireInteraction, GPUDevice's
  * importExternalTexture, the keys of accesskey, whether a click focuses a button, touch events (never
- * on a Mac), HDR video, automatic scrolling, the full-screen fade and what a double-click selects.
+ * on a Mac), HDR video, automatic scrolling, the full-screen fade and what a double-click and a right click select.
  * Firefox's controls take the system's accent colour everywhere but on Windows.
  */
 function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
@@ -938,6 +957,7 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
     "dom.webgpu.external-texture.enabled": os !== "linux", "ui.key.contentAccess": mac ? 6 : 5,
     "accessibility.mouse_focuses_formcontrol": mac ? 2 : 1, ...(mac ? { "dom.w3c_touch_events.enabled": 0 } : { "gfx.color_management.hdr": false }),
     "general.autoScroll": os !== "linux", "full-screen-api.transition-duration.enter": fade, "full-screen-api.transition-duration.leave": fade,
+    "ui.mouse.right_click.select_under_cursor": mac,
     "editor.word_select.delete_space_after_doubleclick_selection": mac, "widget.non-native-theme.use-theme-accent": os !== "windows",
     // Math.pow is the C library's: 1 computes it as Linux does, 2 as a Mac with an Apple chip. WINDOWS_BEHAVIOR has the one of Windows.
     ...(os === "windows" ? {} : { "javascript.options.pow_library": mac ? 2 : 1 }),
@@ -949,7 +969,7 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
  * generic and emoji fonts, the tabs in the title bar, the monospace size and Thai minimum size, overlay scrollbars that take no
  * room in the page, the doubled wheel step (not on macOS), what Firefox is built
  * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
- * come from Firefox's own code (fdlibm), as there.
+ * come from Firefox's own code (fdlibm), as there, and a double click leaves the space after the word.
  */
 function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValue> {
   const { emoji, groups } = PERSONA_FONTS[os];
@@ -978,7 +998,8 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
-  return { ...prefs, ...builtForPrefs(os), ...os === "windows" ? WINDOWS_BEHAVIOR : host === "windows" ? { "javascript.options.use_fdlibm_for_sin_cos_tan": true } : {} };
+  const elsewhere = { "javascript.options.use_fdlibm_for_sin_cos_tan": true, "layout.word_select.eat_space_to_next_word": false };
+  return { ...prefs, ...builtForPrefs(os), ...os === "windows" ? WINDOWS_BEHAVIOR : host === "windows" ? elsewhere : {} };
 }
 
 export function firefoxPersonaOs(profile: Profile, config: Record<string, JsonValue> = profile.firefox?.config ?? {}): PersonaOs {
