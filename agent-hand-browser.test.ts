@@ -53,10 +53,26 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>hand</title><style>
 </script>`;
 const FRAME = `<!doctype html><label>Inner <input id="inner"></label><script>window.seen = []; addEventListener("keydown", (event) => seen.push(event.key));</script>`;
 
+// A menu across the top that opens on hover and covers the button, and things that a choice or a fill may set off.
+const MENU = `<!doctype html><meta charset="utf-8"><style>
+  body { margin: 0; font: 14px sans-serif } nav { position: relative; height: 60px; background: #abc }
+  nav div { display: none; position: absolute; top: 60px; left: 0; right: 0; height: 300px; background: #eee; z-index: 5 }
+  nav:hover div { display: block } #go { position: absolute; left: 300px; top: 200px; width: 160px; height: 40px }
+  form { position: absolute; top: 400px; margin: 6px }
+</style><nav>Menu<div>open</div></nav><button id="go" onclick="this.textContent = 'gone'">Go on</button>
+<form><label>List <select id="list" onchange="got('list')"><option>one</option><option>two</option></select></label>
+<label>Date <input id="date" type="date" onchange="got('date')"></label>
+<label>Fixed <input id="fixed" readonly onclick="window.fixedClicks++"></label>
+${Array.from({ length: 8 }, (_, i) => `<label>F${i} <input id="f${i}" size="40"></label>`).join("")}</form>
+<script>
+  window.fixedClicks = 0; window.opened = {};
+  function got(name) { const popup = window.open("about:blank", "_blank", "popup,width=100,height=100"); opened[name] = !!popup; popup?.close(); }
+</script>`;
+
 browserTest("the agent's tools act on a page as a hand does", async () => {
   const data = mkdtempSync(join(tmpdir(), "aliasmode-hand-"));
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) =>
-    new Response(new URL(request.url).pathname === "/frame" ? FRAME : PAGE, { headers: { "content-type": "text/html" } }) });
+    new Response({ "/frame": FRAME, "/menu": MENU }[new URL(request.url).pathname] ?? PAGE, { headers: { "content-type": "text/html" } }) });
   const browser = Bun.spawn([browserPath!, `--user-data-dir=${data}`, "--remote-debugging-port=0", "--no-first-run", "--no-sandbox",
     "--window-size=1200,900", `http://127.0.0.1:${server.port}/`], { stdout: "ignore", stderr: "ignore" });
   const tools = new PlaywrightToolProxy("test");
@@ -217,6 +233,34 @@ browserTest("the agent's tools act on a page as a hand does", async () => {
     await call("browser_type", { element: "Inner", ref: (await call("browser_snapshot")).match(/textbox "Inner"[^\n]*?\[ref=(\w+)\]/)![1]!, text: "In", submit: true });
     expect(await page.frames()[1]!.inputValue("#inner")).toBe("In");
     expect(await page.frames()[1]!.evaluate(() => (window as any).seen)).toEqual(["Shift", "I", "n", "Enter"]);
+
+    // The menu opens under the pointer on its way: the click still arrives.
+    const menu = async () => {
+      await page.goto(`http://127.0.0.1:${server.port}/menu`);
+      const text = await call("browser_snapshot");
+      return (role: string, name: string) => ({ element: name, ref: text.match(new RegExp(`${role} "${name}[^"\\n]*"[^\\n]*?\\[ref=(\\w+)\\]`))![1]! });
+    };
+    let find = await menu();
+    await call("browser_click", find("button", "Go on"));
+    expect(await run("go.textContent")).toBe("gone");
+
+    // A choice in a list and a date are the user's: the page may open a window on them. Each on a fresh page.
+    find = await menu();
+    await call("browser_select_option", { ...find("combobox", "List"), values: ["two"] });
+    expect(await run("opened")).toEqual({ list: true });
+    find = await menu();
+    await call("browser_type", { ...find("textbox", "Date"), text: "2026-03-04" });
+    expect(await run("opened")).toEqual({ date: true });
+
+    // A field that cannot be filled is not clicked while the fill waits for it.
+    await expect(call("browser_type", { ...find("textbox", "Fixed"), text: "x" })).rejects.toThrow("Timeout");
+    expect(await run("fixedClicks")).toBe(0);
+
+    // A form's fields share the time of one call, which the client gives up after 60 s.
+    const line = "Jordan.Example+9@mail.example.org 1234";
+    await call("browser_fill_form", { fields: Array.from({ length: 8 }, (_, i) =>
+      ({ name: `F${i}`, type: "textbox", ...find("textbox", `F${i}`), value: line })) });
+    expect(await run(`[...document.querySelectorAll("[id^=f][size]")].map((field) => field.value)`)).toEqual(Array(8).fill(line));
   } finally {
     await tools.detach();
     process.chdir(folder);
@@ -225,4 +269,4 @@ browserTest("the agent's tools act on a page as a hand does", async () => {
     await browser.exited;
     rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-}, 180_000);
+}, 240_000);

@@ -112,7 +112,7 @@ diff --git a/lib/server/firefox/ffPage.js b/lib/server/firefox/ffPage.js
 diff --git a/lib/server/dom.js b/lib/server/dom.js
 --- a/lib/server/dom.js
 +++ b/lib/server/dom.js
-@@ -112,6 +112,9 @@ class ElementHandle extends js.JSHandle {
+@@ -112,16 +112,20 @@ class ElementHandle extends js.JSHandle {
      });
    }
    async _initializePreview() {
@@ -122,7 +122,20 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
      const utility = await this._context.injectedScript();
      this._setPreview(await utility.evaluate((injected, e) => "JSHandle@" + injected.previewNode(e), this));
    }
-@@ -201,7 +204,7 @@ class ElementHandle extends js.JSHandle {
+   asElement() {
+     return this;
+   }
+-  async evaluateInUtility(pageFunction, arg) {
++  async evaluateInUtility(pageFunction, arg, userGesture) {
+     try {
+       const utility = await this._frame._utilityContext();
+-      return await utility.evaluate(pageFunction, [await utility.injectedScript(), this, arg]);
++      // AliasMode: a fill or a choice in a list passes userGesture, the page's handlers may then open a window.
++      return await js.evaluateExpression(utility, String(pageFunction), { returnByValue: true, isFunction: true, userGesture }, [await utility.injectedScript(), this, arg]);
+     } catch (e) {
+       if (this._frame.isNonRetriableError(e))
+         throw e;
+@@ -201,7 +205,7 @@ class ElementHandle extends js.JSHandle {
        /* waitForVisible */
      );
    }
@@ -131,7 +144,7 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
      const intersectQuadWithViewport = (quad) => {
        return quad.map((point) => ({
          x: Math.min(Math.max(point.x, 0), metrics.width),
-@@ -228,6 +231,11 @@ class ElementHandle extends js.JSHandle {
+@@ -228,6 +232,11 @@ class ElementHandle extends js.JSHandle {
      const filtered = quads.map((quad) => intersectQuadWithViewport(quad)).filter((quad) => computeQuadArea(quad) > 0.99);
      if (!filtered.length)
        return "error:notinviewport";
@@ -143,7 +156,31 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
      if (this._page.browserContext._browser.options.name === "firefox") {
        for (const quad of filtered) {
          const integerPoint = findIntegerPointInsideQuad(quad);
-@@ -360,12 +368,20 @@ class ElementHandle extends js.JSHandle {
+@@ -314,6 +323,9 @@ class ElementHandle extends js.JSHandle {
+   }
+   async _retryPointerAction(progress, actionName, waitForEnabled, action, options) {
+     const skipActionPreChecks = actionName === "move and up";
++    // AliasMode: the way of the pointer can open something over the element, a menu on hover for example. The pointer
++    // then leaves the page, which closes it, and later tries go to the element in one move.
++    let oneMove = false;
+     return await this._retryAction(progress, actionName, async (retry) => {
+       const scrollOptions = [
+         void 0,
+@@ -322,7 +334,12 @@ class ElementHandle extends js.JSHandle {
+         { block: "start", inline: "start" }
+       ];
+       const forceScrollOptions = scrollOptions[retry % scrollOptions.length];
+-      return await this._performPointerAction(progress, actionName, waitForEnabled, action, forceScrollOptions, options);
++      const result = await this._performPointerAction(progress, actionName, waitForEnabled, action, forceScrollOptions, { ...options, oneMove });
++      if (this._page.browserContext.aliasmodeHand && !oneMove && actionName !== "move and up" && result?.hitTargetDescription) {
++        oneMove = true;
++        await this._page.mouse.move(progress, -1, -1);
++      }
++      return result;
+     }, { ...options, skipActionPreChecks });
+   }
+   async _performPointerAction(progress, actionName, waitForEnabled, action, forceScrollOptions, options) {
+@@ -360,12 +377,20 @@ class ElementHandle extends js.JSHandle {
      if (scrolled !== "done")
        return scrolled;
      progress.log("  done scrolling");
@@ -160,12 +197,12 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
      await progress.race(this.instrumentation.onBeforeInputAction(this, progress.metadata));
 +    // Before the check of what is at the point: a hover's check would take the moves on the way for misses. The end of a
 +    // drag moves after its check, which would else find the dragged thing under the pointer.
-+    if (actionName !== "move and up")
++    if (actionName !== "move and up" && !options.oneMove)
 +      await this._page.mouse.travel(progress, point.x, point.y);
      let hitTargetInterceptionHandle;
      if (force) {
        progress.log(`  forcing action`);
-@@ -446,8 +462,13 @@ class ElementHandle extends js.JSHandle {
+@@ -446,8 +471,13 @@ class ElementHandle extends js.JSHandle {
      const result = await this._click(progress, { ...options, waitAfter: !options.noWaitAfter });
      return assertDone(throwRetargetableDOMError(result));
    }
@@ -180,7 +217,7 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
    }
    async dblclick(progress, options) {
      await this._markAsTargetElement(progress);
-@@ -455,7 +476,7 @@ class ElementHandle extends js.JSHandle {
+@@ -455,7 +485,7 @@ class ElementHandle extends js.JSHandle {
      return assertDone(throwRetargetableDOMError(result));
    }
    _dblclick(progress, options) {
@@ -189,16 +226,25 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
    }
    async tap(progress, options) {
      await this._markAsTargetElement(progress);
-@@ -501,12 +522,31 @@ class ElementHandle extends js.JSHandle {
+@@ -484,7 +514,7 @@ class ElementHandle extends js.JSHandle {
+             return checkResult;
+         }
+         return injected.selectOptions(node, optionsToSelect2);
+-      }, { optionsToSelect, force: options.force }));
++      }, { optionsToSelect, force: options.force }, true));
+       if (Array.isArray(result2)) {
+         progress.log("  selected specified option(s)");
+         resultingOptions = result2;
+@@ -501,12 +531,31 @@ class ElementHandle extends js.JSHandle {
      const result = await this._fill(progress, value, options);
      assertDone(throwRetargetableDOMError(result));
    }
 +  // AliasMode: a person clicks into a text field before typing. A date or colour field is left alone, a click would
-+  // open its picker.
++  // open its picker. A field that cannot be filled yet is left alone too, the fill tries again and again.
 +  async _clickToType(progress) {
-+    const field = await progress.race(this.evaluateInUtility(([injected, node]) => {
++    const field = await progress.race(this.evaluateInUtility(async ([injected, node]) => {
 +      const element = injected.retarget(node, "follow-label");
-+      return !!element && (element.nodeName === "TEXTAREA" || element.isContentEditable || element.nodeName === "INPUT" && ["email", "number", "password", "search", "tel", "text", "url"].includes(element.type));
++      return !!element && (element.nodeName === "TEXTAREA" || element.isContentEditable || element.nodeName === "INPUT" && ["email", "number", "password", "search", "tel", "text", "url"].includes(element.type)) && !await injected.checkElementStates(node, ["visible", "enabled", "editable"]);
 +    }, {}));
 +    if (field !== true)
 +      return;
@@ -221,9 +267,12 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
        const result = await progress.race(this.evaluateInUtility(async ([injected, node, { value: value2, force }]) => {
          if (!force) {
            const checkResult = await injected.checkElementStates(node, ["visible", "enabled", "editable"]);
-@@ -516,7 +556,9 @@ class ElementHandle extends js.JSHandle {
+@@ -514,9 +563,11 @@ class ElementHandle extends js.JSHandle {
+             return checkResult;
+         }
          return injected.fill(node, value2);
-       }, { value, force: options.force }));
+-      }, { value, force: options.force }));
++      }, { value, force: options.force }, true));
        if (result === "needsinput") {
 -        if (value)
 +        if (value && typed)
@@ -681,7 +730,7 @@ diff --git a/lib/server/input.js b/lib/server/input.js
 +  async _typeByHand(progress, steps) {
 +    progress.disableTimeout();
 +    // A long text goes faster, so that it ends before whoever asked for it gives up.
-+    const pace = Math.min(1, 2e4 / steps.reduce((sum, step) => sum + step.delay, 0));
++    const pace = Math.min(1, this._page.browserContext.aliasmodeHand.typingTime / steps.reduce((sum, step) => sum + step.delay, 0));
 +    for (const { method, params, delay } of steps) {
 +      if (method === "Input.insertText") {
 +        if (usKeyboardLayout.has(params.text))

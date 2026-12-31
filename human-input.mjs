@@ -60,6 +60,8 @@ export function keystrokes(text, random = Math.random) {
  */
 export function createHand(engine, random = Math.random) {
   return {
+    /** The most time that typing one text takes, in milliseconds. */
+    typingTime: 2e4,
     /**
      * A point near the middle of an element's box, never the middle itself. A small box still gets its hit.
      * @param {{ x: number, y: number }[]} quad the box's corners, clockwise from the top left

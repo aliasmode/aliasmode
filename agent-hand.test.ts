@@ -2,6 +2,7 @@
 // records what it is told. agent-hand-browser.test.ts has the same against a real one.
 import { expect, test } from "bun:test";
 import { createRequire } from "node:module";
+import { PlaywrightToolProxy } from "./agent/playwright-proxy.mjs";
 import { createHand } from "./human-input.mjs";
 
 const require = createRequire(import.meta.url);
@@ -176,4 +177,14 @@ test("the click point is inside the box, beside its middle and new each time", (
     expect(points.every((p) => p.x > 10 && p.x < 10 + width && p.y > 20 && p.y < 20 + height)).toBe(true);
     expect(new Set(points.map((p) => `${p.x} ${p.y}`)).size).toBeGreaterThan(3);
   }
+});
+
+test("the fields of a form share the typing time of one call", async () => {
+  const proxy: any = new PlaywrightToolProxy("test");
+  proxy.hand = createHand("chromium");
+  const times: number[] = [];
+  proxy.officialClient = { callTool: async () => times.push(proxy.hand.typingTime) };
+  await proxy.callTool("browser_fill_form", { fields: Array(8).fill({}) });
+  await proxy.callTool("browser_type", { text: "x" });
+  expect(times).toEqual([5_000, 20_000]);
 });
