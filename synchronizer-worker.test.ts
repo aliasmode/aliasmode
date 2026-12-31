@@ -15,7 +15,7 @@ function follower(profile: string) {
     press: async (key: string) => { note("down", key); note("up", key); },
     insertText: async () => {},
   };
-  const page = { keyboard, on() {}, off() {}, url: () => "https://example.test/", isClosed: () => false, _connection: { toImpl: () => ({ keyboard: {} }) } };
+  const page = { keyboard, mouse: {}, on() {}, off() {}, url: () => "https://example.test/", isClosed: () => false, _connection: { toImpl: () => ({ keyboard: {} }) } };
   const context = {
     browser: () => ({ browserType: () => ({ name: () => "chromium" }) }),
     on() {}, off() {}, pages: () => [page],
@@ -80,4 +80,39 @@ test("modifiers go down and up with the hand, and nothing stays held", async () 
   expect(down.size).toBe(1);
   await player.stop();
   expect(down.size).toBe(0);
+});
+
+test("a typed key that is held stays down until the repeats come, however late", async () => {
+  const { player, log } = follower("b");
+  player.play(key("a", "KeyA"));
+  // Longer than any pause before writing.
+  await Bun.sleep(1_100);
+  for (let i = 0; i < 2; i++) { player.play(key("a", "KeyA", { repeat: true })); await Bun.sleep(40); }
+  player.play(up("KeyA"));
+  await settled(player);
+  expect(log.map((item) => `${item.way}${item.repeat ? " repeat" : ""}`)).toEqual(["down", "down repeat", "down repeat", "up"]);
+});
+
+test("a key that a Mac lets go under Command without a keyup does not stay held", async () => {
+  const { player, log, down } = follower("b");
+  player.play(mods(4));
+  player.play(key("z", "KeyZ", { mods: 4 }));
+  player.play(key("z", "KeyZ", { mods: 4 }));
+  player.play(mods(0));
+  await settled(player);
+  expect(log.map((item) => `${item.way} ${item.key}${item.repeat ? " repeat" : ""}`)).toEqual(["down Meta", "down z", "up z", "down z", "up Meta", "up z"]);
+  expect(down.size).toBe(0);
+});
+
+test("a hand that trembles on a control does not move this profile's press", async () => {
+  const { player } = follower("b");
+  const moves: number[] = [];
+  Object.assign(player, { find: async () => ({ evaluateInUtility: async () => {} }), point: async (_page: unknown, event: any) => event.at, aim: async (_page: unknown, to: any) => void moves.push(to.x) });
+  Object.assign(player.context.pages()[0].mouse, { down: async () => {}, up: async () => {} });
+  const at = (k: string, x: number, more: object = {}) => ({ ...hand, t: Date.now(), k, at: { x, y: 10 }, button: 0, count: 1, mods: 0, exact: false, ...more });
+  for (const event of [at("down", 50), at("move", 53, { drag: true, exact: true }), at("up", 53)]) { player.play(event); await settled(player); }
+  expect(moves).toEqual([50]);
+  // Once the hand leaves the press it is a drag, and every point counts, also on the way back.
+  for (const event of [at("down", 50), at("move", 70, { drag: true, exact: true }), at("move", 51, { drag: true, exact: true }), at("up", 51)]) { player.play(event); await settled(player); }
+  expect(moves).toEqual([50, 50, 70, 51]);
 });

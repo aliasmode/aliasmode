@@ -85,7 +85,8 @@ function installRecorder([injected, mac]) {
   // A control does the same wherever it is pressed. A press into written text puts the cursor there.
   const exact = (element) => {
     const control = element.closest("a[href],button,summary,label,select,input,textarea,[contenteditable],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch]");
-    return !control || drawn(element) || element.matches("[ismap],[usemap],input[type=image]")
+    // In a number or date field the point picks the arrow or the part.
+    return !control || drawn(element) || element.matches("[ismap],[usemap],input:is([type=image],[type=number],[type=date],[type=time],[type=datetime-local],[type=month],[type=week])")
       || (control.matches("textarea,[contenteditable],input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])") && !!(control.value ?? control.textContent));
   };
 
@@ -476,9 +477,16 @@ export class SyncPlayer {
     else {
       // A modifier alone waits for what it is held for: typed text and a paste bring their own.
       if (event.k === "mods" && !this.queued) { this.waiting = event.mods ? event : undefined; return; }
-      if (event.k === "keyup" && !this.codes.delete(event.code)) return;
+      if (event.k === "keyup" && !this.codes.delete(event.code)) {
+        // A typed key is not queued when it comes up, but its typing has to know that it did.
+        const item = this.queue.findLast((item) => item.event.code === event.code && typed(item.event));
+        if (item) item.up = true;
+        return;
+      }
       if (event.k === "release") {
         this.waiting = undefined;
+        // Typed keys that are still down in that window do not come up any more.
+        for (const item of this.queue) item.up = true;
         if (!this.codes.size && !this.queued) return;
         this.codes.clear();
         this.queued = 0;
@@ -541,7 +549,7 @@ export class SyncPlayer {
       const wait = due - Date.now();
       if (wait > 0) await sleep(wait);
       if (this.stopped) break;
-      try { await within(this.step(item.event, item.held), STEP_MS); }
+      try { await within(this.step(item.event, item), STEP_MS); }
       catch (error) {
         // A pointer position or scroll that did not fit costs nothing. A lost click or key does,
         // except on a browser's own page, like New Tab: that is not the same in every browser.
@@ -551,7 +559,7 @@ export class SyncPlayer {
           this.report({ missed: this.missed, action: k, reason: String(error?.message ?? error).split("\n")[0].slice(0, 200) });
         }
       }
-      if (t) this.last = { t, ran: Date.now() };
+      if (t) this.last = { t, ran: item.ran ?? Date.now() };
       if (k === "up") this.lastUp = this.last;
       this.queue.shift();
     }
@@ -566,17 +574,17 @@ export class SyncPlayer {
     return page;
   }
 
-  async step(event, held) {
+  async step(event, item) {
     if (event.k === "key" || event.k === "text") {
       // The field was not found here. What is typed next must not land somewhere else.
       if (this.lost && !event.el) return;
       this.lost = !!event.el;
     } else if (event.k === "down") this.lost = true;
-    await this.act(event, held);
+    await this.act(event, item);
     if (event.k === "key" || event.k === "text" || event.k === "down") this.lost = false;
   }
 
-  async act(event, held) {
+  async act(event, item) {
     if (event.k === "release") { await this.release(); return; }
     if (event.k === "start") {
       let page = await this.pageFor(event);
@@ -614,7 +622,7 @@ export class SyncPlayer {
     // A key that comes up leads nowhere, also when the main profile is on another page by now.
     if (event.k !== "keyup" && event.k !== "mods") page = await this.settle(page, event);
     if (event.k === "at") return;
-    await this.input(page, event, held);
+    await this.input(page, event, item);
   }
 
   /** The main profile moved to another page. The same click gets this one there too, or it opens the page. */
@@ -659,13 +667,13 @@ export class SyncPlayer {
     await before?.detach().catch(() => {});
   }
 
-  async input(page, event, held) {
+  async input(page, event, item) {
     const { mouse, keyboard } = page;
     await this.wake(page);
     if (this.rolled && !typed(event)) await this.lift(this.rolled);
     switch (event.k) {
       case "move": {
-        if (event.drag && !this.down) return;
+        if (event.drag && (!this.down || this.rests(event.at))) return;
         await this.aim(page, await this.point(page, event, event.drag ? 0 : 300));
         return;
       }
@@ -675,13 +683,13 @@ export class SyncPlayer {
         await this.modifiers(keyboard, event.mods);
         if (SYSTEM_MENUS) await (await this.find(page, event, FIND_MS)).evaluateInUtility(keepListClosed);
         await mouse.down({ button: ["left", "middle"][event.button] ?? "left", clickCount: event.count });
-        this.down = event.at;
+        this.down = { ...event.at, own: !event.exact };
         return;
       }
       case "up": {
         // Without this profile's own press there is nothing to release.
         if (!this.down) return;
-        const still = Math.hypot(event.at.x - this.down.x, event.at.y - this.down.y) < 3;
+        const still = this.rests(event.at) || Math.hypot(event.at.x - this.down.x, event.at.y - this.down.y) < 3;
         const point = still ? null : await this.point(page, event, 0).catch(() => null);
         if (point) await this.aim(page, point);
         this.down = undefined;
@@ -698,7 +706,7 @@ export class SyncPlayer {
       case "key": {
         await this.focus(page, event);
         if (SYSTEM_MENUS && /^(ArrowUp|ArrowDown| )$/.test(event.key) && await this.onList(page, event)) return;
-        if (typed(event)) { await this.type(keyboard, event, held); return; }
+        if (typed(event)) { await this.type(keyboard, event, item); return; }
         await this.modifiers(keyboard, event.mods);
         // A cut arrives as a Delete that has no key of its own.
         if (event.code) await this.press(keyboard, event);
@@ -767,6 +775,12 @@ export class SyncPlayer {
     }
   }
 
+  /** The hand has not left its press on this profile's own spot: a move to the hand's pixel would drag from there. */
+  rests(at) {
+    if (Math.max(Math.abs(at.x - this.down.x), Math.abs(at.y - this.down.y)) >= 4) this.down.own = false;
+    return this.down.own;
+  }
+
   /** A key of the user's keyboard, down or up. */
   async send(keyboard, way, event) {
     if (event.key.length === 1 && event.vk) this.key = event;
@@ -776,6 +790,8 @@ export class SyncPlayer {
 
   /** A second press of a key that is still down is a repeat, as in every browser. */
   async press(keyboard, event) {
+    // A new press of a key that is still down: its keyup never came.
+    if (!event.repeat) await this.lift(event.code);
     try {
       await this.send(keyboard, "down", event);
       this.pressed.set(event.code, [keyboard, event]);
@@ -805,7 +821,7 @@ export class SyncPlayer {
   }
 
   /** Types a character in this profile's own rhythm, with the key that the user's keyboard has for it. */
-  async type(keyboard, event, held) {
+  async type(keyboard, event, item) {
     const shift = event.mods & 8;
     const times = keystrokes(shift ? "A" : "a").map((step) => step.delay * this.pace);
     if (shift && !((this.held ?? 0) & 8)) {
@@ -816,12 +832,16 @@ export class SyncPlayer {
     const [dwell, after] = shift ? times.slice(1) : times;
     const rolled = this.rolled;
     await this.press(keyboard, event);
+    const pressedAt = Date.now();
     if (rolled) {
       await sleep(dwell / 3);
       await this.lift(rolled);
     }
-    if (held) return;
-    await sleep(dwell);
+    if (!item.held) await sleep(dwell);
+    // The hand may still have the key down: it shows with its first repeat, which can come late.
+    while (!item.held && !item.up && !this.stopped && !this.queue.some((other) => other !== item && /^(key|down)$/.test(other.event.k))) await sleep(15);
+    // The repeats count their delay from the press.
+    if (item.held) { item.ran = pressedAt; return; }
     const next = this.queue[1];
     const more = next && typed(next.event) && next.event.mods === event.mods;
     // A quick hand presses the next key before it lets this one go.
@@ -1004,7 +1024,10 @@ export class SyncPlayer {
       if (!!(wanted & bit) === !!((this.held ?? 0) & bit)) continue;
       if (wanted & bit) await keyboard.down(key); else await keyboard.up(key);
     }
+    const command = this.held & 4 && !(wanted & 4);
     this.held = wanted;
+    // A Mac sends no keyup for a key that is let go while Command is down: those keys come up after it.
+    if (command) for (const code of [...this.pressed.keys()]) await this.lift(code);
   }
 
   async focus(page, event) {
@@ -1067,7 +1090,7 @@ export class SyncPlayer {
             const near = (value, size, way, reach) => Math.min(size - 1, Math.max(1, value + way * Math.min(reach, size / 4)));
             const own = { x: near(x, box.width, by.x, 12), y: near(y, box.height, by.y, 8) };
             const there = node.getRootNode().elementFromPoint?.(box.left + own.x, box.top + own.y);
-            if (there && node.contains(there)) ({ x, y } = own);
+            if (there === node) ({ x, y } = own);
           }
           return { x, y, left: box.left + x, top: box.top + y };
         };
