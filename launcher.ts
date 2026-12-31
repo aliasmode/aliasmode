@@ -929,7 +929,7 @@ function driverCacheEnv(userDataDir: string): Record<string, string> {
   mkdirSync(dir, { recursive: true });
   return { MESA_SHADER_CACHE_DIR: dir, __GL_SHADER_DISK_CACHE_PATH: dir };
 }
-/** A Mac takes a name only: the engine makes a folder of that name in each of the three that macOS keeps for the user's programs. */
+/** A Mac takes a name only, of a folder in each of the three that macOS keeps for the user's programs. AliasMode Chromium makes them itself. */
 const macShaderCacheName = (profileId: string) => `aliasmode-${profileId}`;
 const SITE_CACHE_DIRS = ["Default/Code Cache", "Default/Cache", DRIVER_CACHE_DIR];
 // One folder for each site's Cache Storage. Chromium sets no limit on it: one site kept about 75 MB.
@@ -2971,6 +2971,7 @@ export class Launcher {
       // AliasMode Chromium does with --aliasmode-window-badge.
       const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profileId));
       const windowLabel = { text: buildWindowLabel(profile.name, displayNo).replace(/ \u2014 $/, ""), badge: profileBadge(profile.name, displayNo) };
+      for (const folder of this.macShaderFolders(profileId)) mkdirSync(folder, { recursive: true });
       const running = await this.firefoxRuntime.start({
         profileId, executablePath: binary.path, executableSha256: binary.sha256,
         userDataDir, proxy, headless,
@@ -2979,6 +2980,7 @@ export class Launcher {
         // On a computer that draws in software, the profile's text bucket; else text as its system draws it (real-variation.ts).
         fontconfigFile: this.textFontconfig(softwareHost ? textBucket(profile.fingerprintSeed, "linux") : personaText(firefoxPersonaOs(profile))),
         timezone: browserTimezone(profile.timezone, this.hostPlatform),
+        shaderCache: this.hostPlatform === "darwin" ? macShaderCacheName(profileId) : undefined,
         prefs: {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),

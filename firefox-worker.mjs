@@ -102,6 +102,7 @@ async function readConfig() {
     || (input.prefs !== undefined && !validConfig(input.prefs))
     || (input.fontconfigFile !== undefined && (typeof input.fontconfigFile !== "string" || !input.fontconfigFile))
     || (input.timezone !== undefined && (typeof input.timezone !== "string" || !input.timezone))
+    || (input.shaderCache !== undefined && (typeof input.shaderCache !== "string" || !input.shaderCache))
     || !input.owner || !isLoopbackEndpoint(input.owner.endpoint)
     || typeof input.owner.token !== "string" || !input.owner.token
     || typeof input.owner.generation !== "string" || !input.owner.generation
@@ -326,6 +327,8 @@ async function launchOwner(input, driver) {
   // Firefox reads its font settings through fontconfig, from this file in every process.
   if (input.fontconfigFile) process.env.FONTCONFIG_FILE = input.fontconfigFile;
   if (input.timezone) process.env.TZ = input.timezone;
+  // macOS then gives every process of this Firefox the folder of that name inside its own three for the user.
+  if (input.shaderCache) process.env.DIRHELPER_USER_DIR_SUFFIX = input.shaderCache;
   // Fontconfig chooses serif, sans-serif and monospace by the language of the computer: all profiles on a
   // Japanese Linux had the same Japanese fonts. The profile's own language decides.
   if (process.platform === "linux") {
