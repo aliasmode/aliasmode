@@ -2258,7 +2258,7 @@ test("buildArgs accepts the fixed Automation runtime flag bundle", () => {
   store.close();
 });
 
-const chromiumDisabledFeatures = "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,OpenXR";
+const chromiumDisabledFeatures = "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,OpenXR,AutofillServerCommunication";
 const windowsDisabledFeatures = `${chromiumDisabledFeatures},AutofillAiWalletPrivatePasses,AutofillAmbientAutofill`;
 
 test("buildArgs disables Autofill checks that trigger event 4625 by Windows host, not profile OS", () => {

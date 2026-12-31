@@ -1715,7 +1715,8 @@ export class Launcher {
         + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none");
       // A site can ask whether its own Windows app is installed, and every profile of the computer gave the same answer.
       // OpenXR is a VR headset of the computer: a page asks for one without a permission, and no Mac or Linux has it.
-      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend", "FilterInstalledAppsWinMatching", "OpenXR"];
+      // Google's server for forms refuses the key of this build, so every page with a form sent a request that no Chrome sends.
+      const features = ["DeviceBoundSessions", "EnableBoundSessionCredentials", "OnDeviceModelCpuBackend", "FilterInstalledAppsWinMatching", "OpenXR", "AutofillServerCommunication"];
       if (this.hostPlatform === "win32") features.push(...WINDOWS_AUTOFILL_CHECKS);
       // Stock Chrome without a working card no longer falls back to SwiftShader for pages: it has no WebGL
       // on Linux and in a Mac's virtual machine, and Microsoft's Basic Render Driver on Windows. The engine
