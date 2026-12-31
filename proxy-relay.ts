@@ -228,7 +228,7 @@ function handleClient(
 }
 
 /** Tell the browser that the host was not reached. Without an answer Firefox asks ten times, and
- *  the proxy's own 407 would open a login window. */
+ *  a proxy's 407 to CONNECT would open a login window. (Its answers to plain requests pass unchanged.) */
 function refuse(client: net.Socket): void {
   client.removeAllListeners("data");
   client.resume(); // drop what is left of the request, and notice the browser closing
@@ -383,7 +383,9 @@ async function plainHttp(
   dial: DialUpstream,
 ): Promise<void> {
   let wake = () => {};
+  let opening: Buffer[] | undefined; // what the browser sends while a connection opens
   client.on("data", (chunk: Buffer) => {
+    if (opening) return void opening.push(chunk);
     buf = Buffer.concat([buf, chunk]);
     if (buf.length > MAX_HEAD) client.pause();
     wake();
@@ -412,7 +414,12 @@ async function plainHttp(
     upSock = undefined;
     previous?.unpipe(client);
     previous?.destroy();
+    // Only a socket that is read shows that the browser closed it, so a large body does not pause it here.
+    opening = [];
+    client.resume();
     const socket = destination ? await openSocksTunnel(client, up, destination, dial) : await dial(client);
+    buf = Buffer.concat([buf, ...opening]);
+    opening = undefined;
     upSock = socket;
     socket.on("error", (error) => log(`upstream HTTP error: ${error.message}`));
     socket.on("close", () => { if (upSock === socket) client.end(() => client.destroy()); });

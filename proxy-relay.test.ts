@@ -498,9 +498,10 @@ test.skipIf(!lanAddress)("an upstream that answers directly stays direct; one th
  * the site (SOCKS5; port in the name) or "proxy" (HTTP), and answers each request with that name.
  * Through SOCKS5, the site "refused.test" is refused and "slow.test" takes 200 ms.
  */
-async function keptSites(type: "http" | "socks5"): Promise<{ port: number; seen: { site: string; bytes: string }[]; connects(): number; close(): void }> {
+async function keptSites(type: "http" | "socks5"): Promise<{ port: number; seen: { site: string; bytes: string }[]; connects(): number; open(): number; close(): void }> {
   const seen: { site: string; bytes: string }[] = [];
   let connects = 0;
+  let open = 0;
   const serve = (sock: net.Socket, site: string) => {
     const entry = { site, bytes: "" };
     seen.push(entry);
@@ -512,6 +513,8 @@ async function keptSites(type: "http" | "socks5"): Promise<{ port: number; seen:
     });
   };
   const server = net.createServer((sock) => {
+    open++;
+    sock.on("close", () => { open--; });
     sock.on("error", () => sock.destroy());
     if (type === "http") return serve(sock, "proxy");
     sock.once("data", () => {
@@ -530,7 +533,7 @@ async function keptSites(type: "http" | "socks5"): Promise<{ port: number; seen:
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { port: (server.address() as net.AddressInfo).port, seen, connects: () => connects, close: () => server.close() };
+  return { port: (server.address() as net.AddressInfo).port, seen, connects: () => connects, open: () => open, close: () => server.close() };
 }
 
 /** One browser connection: sends a request and waits until `end` has arrived (or the connection closed). */
@@ -669,6 +672,22 @@ test("SOCKS5 plain HTTP: a body that arrives while the tunnel opens is complete"
   while (!up.seen[0]?.bytes.endsWith("secret") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
   expect(up.seen[0]!.bytes).toBe("POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\nsecret");
   browser.close();
+  relay.close();
+  up.close();
+});
+
+test("SOCKS5 plain HTTP: a large upload that the browser gives up while the tunnel opens reaches no site", async () => {
+  const up = await keptSites("socks5");
+  const relay = await socksRelay(up.port);
+  const browser = net.connect({ host: "127.0.0.1", port: relay.port });
+  const body = "x".repeat(200_000);
+  await new Promise<void>((resolve) => browser.write(`POST http://slow.test/ HTTP/1.1\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => resolve()));
+  while (up.connects() === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  browser.destroy();
+  const deadline = Date.now() + 2_000;
+  while (up.open() > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(up.open()).toBe(0);
+  expect(up.seen.reduce((sum, entry) => sum + entry.bytes.length, 0)).toBe(0);
   relay.close();
   up.close();
 });
