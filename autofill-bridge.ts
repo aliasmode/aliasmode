@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { between, keystrokes } from "./keystrokes.mjs";
 import { platformHomeUrl } from "./launcher.ts";
 import { AUTOFILL_BACKGROUND, AUTOFILL_MANIFEST, autofillExtensionDir } from "./autofill-extension.ts";
+import { between, keystrokes } from "./human-input.mjs";
 import type { ProfileStore } from "./store.ts";
 import { generateTotp } from "./totp.ts";
 import type { LaunchInfo } from "./types.ts";

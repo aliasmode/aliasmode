@@ -213,6 +213,7 @@ export function stageAgentRuntime(cwd: string, playwrightRoot: string): void {
   cpSync(join(cwd, "firefox-worker.mjs"), join(playwrightRoot, "firefox-worker.mjs"));
   cpSync(join(cwd, "synchronizer-worker.mjs"), join(playwrightRoot, "synchronizer-worker.mjs"));
   cpSync(join(cwd, "keystrokes.mjs"), join(playwrightRoot, "keystrokes.mjs"));
+  cpSync(join(cwd, "human-input.mjs"), join(playwrightRoot, "human-input.mjs"));
 
   const agentRoot = join(playwrightRoot, "agent");
   mkdirSync(agentRoot, { recursive: true });

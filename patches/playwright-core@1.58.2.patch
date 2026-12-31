@@ -112,7 +112,7 @@ diff --git a/lib/server/firefox/ffPage.js b/lib/server/firefox/ffPage.js
 diff --git a/lib/server/dom.js b/lib/server/dom.js
 --- a/lib/server/dom.js
 +++ b/lib/server/dom.js
-@@ -112,6 +112,9 @@ class ElementHandle extends js.JSHandle {
+@@ -112,16 +112,20 @@ class ElementHandle extends js.JSHandle {
      });
    }
    async _initializePreview() {
@@ -122,6 +122,165 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
      const utility = await this._context.injectedScript();
      this._setPreview(await utility.evaluate((injected, e) => "JSHandle@" + injected.previewNode(e), this));
    }
+   asElement() {
+     return this;
+   }
+-  async evaluateInUtility(pageFunction, arg) {
++  async evaluateInUtility(pageFunction, arg, userGesture) {
+     try {
+       const utility = await this._frame._utilityContext();
+-      return await utility.evaluate(pageFunction, [await utility.injectedScript(), this, arg]);
++      // AliasMode: a fill or a choice in a list passes userGesture, the page's handlers may then open a window.
++      return await js.evaluateExpression(utility, String(pageFunction), { returnByValue: true, isFunction: true, userGesture }, [await utility.injectedScript(), this, arg]);
+     } catch (e) {
+       if (this._frame.isNonRetriableError(e))
+         throw e;
+@@ -201,7 +205,7 @@ class ElementHandle extends js.JSHandle {
+       /* waitForVisible */
+     );
+   }
+-  async _clickablePoint() {
++  async _clickablePoint(aim) {
+     const intersectQuadWithViewport = (quad) => {
+       return quad.map((point) => ({
+         x: Math.min(Math.max(point.x, 0), metrics.width),
+@@ -228,6 +232,11 @@ class ElementHandle extends js.JSHandle {
+     const filtered = quads.map((quad) => intersectQuadWithViewport(quad)).filter((quad) => computeQuadArea(quad) > 0.99);
+     if (!filtered.length)
+       return "error:notinviewport";
++    if (aim) {
++      const point = aim(filtered[0]);
++      if (isPointInsideQuad(point, filtered[0]))
++        return point;
++    }
+     if (this._page.browserContext._browser.options.name === "firefox") {
+       for (const quad of filtered) {
+         const integerPoint = findIntegerPointInsideQuad(quad);
+@@ -314,6 +323,9 @@ class ElementHandle extends js.JSHandle {
+   }
+   async _retryPointerAction(progress, actionName, waitForEnabled, action, options) {
+     const skipActionPreChecks = actionName === "move and up";
++    // AliasMode: the way of the pointer can open something over the element, a menu on hover for example. The pointer
++    // then leaves the page, which closes it, and later tries go to the element in one move.
++    let oneMove = false;
+     return await this._retryAction(progress, actionName, async (retry) => {
+       const scrollOptions = [
+         void 0,
+@@ -322,7 +334,12 @@ class ElementHandle extends js.JSHandle {
+         { block: "start", inline: "start" }
+       ];
+       const forceScrollOptions = scrollOptions[retry % scrollOptions.length];
+-      return await this._performPointerAction(progress, actionName, waitForEnabled, action, forceScrollOptions, options);
++      const result = await this._performPointerAction(progress, actionName, waitForEnabled, action, forceScrollOptions, { ...options, oneMove });
++      if (this._page.browserContext.aliasmodeHand && !oneMove && actionName !== "move and up" && result?.hitTargetDescription) {
++        oneMove = true;
++        await this._page.mouse.move(progress, -1, -1);
++      }
++      return result;
+     }, { ...options, skipActionPreChecks });
+   }
+   async _performPointerAction(progress, actionName, waitForEnabled, action, forceScrollOptions, options) {
+@@ -360,12 +377,20 @@ class ElementHandle extends js.JSHandle {
+     if (scrolled !== "done")
+       return scrolled;
+     progress.log("  done scrolling");
+-    const maybePoint = position ? await progress.race(this._offsetPoint(position)) : await progress.race(this._clickablePoint());
++    // AliasMode: with the tools' hand the first try goes to a place beside the middle. A later try takes the middle,
++    // where something that covers that place may not reach.
++    const hand = this._page.browserContext.aliasmodeHand;
++    const aim = hand && !forceScrollOptions ? (quad) => hand.point(quad) : void 0;
++    const maybePoint = position ? await progress.race(this._offsetPoint(position)) : await progress.race(this._clickablePoint(aim));
+     if (typeof maybePoint === "string")
+       return maybePoint;
+     const point = roundPoint(maybePoint);
+     progress.metadata.point = point;
+     await progress.race(this.instrumentation.onBeforeInputAction(this, progress.metadata));
++    // Before the check of what is at the point: a hover's check would take the moves on the way for misses. The end of a
++    // drag moves after its check, which would else find the dragged thing under the pointer.
++    if (actionName !== "move and up" && !options.oneMove)
++      await this._page.mouse.travel(progress, point.x, point.y);
+     let hitTargetInterceptionHandle;
+     if (force) {
+       progress.log(`  forcing action`);
+@@ -446,8 +471,13 @@ class ElementHandle extends js.JSHandle {
+     const result = await this._click(progress, { ...options, waitAfter: !options.noWaitAfter });
+     return assertDone(throwRetargetableDOMError(result));
+   }
++  // AliasMode: how long the tools' hand holds the button.
++  _held(options) {
++    const hand = this._page.browserContext.aliasmodeHand;
++    return hand && !options.delay ? { ...options, delay: hand.hold() } : options;
++  }
+   _click(progress, options) {
+-    return this._retryPointerAction(progress, "click", true, (point) => this._page.mouse.click(progress, point.x, point.y, options), options);
++    return this._retryPointerAction(progress, "click", true, (point) => this._page.mouse.click(progress, point.x, point.y, this._held(options)), options);
+   }
+   async dblclick(progress, options) {
+     await this._markAsTargetElement(progress);
+@@ -455,7 +485,7 @@ class ElementHandle extends js.JSHandle {
+     return assertDone(throwRetargetableDOMError(result));
+   }
+   _dblclick(progress, options) {
+-    return this._retryPointerAction(progress, "dblclick", true, (point) => this._page.mouse.click(progress, point.x, point.y, { ...options, clickCount: 2 }), { ...options, waitAfter: "disabled" });
++    return this._retryPointerAction(progress, "dblclick", true, (point) => this._page.mouse.click(progress, point.x, point.y, { ...this._held(options), clickCount: 2 }), { ...options, waitAfter: "disabled" });
+   }
+   async tap(progress, options) {
+     await this._markAsTargetElement(progress);
+@@ -484,7 +514,7 @@ class ElementHandle extends js.JSHandle {
+             return checkResult;
+         }
+         return injected.selectOptions(node, optionsToSelect2);
+-      }, { optionsToSelect, force: options.force }));
++      }, { optionsToSelect, force: options.force }, true));
+       if (Array.isArray(result2)) {
+         progress.log("  selected specified option(s)");
+         resultingOptions = result2;
+@@ -501,12 +531,31 @@ class ElementHandle extends js.JSHandle {
+     const result = await this._fill(progress, value, options);
+     assertDone(throwRetargetableDOMError(result));
+   }
++  // AliasMode: a person clicks into a text field before typing. A date or colour field is left alone, a click would
++  // open its picker. A field that cannot be filled yet is left alone too, the fill tries again and again.
++  async _clickToType(progress) {
++    const field = await progress.race(this.evaluateInUtility(async ([injected, node]) => {
++      const element = injected.retarget(node, "follow-label");
++      return !!element && (element.nodeName === "TEXTAREA" || element.isContentEditable || element.nodeName === "INPUT" && ["email", "number", "password", "search", "tel", "text", "url"].includes(element.type)) && !await injected.checkElementStates(node, ["visible", "enabled", "editable"]);
++    }, {}));
++    if (field !== true)
++      return;
++    await this._click(progress, { noAutoWaiting: true, waitAfter: "disabled" }).catch((error) => {
++      // Something covers the field, or it takes no input: the fill goes on without the click, as before.
++      if (!(error instanceof NonRecoverableDOMError))
++        throw error;
++    });
++  }
+   async _fill(progress, value, options) {
+     progress.log(`  fill("${value}")`);
++    // AliasMode: with the tools' hand, a short text of one line is typed key by key.
++    const typed = !!this._page.browserContext.aliasmodeHand?.keys && value.length <= 64 && !/[\r\n\t]/.test(value);
+     return await this._retryAction(progress, "fill", async () => {
+       await progress.race(this.instrumentation.onBeforeInputAction(this, progress.metadata));
+       if (!options.force)
+         progress.log("  waiting for element to be visible, enabled and editable");
++      if (typed)
++        await this._clickToType(progress);
+       const result = await progress.race(this.evaluateInUtility(async ([injected, node, { value: value2, force }]) => {
+         if (!force) {
+           const checkResult = await injected.checkElementStates(node, ["visible", "enabled", "editable"]);
+@@ -514,9 +563,11 @@ class ElementHandle extends js.JSHandle {
+             return checkResult;
+         }
+         return injected.fill(node, value2);
+-      }, { value, force: options.force }));
++      }, { value, force: options.force }, true));
+       if (result === "needsinput") {
+-        if (value)
++        if (value && typed)
++          await this._page.keyboard.type(progress, value);
++        else if (value)
+           await this._page.keyboard.insertText(progress, value);
+         else
+           await this._page.keyboard.press(progress, "Delete");
 diff --git a/lib/utilsBundle.js b/lib/utilsBundle.js
 index 188aa33465d8f91ca457237873952f966be4272e..7324a9f0d4b7f7d9370d428216952ba26cf82dfc 100644
 --- a/lib/utilsBundle.js
@@ -492,3 +651,192 @@ diff --git a/lib/server/chromium/chromium.js b/lib/server/chromium/chromium.js
        const browserOptions = {
          slowMo: options.slowMo,
          name: "chromium",
+diff --git a/lib/server/chromium/crExecutionContext.js b/lib/server/chromium/crExecutionContext.js
+--- a/lib/server/chromium/crExecutionContext.js
++++ b/lib/server/chromium/crExecutionContext.js
+@@ -63,7 +63,7 @@ class CRExecutionContext {
+       throw new js.JavaScriptErrorInEvaluate((0, import_crProtocolHelper.getExceptionMessage)(exceptionDetails));
+     return createHandle(context, remoteObject);
+   }
+-  async evaluateWithArguments(expression, returnByValue, utilityScript, values, handles) {
++  async evaluateWithArguments(expression, returnByValue, utilityScript, values, handles, userGesture) {
+     const { exceptionDetails, result: remoteObject } = await this._client.send("Runtime.callFunctionOn", {
+       functionDeclaration: expression,
+       objectId: utilityScript._objectId,
+@@ -74,7 +74,9 @@ class CRExecutionContext {
+       ],
+       returnByValue,
+       awaitPromise: true,
+-      userGesture: true
++      // AliasMode: a script in Playwright's own world (snapshot, title, state checks) is no click of the user, so it
++      // gives the page's scripts no right to open windows or play sound. A script run on purpose says so.
++      userGesture: userGesture ?? utilityScript._context.world !== "utility"
+     }).catch(rewriteError);
+     if (exceptionDetails)
+       throw new js.JavaScriptErrorInEvaluate((0, import_crProtocolHelper.getExceptionMessage)(exceptionDetails));
+diff --git a/lib/server/javascript.js b/lib/server/javascript.js
+--- a/lib/server/javascript.js
++++ b/lib/server/javascript.js
+@@ -63,9 +63,9 @@ class ExecutionContext extends import_instrumentation.SdkObject {
+   rawEvaluateHandle(expression) {
+     return this._raceAgainstContextDestroyed(this.delegate.rawEvaluateHandle(this, expression));
+   }
+-  async evaluateWithArguments(expression, returnByValue, values, handles) {
++  async evaluateWithArguments(expression, returnByValue, values, handles, userGesture) {
+     const utilityScript = await this.utilityScript();
+-    return this._raceAgainstContextDestroyed(this.delegate.evaluateWithArguments(expression, returnByValue, utilityScript, values, handles));
++    return this._raceAgainstContextDestroyed(this.delegate.evaluateWithArguments(expression, returnByValue, utilityScript, values, handles, userGesture));
+   }
+   getProperties(object) {
+     return this._raceAgainstContextDestroyed(this.delegate.getProperties(object));
+@@ -214,7 +214,7 @@ async function evaluateExpression(context, expression, options, ...args) {
+   const utilityScriptValues = [options.isFunction, options.returnByValue, expression, args.length, ...args];
+   const script = `(utilityScript, ...args) => utilityScript.evaluate(...args)`;
+   try {
+-    return await context.evaluateWithArguments(script, options.returnByValue || false, utilityScriptValues, utilityScriptObjects);
++    return await context.evaluateWithArguments(script, options.returnByValue || false, utilityScriptValues, utilityScriptObjects, options.userGesture);
+   } finally {
+     toDispose.map((handlePromise) => handlePromise.then((handle) => handle.dispose()));
+   }
+diff --git a/lib/server/screenshotter.js b/lib/server/screenshotter.js
+--- a/lib/server/screenshotter.js
++++ b/lib/server/screenshotter.js
+@@ -165,7 +165,7 @@ class Screenshotter {
+     return this._queue.postTask(async () => {
+       progress.log("taking page screenshot");
+       const viewportSize = await this._originalViewportSize(progress);
+-      await this._preparePageForScreenshot(progress, this._page.mainFrame(), options.style, options.caret !== "initial", options.animations === "disabled");
++      await this._preparePageForScreenshot(progress, this._page.mainFrame(), options.style, options.caret === "hide", options.animations === "disabled");
+       try {
+         if (options.fullPage) {
+           const fullPageSize = await this._fullPageSize(progress);
+@@ -187,7 +187,7 @@ class Screenshotter {
+     return this._queue.postTask(async () => {
+       progress.log("taking element screenshot");
+       const viewportSize = await this._originalViewportSize(progress);
+-      await this._preparePageForScreenshot(progress, handle._frame, options.style, options.caret !== "initial", options.animations === "disabled");
++      await this._preparePageForScreenshot(progress, handle._frame, options.style, options.caret === "hide", options.animations === "disabled");
+       try {
+         await handle._waitAndScrollIntoViewIfNeeded(
+           progress,
+diff --git a/lib/server/input.js b/lib/server/input.js
+--- a/lib/server/input.js
++++ b/lib/server/input.js
+@@ -77,7 +77,29 @@ class Keyboard {
+   async insertText(progress, text) {
+     await this._raw.sendText(progress, text);
+   }
++  // AliasMode: Shift for the characters that need it, and keys held as long as a person holds them.
++  async _typeByHand(progress, steps) {
++    progress.disableTimeout();
++    // A long text goes faster, so that it ends before whoever asked for it gives up.
++    const pace = Math.min(1, this._page.browserContext.aliasmodeHand.typingTime / steps.reduce((sum, step) => sum + step.delay, 0));
++    for (const { method, params, delay } of steps) {
++      if (method === "Input.insertText") {
++        if (usKeyboardLayout.has(params.text))
++          await this.press(progress, params.text, { delay: delay * pace / 2 });
++        else
++          await this.insertText(progress, params.text);
++      } else if (params.type === "keyUp") {
++        await this.up(progress, params.key);
++      } else {
++        await this.down(progress, params.key);
++      }
++      await progress.wait(delay * pace);
++    }
++  }
+   async type(progress, text, options) {
++    const keys = !options?.delay && !this._pressedModifiers.size && this._page.browserContext.aliasmodeHand?.keys;
++    if (keys)
++      return await this._typeByHand(progress, keys(text));
+     const delay = options && options.delay || void 0;
+     for (const char of text) {
+       if (usKeyboardLayout.has(char)) {
+@@ -104,10 +126,19 @@ class Keyboard {
+       keys.push(building);
+       return keys;
+     }
++    const hand = this._page.browserContext.aliasmodeHand;
++    if (hand?.keys && !options.delay) {
++      if (key.length === 1 && usKeyboardLayout.has(key) && !this._pressedModifiers.size)
++        return await this.type(progress, key);
++      options = { delay: hand.hold() };
++    }
+     const tokens = split(key);
+     key = tokens[tokens.length - 1];
+-    for (let i = 0; i < tokens.length - 1; ++i)
++    for (let i = 0; i < tokens.length - 1; ++i) {
+       await this.down(progress, tokens[i]);
++      if (hand?.keys)
++        await progress.wait(hand.hold());
++    }
+     await this.down(progress, key);
+     if (options.delay)
+       await progress.wait(options.delay);
+@@ -169,6 +200,21 @@ class Mouse {
+       await this._raw.move(progress, middleX, middleY, this._lastButton, this._buttons, this._keyboard._modifiers(), !!options.forClick);
+     }
+   }
++  // AliasMode: with the tools' hand the pointer goes to a place on a path. This moves it up to the last step, which
++  // is the caller's own move to the target.
++  async travel(progress, x, y) {
++    const hand = this._page.browserContext.aliasmodeHand;
++    if (!hand)
++      return;
++    const { points, duration } = hand.path(this.currentPoint(), { x, y });
++    const start = Date.now();
++    const until = (at) => progress.wait(Math.max(0, start + at - Date.now()));
++    for (const point of points) {
++      await until(point.at);
++      await this.move(progress, point.x, point.y);
++    }
++    await until(duration);
++  }
+   async down(progress, options = {}) {
+     const { button = "left", clickCount = 1 } = options;
+     this._lastButton = button;
+diff --git a/lib/server/dispatchers/pageDispatcher.js b/lib/server/dispatchers/pageDispatcher.js
+--- a/lib/server/dispatchers/pageDispatcher.js
++++ b/lib/server/dispatchers/pageDispatcher.js
+@@ -232,6 +232,9 @@ class PageDispatcher extends import_dispatcher.Dispatcher {
+   }
+   async mouseMove(params, progress) {
+     progress.metadata.point = { x: params.x, y: params.y };
++    // AliasMode: the tools' clicks and drags at coordinates (see Mouse.travel).
++    if (!params.steps)
++      await this._page.mouse.travel(progress, params.x, params.y);
+     await this._page.mouse.move(progress, params.x, params.y, params);
+   }
+   async mouseDown(params, progress) {
+@@ -240,6 +243,9 @@ class PageDispatcher extends import_dispatcher.Dispatcher {
+   }
+   async mouseUp(params, progress) {
+     progress.metadata.point = this._page.mouse.currentPoint();
++    const hand = this._page.browserContext.aliasmodeHand;
++    if (hand)
++      await progress.wait(hand.hold());
+     await this._page.mouse.up(progress, params);
+   }
+   async mouseClick(params, progress) {
+diff --git a/lib/server/frames.js b/lib/server/frames.js
+--- a/lib/server/frames.js
++++ b/lib/server/frames.js
+@@ -978,6 +978,10 @@ class Frame extends import_instrumentation.SdkObject {
+       return handle._retryPointerAction(progress, "move and down", false, async (point) => {
+         await this._page.mouse.move(progress, point.x, point.y);
+         await this._page.mouse.down(progress);
++        // AliasMode: with the tools' hand the button is down for a moment before the pointer leaves.
++        const hand = this._page.browserContext.aliasmodeHand;
++        if (hand)
++          await progress.wait(hand.hold());
+       }, {
+         ...options,
+         waitAfter: "disabled",
+@@ -986,6 +990,7 @@ class Frame extends import_instrumentation.SdkObject {
+     }));
+     dom.assertDone(await this._retryWithProgressIfNotConnected(progress, target, { ...options, performActionPreChecks: false }, async (handle) => {
+       return handle._retryPointerAction(progress, "move and up", false, async (point) => {
++        await this._page.mouse.travel(progress, point.x, point.y);
+         await this._page.mouse.move(progress, point.x, point.y, { steps: options.steps });
+         await this._page.mouse.up(progress);
+       }, {
