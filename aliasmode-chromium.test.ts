@@ -222,9 +222,9 @@ test("Windows, Linux and macOS pin AliasMode's own 160.0.8195.83 build", () => {
   expect(aliasmodeChromiumExecutable("/runtimes", "linux")).toBe(join("/runtimes", "chromium-160.0.8195.83-aliasmode.1", "chrome"));
   const mac = aliasmodeChromiumArchive("darwin", "arm64");
   expect(mac.url)
-    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-45/aliasmode-chromium-160.0.8195.83-macos-arm64.zip");
+    .toBe("https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-mac-47/aliasmode-chromium-160.0.8195.83-macos-arm64.zip");
   expect([mac.archiveSha256, mac.executableSha256]).toEqual([
-    "aaa102848e1344c1ee739e00dfbfdbdb1ea10521b5798b6cfa1c043415b48d4a",
+    "9c39bd4b52550181a51c609d8ed80ffa57092f7c0d4d7f43d65c5b092dff83bd",
     "5ba8f34b9c08c6f78a9d46f1003fb08b0ef52bf2433b33fde8a2861b2167ed6e",
   ]);
   expect(supportsChromium155Host("darwin", "arm64")).toBe(true);
