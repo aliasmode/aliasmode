@@ -68,6 +68,7 @@ function tcpConnect(host: string, port: number, onSocket: (socket: net.Socket) =
       clearTimeout(timer);
       socket.off("error", fail);
       socket.off("close", onClose);
+      socket.setKeepAlive(true, 45_000); // as Chrome sets it on its own sockets
       resolve(socket);
     });
   });
@@ -132,7 +133,9 @@ async function dialUpstream(
   const onSocket = (socket: net.Socket) => {
     track(socket);
     // Covers a browser that gives up before the upstream proxy is reached.
-    client.once("close", () => socket.destroy());
+    const abandon = () => socket.destroy();
+    client.once("close", abandon);
+    socket.once("close", () => client.off("close", abandon));
   };
   const hop = detect();
   if (!hop || isLoopbackHost(up.host) || matchesBypass(up.host, hop.bypass)) return tcpConnect(up.host, up.port, onSocket, timeoutMs);
@@ -217,13 +220,19 @@ function handleClient(
       return;
     }
     client.removeListener("data", onData);
-    const head = buf.subarray(0, headEnd + 4).toString("latin1");
-    const rest = buf.subarray(headEnd + 4); // bytes already past the head (a plain-HTTP body, usually empty)
-    const firstLine = head.split("\r\n")[0] ?? "";
-    if (/^CONNECT\s/i.test(firstLine)) connectTunnel(client, up, auth, firstLine, rest, log, dial);
-    else plainHttp(client, up, auth, head, rest, log, dial);
+    const firstLine = buf.toString("latin1", 0, buf.indexOf("\r\n"));
+    if (/^CONNECT\s/i.test(firstLine)) connectTunnel(client, up, auth, firstLine, buf.subarray(headEnd + 4), log, dial);
+    else void plainHttp(client, up, auth, buf, log, dial);
   };
   client.on("data", onData);
+}
+
+/** Tell the browser that the host was not reached. Without an answer Firefox asks ten times, and
+ *  the proxy's own 407 would open a login window. */
+function refuse(client: net.Socket): void {
+  client.removeAllListeners("data");
+  client.resume(); // drop what is left of the request, and notice the browser closing
+  client.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
 
 /** HTTPS: open the upstream tunnel with auth, then pipe raw bytes (TLS is opaque). */
@@ -246,7 +255,7 @@ function connectTunnel(
   // not exist and the upstream socket otherwise survives the client.
   dial(client).then((upSock) => httpConnectTunnel(client, upSock, auth, target, rest, log), (e) => {
     log(`upstream CONNECT error for ${target}: ${e.message}`);
-    client.destroy();
+    refuse(client);
   });
 }
 
@@ -266,6 +275,7 @@ function httpConnectTunnel(
     "",
     "",
   ].join("\r\n"));
+  const onUpClose = () => client.destroy();
   let rbuf = Buffer.alloc(0);
   const onUpData = (chunk: Buffer) => {
     rbuf = Buffer.concat([rbuf, chunk]);
@@ -278,8 +288,9 @@ function httpConnectTunnel(
     const status = (rbuf.subarray(0, end).toString("latin1").split("\r\n")[0] ?? "");
     if (!/\s2\d\d\s/.test(status)) { // not 2xx (e.g. 407) → auth/connect failed
       log(`upstream refused CONNECT ${target}: ${status}`);
-      client.destroy();
+      upSock.off("close", onUpClose);
       upSock.destroy();
+      refuse(client);
       return;
     }
     client.write("HTTP/1.1 200 Connection established\r\n\r\n");
@@ -291,7 +302,7 @@ function httpConnectTunnel(
   };
   upSock.on("data", onUpData);
   upSock.resume(); // a socket that came through the proxy software arrives paused
-  upSock.on("close", () => client.destroy());
+  upSock.on("close", onUpClose);
 }
 
 function parseAuthority(raw: string, defaultPort: number): { host: string; port: number } {
@@ -302,21 +313,23 @@ function parseAuthority(raw: string, defaultPort: number): { host: string; port:
     throw new Error("invalid proxy target authority");
   }
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const port = Number(url.port || defaultPort);
+  // URL drops a written ":80", the port of http.
+  const port = Number(/:(\d+)$/.exec(raw)?.[1] ?? defaultPort);
   if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || url.username || url.password) {
     throw new Error("invalid proxy target authority");
   }
   return { host, port };
 }
 
-function socksSpec(up: UpstreamProxy): ProxySpec {
-  return {
-    type: "socks5",
-    host: up.host,
-    port: String(up.port),
-    user: up.user,
-    pass: up.pass,
-  };
+/** Only reaching the proxy and its login have a limit; the browser decides how long to wait for a host. */
+function openSocksTunnel(
+  client: net.Socket,
+  up: UpstreamProxy,
+  destination: { host: string; port: number },
+  dial: DialUpstream,
+): Promise<net.Socket> {
+  const spec: ProxySpec = { type: "socks5", host: up.host, port: String(up.port), user: up.user, pass: up.pass };
+  return openSocks5Tunnel(spec, destination.host, destination.port, 10_000, () => dial(client, 10_000));
 }
 
 async function connectSocksTunnel(
@@ -327,19 +340,8 @@ async function connectSocksTunnel(
   log: (m: string) => void,
   dial: DialUpstream,
 ): Promise<void> {
-  let upSock: net.Socket | undefined;
   try {
-    const destination = parseAuthority(target, 443);
-    client.once("close", () => upSock?.destroy());
-    client.on("error", () => upSock?.destroy());
-    upSock = await openSocks5Tunnel(
-      socksSpec(up),
-      destination.host,
-      destination.port,
-      10_000,
-      (socket) => { upSock = socket; },
-      () => dial(client, 10_000),
-    );
+    const upSock = await openSocksTunnel(client, up, parseAuthority(target, 443), dial);
     if (client.destroyed) {
       upSock.destroy();
       return;
@@ -355,111 +357,114 @@ async function connectSocksTunnel(
     client.pipe(upSock);
   } catch (error) {
     log(`SOCKS5 CONNECT failed for ${target}: ${error instanceof Error ? error.message : error}`);
-    upSock?.destroy();
-    client.destroy();
+    refuse(client);
   }
 }
 
-/** Plain HTTP: inject auth into the request head and force the connection closed after one response,
- *  so the browser opens a fresh (re-injected) connection for any follow-up request. */
-function plainHttp(
+/** The host of a request line, and the same line as a site gets it without a proxy. */
+function originForm(line: string): { destination: { host: string; port: number }; line: string } {
+  const match = /^(\S+) http:\/\/([^/?\s]+)(\S*) (HTTP\/1\.\d)$/i.exec(line);
+  if (!match) throw new Error("invalid HTTP proxy request line");
+  const [, method, authority, path, version] = match;
+  return { destination: parseAuthority(authority!, 80), line: `${method} ${path!.startsWith("/") ? "" : "/"}${path} ${version}` };
+}
+
+/**
+ * Plain HTTP: the browser may send requests for several sites one after another on one connection.
+ * An HTTP proxy gets them all on one connection, each with the login. Through a SOCKS5 proxy each
+ * site has its own tunnel, and each request the form that a site gets without a proxy.
+ */
+async function plainHttp(
   client: net.Socket,
   up: UpstreamProxy,
   auth: string | null,
-  head: string,
-  rest: Buffer,
-  log: (m: string) => void,
-  dial: DialUpstream,
-): void {
-  if (up.type === "socks5") {
-    void plainHttpViaSocks(client, up, head, rest, log, dial);
-    return;
-  }
-  const lines = head.split("\r\n");
-  const reqLine = lines[0] ?? "";
-  const headers = lines
-    .slice(1)
-    .filter((l) => l !== "" && !/^(proxy-authorization|connection|proxy-connection)\s*:/i.test(l));
-  const rebuilt = [
-    reqLine,
-    ...headers,
-    ...(auth ? [`Proxy-Authorization: ${auth}`] : []),
-    "Connection: close",
-    "Proxy-Connection: close",
-    "",
-    "",
-  ].join("\r\n");
-
-  dial(client).then((upSock) => {
-    upSock.on("error", (e) => { log(`upstream HTTP error: ${e.message}`); client.destroy(); });
-    upSock.on("close", () => client.destroy());
-    upSock.write(rebuilt);
-    if (rest.length) upSock.write(rest);
-    upSock.pipe(client);
-    client.pipe(upSock);
-  }, (e) => { log(`upstream HTTP error: ${e.message}`); client.destroy(); });
-}
-
-async function plainHttpViaSocks(
-  client: net.Socket,
-  up: UpstreamProxy,
-  head: string,
-  rest: Buffer,
+  buf: Buffer, // what the browser sent so far
   log: (m: string) => void,
   dial: DialUpstream,
 ): Promise<void> {
+  let wake = () => {};
+  client.on("data", (chunk: Buffer) => {
+    buf = Buffer.concat([buf, chunk]);
+    if (buf.length > MAX_HEAD) client.pause();
+    wake();
+  });
+  // Stays pending when the browser closes: nothing is left to do then.
+  const more = () => new Promise<void>((resolve) => { wake = resolve; client.resume(); });
+  const take = (length: number) => {
+    const part = buf.subarray(0, length);
+    buf = buf.subarray(part.length);
+    return part;
+  };
+  const takeThrough = async (mark: string) => {
+    let end: number;
+    while ((end = buf.indexOf(mark)) === -1) {
+      if (buf.length > MAX_HEAD) throw new Error("oversized HTTP request head");
+      await more();
+    }
+    return take(end + mark.length).toString("latin1");
+  };
+
   let upSock: net.Socket | undefined;
+  let site: string | undefined;
+  const connect = async (destination: { host: string; port: number } | undefined) => {
+    // From here on nothing of the previous site reaches the browser, and nothing reaches that site.
+    const previous = upSock;
+    upSock = undefined;
+    previous?.unpipe(client);
+    previous?.destroy();
+    const socket = destination ? await openSocksTunnel(client, up, destination, dial) : await dial(client);
+    upSock = socket;
+    socket.on("error", (error) => log(`upstream HTTP error: ${error.message}`));
+    socket.on("close", () => { if (upSock === socket) client.end(() => client.destroy()); });
+    socket.pipe(client);
+  };
+  const send = async (data: Buffer | string) => {
+    const socket = upSock!;
+    if (!socket.write(data as string, "latin1")) await new Promise<void>((resolve) => socket.once("drain", resolve));
+  };
+  const sendBody = async (length: number) => {
+    while (length > 0) {
+      if (!buf.length) await more();
+      const part = take(length);
+      length -= part.length;
+      await send(part);
+    }
+  };
+
   try {
-    const lines = head.split("\r\n");
-    const match = (lines[0] ?? "").match(/^(\S+)\s+(\S+)\s+(HTTP\/\d(?:\.\d)?)$/i);
-    if (!match) throw new Error("invalid HTTP proxy request line");
-    const [, method, requestTarget, version] = match;
-    const hostHeader = lines.slice(1).find((line) => /^host\s*:/i.test(line))?.replace(/^host\s*:\s*/i, "") ?? "";
-    let destination: { host: string; port: number };
-    let originTarget = requestTarget!;
-    if (/^http:\/\//i.test(requestTarget!)) {
-      const url = new URL(requestTarget!);
-      destination = { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80) };
-      originTarget = `${url.pathname || "/"}${url.search}`;
-    } else {
-      destination = parseAuthority(hostHeader, 80);
+    for (;;) {
+      let [line, ...headers] = (await takeThrough("\r\n\r\n")).slice(0, -4).split("\r\n") as [string, ...string[]];
+      headers = headers.filter((header) => !/^proxy-authorization\s*:/i.test(header));
+      let destination: { host: string; port: number } | undefined;
+      if (up.type === "socks5") {
+        ({ destination, line } = originForm(line));
+        headers = headers.map((header) => header.replace(/^proxy-(?=connection\s*:)/i, ""));
+      } else if (auth) headers.push(`Proxy-Authorization: ${auth}`);
+      const wanted = destination ? `${destination.host}:${destination.port}` : "";
+      if (!upSock || wanted !== site) await connect(destination);
+      site = wanted;
+      // The browser asks again elsewhere, so this request must not go out too.
+      if (client.destroyed || client.writableEnded) return void upSock?.destroy();
+      await send([line, ...headers, "", ""].join("\r\n"));
+
+      const value = (name: string) => headers.find((header) => header.toLowerCase().startsWith(`${name}:`))?.slice(name.length + 1).trim();
+      const coding = value("transfer-encoding");
+      if (coding && /\bchunked$/i.test(coding)) {
+        for (let size = 1; size > 0;) {
+          const start = await takeThrough("\r\n");
+          size = parseInt(start, 16);
+          await send(start);
+          if (size > 0) await sendBody(size + 2);
+        }
+        for (let trailer = ""; trailer !== "\r\n";) await send(trailer = await takeThrough("\r\n"));
+      } else {
+        // An upgraded connection has no end: this request is its last.
+        await sendBody(coding || value("upgrade") ? Infinity : Number(value("content-length") ?? 0));
+      }
     }
-    const headers = lines
-      .slice(1)
-      .filter((line) => line !== "" && !/^(proxy-authorization|connection|proxy-connection)\s*:/i.test(line));
-    const rebuilt = [
-      `${method} ${originTarget} ${version}`,
-      ...headers,
-      "Connection: close",
-      "",
-      "",
-    ].join("\r\n");
-    client.once("close", () => upSock?.destroy());
-    client.on("error", () => upSock?.destroy());
-    upSock = await openSocks5Tunnel(
-      socksSpec(up),
-      destination.host,
-      destination.port,
-      10_000,
-      (socket) => { upSock = socket; },
-      () => dial(client, 10_000),
-    );
-    if (client.destroyed) {
-      upSock.destroy();
-      return;
-    }
-    upSock.on("error", (error) => {
-      log(`SOCKS5 HTTP tunnel error: ${error.message}`);
-      client.destroy();
-    });
-    upSock.on("close", () => client.destroy());
-    upSock.write(rebuilt);
-    if (rest.length) upSock.write(rest);
-    upSock.pipe(client);
-    client.pipe(upSock);
   } catch (error) {
-    log(`SOCKS5 HTTP request failed: ${error instanceof Error ? error.message : error}`);
+    log(`${up.type === "socks5" ? "SOCKS5 HTTP request failed" : "upstream HTTP error"}: ${error instanceof Error ? error.message : error}`);
     upSock?.destroy();
-    client.destroy();
+    refuse(client);
   }
 }
