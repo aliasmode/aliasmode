@@ -12,7 +12,7 @@
 
 import type { Profile, ProfileEngine, ProxySpec } from "./types.ts";
 import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaOs, normalizeChromiumRuntime, syncFirefoxTimezone } from "./firefox-config.ts";
-import { chromiumDeviceScale, defaultChromiumRuntime, hostDisplayScale, hostDisplaySize } from "./aliasmode-chromium.ts";
+import { defaultChromiumRuntime, hostDisplayScale, hostDisplaySize, pixelRatioOf } from "./aliasmode-chromium.ts";
 import { deterministicSeed, FONT_PACK_RELEASE, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
 import { hostGpu } from "./host-gpu.ts";
 import { normalizeProxySpec } from "./proxy.ts";
@@ -86,41 +86,73 @@ function randomId(): string {
   return Array.from(bytes, (b) => (b % 36).toString(36)).join(""); // 8 base36 chars, AdsPower-ish
 }
 
+const displaysOf = (os: string) => DISPLAYS[os as keyof typeof DISPLAYS] ?? DISPLAYS.windows;
+
 /**
- * This computer's display as a new profile's pages would measure it, or null when unknown.
- * Chromium 155 on Windows reports the stored screen divided by the display scale, as Chrome
- * does there; every other engine reports the stored screen.
+ * A display that people of this system use at `scale`, in its own pixels, not smaller than `floor`. On a
+ * smaller screen a maximized window would have to shrink to fit it. When none is as large: `floor` itself
+ * for a profile of this computer's `own` system, else one of the highest, for no Windows computer has the
+ * screen of a MacBook. A more usual display comes more often, by the square root of its share, so the
+ * profiles of one computer still differ.
  */
-export function hostScreenFloor(
-  engine: ProfileEngine,
-  chromiumRuntime: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): { width: number; height: number } | null {
-  const display = hostDisplaySize(env);
-  if (!display) return null;
-  const hostScale = hostDisplayScale(env);
-  const scale = hostScale / (engine === "chromium" ? chromiumDeviceScale(platform, chromiumRuntime, hostScale) : 1);
-  return { width: Math.round(display.width / scale), height: Math.round(display.height / scale) };
+export function defaultScreen(os: string, scale: number, floor: Size | null, own: boolean, random = Math.random): Size {
+  const byScale = displaysOf(os);
+  const nearest = Object.keys(byScale).map(Number).reduce((best, it) => Math.abs(it - scale) < Math.abs(best - scale) ? it : best);
+  const all = byScale[nearest]!.map(([width, height, share]) => ({ size: { width, height }, weight: Math.sqrt(share) }));
+  const fits = all.filter(({ size }) => !floor || (size.width >= floor.width && size.height >= floor.height));
+  if (!fits.length && own) return floor!;
+  const highest = Math.max(...all.map(({ size }) => size.height));
+  const usual = fits.length ? fits : all.filter(({ size }) => size.height === highest);
+  let left = random() * usual.reduce((sum, { weight }) => sum + weight, 0);
+  return (usual.find(({ weight }) => (left -= weight) < 0) ?? usual[0]!).size;
 }
 
 /**
- * A screen for a new profile: a display that people of its system use at this computer's display scale,
- * not smaller than `floor` (this computer's display), or `floor` itself when none is as large. On a
- * smaller screen a maximized window would have to shrink to fit it. A more usual display comes more
- * often, by the square root of its share, so the profiles of one computer still differ.
- * `inPixels`: the profile stores the display's own pixels; otherwise what a page measures.
+ * The screen that a new profile stores. A real Firefox reports the display it runs on, so a Firefox profile
+ * of this computer's own system does too; every other profile gets a usual display of its system.
+ * AliasMode Chromium on Windows stores the display's own pixels, and its first open there keeps the scale;
+ * every other profile stores what its pages measure.
  */
-export function defaultScreen(os: string, floor: Size | null, scale = 1, inPixels = true, random = Math.random): Size {
-  const byScale = DISPLAYS[os as keyof typeof DISPLAYS] ?? DISPLAYS.windows;
-  const nearest = Object.keys(byScale).map(Number).reduce((best, it) => Math.abs(it - scale) < Math.abs(best - scale) ? it : best);
-  const fits = byScale[nearest]!
-    .map(([width, height, share]) => ({ width: inPixels ? width : Math.round(width / nearest), height: inPixels ? height : Math.round(height / nearest), weight: Math.sqrt(share) }))
-    .filter(({ width, height }) => !floor || (width >= floor.width && height >= floor.height));
-  if (!fits.length) return floor!;
-  let left = random() * fits.reduce((sum, { weight }) => sum + weight, 0);
-  const { width, height } = fits.find(({ weight }) => (left -= weight) < 0) ?? fits[0]!;
-  return { width, height };
+export function newProfileScreen(
+  os: string,
+  engine: ProfileEngine,
+  chromiumRuntime: string | undefined,
+  host: string = hostPlatformOs(),
+  display = hostDisplaySize(),
+  hostScale = hostDisplayScale(),
+  random = Math.random,
+): Size {
+  const own = os === host;
+  // This many pixels of the display make one pixel of a page.
+  const drawn = host === "windows" ? pixelRatioOf(os, hostScale, display?.height ?? 0) : hostScale;
+  // On a Mac or Linux computer the engine gives a Chromium profile of another system a pixel ratio of its own.
+  const scale = chromiumRuntime && !own && host !== "windows" ? 1 : drawn;
+  const floor = display && { width: display.width / drawn * scale, height: display.height / drawn * scale };
+  const { width, height } = own && engine === "firefox" && floor ? floor : defaultScreen(os, scale, floor, own, random);
+  const stored = (pixels: number) => Math.round(chromiumRuntime && host === "windows" ? pixels : pixels / scale);
+  return { width: stored(width), height: stored(height) };
+}
+
+/**
+ * The scale that a stored screen keeps from its first open on a Windows computer, whose display has this
+ * scale and number of lines. People use 1366x768 at 100% only. A size that is not listed is this computer's
+ * own display or, when smaller, one that another tool exported, and pages measured that at 100%.
+ */
+export function usualScale(os: string, { width, height }: Size, scale: number, lines: number): number {
+  const used = Object.entries(displaysOf(os)).filter(([, sizes]) => sizes.some(([w, h]) => w === width && h === height)).map(([it]) => Number(it));
+  return used.length ? Math.min(scale, Math.max(...used)) : height < lines ? 1 : scale;
+}
+
+/**
+ * A screen as pages measured it, as another tool exports it and a CloakBrowser profile stores it: 1536x864
+ * is a 1920x1080 display at 125%. AliasMode Chromium stores that display, so its pages measure 1536x864 again.
+ */
+function displayBehind(os: string, screenWidth: number, screenHeight: number): Pick<Profile, "screenWidth" | "screenHeight" | "displayScale"> {
+  const all = Object.entries(displaysOf(os)).flatMap(([scale, sizes]) => sizes.map(([width, height, share]) => ({ scale: Number(scale), width, height, share })));
+  const behind = all.filter(({ scale, width, height }) => Math.abs(screenWidth * scale - width) < scale && Math.abs(screenHeight * scale - height) < scale)
+    .sort((a, b) => b.share - a.share)[0];
+  if (!behind || all.some(({ width, height }) => width === screenWidth && height === screenHeight)) return { screenWidth, screenHeight };
+  return { screenWidth: behind.width, screenHeight: behind.height, displayScale: behind.scale };
 }
 
 /**
@@ -187,12 +219,8 @@ export function buildNewProfile(
     ? normalizeChromiumRuntime(input.chromiumRuntime, engine)
     : engine === "chromium" ? defaultChromiumRuntime() : undefined;
   const screen = (input.screen || "").trim();
-  // A real Firefox reports the display it runs on, and its window then fits that display.
-  const display = hostScreenFloor(engine, chromiumRuntime);
   const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
-  const scale = hostDisplayScale();
-  const selected = screen ? parseStrictResolution(screen) : engine === "firefox" && display ? display
-    : defaultScreen(platformOs, display, scale, engine === "chromium" && chromiumDeviceScale(process.platform, chromiumRuntime, scale) === scale);
+  const selected = screen ? parseStrictResolution(screen) : newProfileScreen(platformOs, engine, chromiumRuntime);
   const firefox = engine === "firefox"
     ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor, hostGpu()?.name)
     : undefined;
@@ -292,10 +320,10 @@ export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVe
   const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine());
   if (engine === "chromium") {
     const chromiumRuntime = defaultChromiumRuntime();
-    const identity = chromiumRuntime
-      ? chromiumIdentityHere(parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs(), gpuVendor)
-      : undefined;
-    return { ...profile, engine, ...(chromiumRuntime ? { chromiumRuntime } : {}), ...(identity ? { identity } : {}) };
+    if (!chromiumRuntime) return { ...profile, engine };
+    const platformOs = parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua) ?? hostPlatformOs();
+    const identity = chromiumIdentityHere(platformOs, gpuVendor);
+    return { ...profile, ...displayBehind(platformOs, profile.screenWidth, profile.screenHeight), engine, chromiumRuntime, ...(identity ? { identity } : {}) };
   }
   const platformOs = parsePlatformOs(profile.platformOs) ?? hostPlatformOs();
   const firefox = createFirefoxProfileConfig(profile.screenWidth, profile.screenHeight, platformOs, profile.fingerprintSeed, gpuVendor, hostGpu()?.name);

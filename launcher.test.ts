@@ -5676,15 +5676,15 @@ test("on Linux and macOS an AliasMode Chromium starts with its profile's zone as
   expect(browserTimezone(undefined, "linux", () => true)).toBeUndefined();
 });
 
-test("a Chromium 155 profile keeps the display scale of its first open on every Windows computer", async () => {
+test("a Chromium 155 profile keeps the display scale of its first open on every computer", async () => {
   const store = new ProfileStore(":memory:");
-  const profile = buildNewProfile({ chromiumRuntime: "aliasmode", screen: "1920x1080" }, () => false);
+  const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows", screen: "1920x1080" }, () => false);
   store.upsertProfile(profile);
-  const open = async (hostScale: number) => {
+  const open = async (hostScale: number, hostPlatform: NodeJS.Platform = "win32") => {
     const spawnedArgs: string[][] = [];
     const launcher = newLauncher(store, fleet(), spawnedArgs, undefined, undefined, {
-      hostPlatform: "win32",
-      hostArch: "x64",
+      hostPlatform,
+      hostArch: hostPlatform === "darwin" ? "arm64" : "x64",
       hostScale,
       chromiumRuntimeRoot: "/fake/runtimes",
       ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
@@ -5693,19 +5693,45 @@ test("a Chromium 155 profile keeps the display scale of its first open on every 
     });
     await launcher.start(profile.id);
     await launcher.stop(profile.id);
-    return spawnedArgs[0]!.filter((arg) => /^--(force-device-scale-factor|fingerprint-screen-(width|height))=/.test(arg));
+    return spawnedArgs[0]!.filter((arg) => /^--(force-device-scale-factor|fingerprint-(pixel-ratio|screen-(width|height)))=/.test(arg));
   };
-  const firstOpen = ["--fingerprint-screen-width=1536", "--fingerprint-screen-height=864", "--force-device-scale-factor=1.25"];
+  const screen = ["--fingerprint-screen-width=1536", "--fingerprint-screen-height=864"];
+  const firstOpen = [...screen, "--force-device-scale-factor=1.25"];
   expect(await open(1.25)).toEqual(firstOpen);
   expect(store.getProfile(profile.id)!.displayScale).toBe(1.25);
   // A computer at 100% or 150% shows the pages the same screen.
   expect(await open(1)).toEqual(firstOpen);
   expect(await open(1.5)).toEqual(firstOpen);
+  // A Mac and a Linux computer draw the window at their own scale; the engine shows pages the profile's.
+  expect(await open(2, "darwin")).toEqual([...screen, "--fingerprint-pixel-ratio=1.25"]);
+  expect(await open(1, "linux")).toEqual([...screen, "--fingerprint-pixel-ratio=1.25"]);
+  // A profile of the computer's own system has the ratio of its display.
+  store.upsertProfile({ ...store.getProfile(profile.id)!, platformOs: "linux" });
+  expect(await open(1, "linux")).toEqual(screen);
   // An edit that omits the scale keeps it.
   const { displayScale: _scale, ...edited } = store.getProfile(profile.id)!;
   store.upsertProfile({ ...edited, name: "renamed" });
   expect(store.getProfile(profile.id)!.displayScale).toBe(1.25);
   store.close();
+});
+
+test("a macOS profile on Windows is drawn at 1 or 2: no Mac has 125% or 150%", () => {
+  const launcher = new Launcher({
+    store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64", hostScale: 1.5, hostAvail: { width: 1280, height: 680 },
+  });
+  const read = (screen: string, displayScale: number | undefined, platformOs = "macos") => {
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", platformOs, screen }, () => false), displayScale };
+    const args = launcher.buildArgs(profile, 9444, "C:\\data\\profile", []);
+    const value = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.split("=")[1];
+    const [width, height] = value("window-size")!.split(",").map(Number);
+    // The window stays inside this display, which has 1920x1020 usable pixels.
+    const scale = Number(value("force-device-scale-factor"));
+    expect(width! * scale <= 1920 && height! * scale <= 1020).toBe(true);
+    return `${value("fingerprint-screen-width")}x${value("fingerprint-screen-height")}@${scale}`;
+  };
+  expect([read("1920x1080", 1.25), read("2560x1440", 1.5), read("1920x1080", undefined)]).toEqual(["1920x1080@1", "2560x1440@1", "1920x1080@1"]);
+  expect([read("3840x2160", 1.5), read("5120x2880", 1.75), read("3840x2160", 2.5)]).toEqual(["1920x1080@2", "2560x1440@2", "1920x1080@2"]);
+  expect(read("1920x1080", 1.25, "windows")).toBe("1536x864@1.25");
 });
 
 test("a scaled screen is as large as in Chrome for profiles made from Chromium 160 on", () => {
@@ -5816,8 +5842,8 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
   expect((await launch("win32", "aliasmode", "1920x1080", 1.25, { capture })).areas)
     .toEqual([{ left: 0, top: 0, width: 1536, height: 816 }]);
   // The window never exceeds a screen that the scale made smaller than the window floors.
-  expect((await launch("win32", "aliasmode", "1366x768", 1.75)).args).toEqual([
-    size(781, 439), "--fingerprint-screen-width=781", "--fingerprint-screen-height=439", "--force-device-scale-factor=1.75",
+  expect((await launch("win32", "aliasmode", "1280x720", 1.5)).args).toEqual([
+    size(854, 480), "--fingerprint-screen-width=854", "--fingerprint-screen-height=480", "--force-device-scale-factor=1.5",
   ]);
   // The Mac build and CloakBrowser keep the stored screen and no forced scale.
   expect((await launch("darwin", "aliasmode", "1920x1080", 1.25)).args).toEqual([

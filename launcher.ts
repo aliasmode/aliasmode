@@ -37,6 +37,7 @@ import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type Pr
 import { proxyId } from "./proxy-pool.ts";
 import { canonicalTimezone, localeAfterProxyExit } from "./profile-locale.ts";
 import type { AutofillBridge } from "./autofill-bridge.ts";
+import { usualScale } from "./create.ts";
 import { AUTOFILL_EXTENSION_REVISION, autofillExtensionDir } from "./autofill-extension.ts";
 import { extensionNeedsDeveloperMode, isFirefoxAddonId } from "./extensions.ts";
 import { allocatePort, closedLoopbackPorts } from "./ports.ts";
@@ -72,18 +73,18 @@ import { HEADLESS_DRAWING_ENV, headlessDrawingArgs, type EngineKind } from "./so
 import { WINDOWS_AUTOFILL_CHECKS } from "./chromium-features.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
-  ALIASMODE_CHROMIUM_HOST_SCALE,
   ALIASMODE_CHROMIUM_WEBRTC_IP,
   ALIASMODE_CHROMIUM_KEEP_ALIVE,
   ALIASMODE_CHROMIUM_WINDOW_LABEL,
   chromiumComponentsDir,
-  chromiumDeviceScale,
   chromiumNoise,
   cloakBrowserExecutableSha256,
   ensureAliasmodeChromium,
   ensureCloakBrowser,
   hostDisplayAvail,
   hostDisplayScale,
+  hostDisplaySize,
+  pixelRatioOf,
   pruneBrowserRuntimes,
   shareChromiumComponents,
   supportsChromium155Host,
@@ -616,6 +617,8 @@ export interface LauncherOptions {
   hostTimezone?: string;
   /** Scale of the host's primary display, such as 1.25 at 125%. Defaults to hostDisplayScale(). */
   hostScale?: number;
+  /** Height of the host's primary display in its own pixels. Defaults to hostDisplaySize(). */
+  hostLines?: number;
   /** Available area of the host's primary display as Firefox pages measure it. Defaults to hostDisplayAvail(). */
   hostAvail?: { width: number; height: number };
   /** Keep a Chromium 155 window no larger than the profile's screen. Injectable for tests. */
@@ -982,6 +985,7 @@ export class Launcher {
   private hostArch: string;
   private hostTimezone: string;
   private hostScale: number;
+  private hostLines: number;
   private hostAvail: { width: number; height: number } | null;
   private watchWindowFitFn?: typeof watchWindowFit;
   private windowFits = new Map<string, { stop(): void }>();
@@ -1106,6 +1110,7 @@ export class Launcher {
     this.hostArch = opts.hostArch ?? process.arch;
     this.hostTimezone = opts.hostTimezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.hostScale = opts.hostScale ?? hostDisplayScale();
+    this.hostLines = opts.hostLines ?? hostDisplaySize()?.height ?? 0;
     this.hostAvail = opts.hostAvail ?? hostDisplayAvail();
     this.watchWindowFitFn = opts.watchWindowFit ?? (this.unsafeDisableIdentityGates ? undefined : watchWindowFit);
     this.killPidFn = opts.killPid ?? killByPid;
@@ -1403,7 +1408,7 @@ export class Launcher {
       ...(profile.locale ? { locale: profile.locale } : {}),
       screen: [profile.screenWidth, profile.screenHeight],
       // Only when not 1, so the digest of every other launch does not change.
-      ...(this.deviceScale(profile) !== 1 ? { deviceScale: this.deviceScale(profile) } : {}),
+      ...((this.pixelRatio(profile) ?? 1) !== 1 ? { deviceScale: this.pixelRatio(profile) } : {}),
       fingerprintSeed: profile.fingerprintSeed,
       // Only when present, so the digest of a profile without stored hardware does not change.
       ...(profile.hardware ? { hardware: profile.hardware } : {}),
@@ -1543,13 +1548,12 @@ export class Launcher {
     const { chromeArgs } = splitLaunchUrls(launchArgs);
     const forwardedArgs = validateForwardedLaunchArgs(chromeArgs);
     // Each profile opens in its own window size and place (launchWindow); the screen its pages read
-    // comes from --fingerprint-screen-*. Chromium 155 on a scaled Windows display measures both in
-    // CSS pixels; see pageScreen.
+    // comes from --fingerprint-screen-*. Both are in the pixels that pages measure; see pageScreen.
     const screen = this.pageScreen(profile);
     const timezone = canonicalTimezone(profile.timezone);
     const fingerprintProfile = timezone !== screen.timezone ? { ...screen, timezone } : screen;
     const system = profile.platformOs || platformFromUA(profile.ua) || hostPersonaOs(this.hostPlatform);
-    const window = launchWindow(screen, system, this.displayAvail(profile));
+    const window = launchWindow(screen, system, this.displayAvail(this.pixelRatio(profile) ?? 1));
     const args = [
       `--remote-debugging-port=${port}`,
       `--remote-debugging-address=127.0.0.1`,
@@ -1601,9 +1605,11 @@ export class Launcher {
     // no WebGPU adapter, no WebGL timer, no context for a page that refuses slow drawing.
     if (this.hostPlatform === "win32" && profile.chromiumRuntime && !softwareHost) args.push("--ignore-gpu-blocklist");
     // Chromium 155 draws pages at this scale. Without it, Windows stretches pages drawn at 100%
-    // on a 125% or 150% display and they look blurry. A build without the host-scale patch
-    // still draws at the profile's 100%, so it gets 1.
-    if (this.hostPlatform === "win32" && profile.chromiumRuntime) args.push(`--force-device-scale-factor=${this.deviceScale(profile)}`);
+    // on a 125% or 150% display and they look blurry. Elsewhere the window has the computer's own scale, and
+    // a profile of another system keeps the pixel ratio of its Windows computer.
+    const ratio = this.pixelRatio(profile);
+    if (this.hostPlatform === "win32" && ratio) args.push(`--force-device-scale-factor=${ratio}`);
+    else if (ratio && system !== hostPersonaOs(this.hostPlatform)) args.push(`--fingerprint-pixel-ratio=${ratio}`);
     // The engine shows the label in the native window title and leaves page titles alone.
     if (this.nativeWindowLabel(profile)) {
       const displayNo = profileDisplayNo(profile.customNo, this.store.getSerial(profile.id));
@@ -1630,7 +1636,10 @@ export class Launcher {
     // Headful matches AdsPower (real windows) and avoids the headless signal.
     if (headless) args.push("--headless=new");
     // Without it a headless display has 800x600, and pop-ups and fullscreen pages get no larger.
-    if (headless && profile.chromiumRuntime) args.push(`--screen-info={${profile.screenWidth}x${profile.screenHeight}}`);
+    if (headless && profile.chromiumRuntime) {
+      const { screenWidth, screenHeight } = this.hostPlatform === "win32" ? profile : screen;
+      args.push(`--screen-info={${screenWidth}x${screenHeight}}`);
+    }
     // The same drawing with and without a window: strong checkers know SwiftShader's pictures.
     if (headless && profile.chromiumRuntime) args.push(...headlessDrawingArgs(hostPersonaOs(this.hostPlatform)));
     if (restoreLastSession) args.push("--restore-last-session");
@@ -1747,19 +1756,22 @@ export class Launcher {
   }
 
   /**
-   * Chromium 155 on Windows draws pages at the display scale pinned at the profile's first open,
-   * which was that computer's; every other launch at 1.
+   * The pixel ratio that pages of an AliasMode Chromium profile read on every computer: the display scale
+   * of its first open on Windows, or 1 or 2 for a Mac. Undefined before that open on a Mac or Linux
+   * computer, where the engine picks one.
    */
-  private deviceScale(profile: Profile): number {
-    return chromiumDeviceScale(this.hostPlatform, profile.chromiumRuntime, profile.displayScale ?? this.hostScale);
+  private pixelRatio(profile: Profile): number | undefined {
+    const scale = profile.displayScale ?? (this.hostPlatform === "win32" ? this.hostScale : undefined);
+    if (!profile.chromiumRuntime || !scale) return undefined;
+    return pixelRatioOf(profile.platformOs || platformFromUA(profile.ua) || "", scale, profile.screenHeight);
   }
 
   /**
-   * The profile with its screen in CSS pixels. At a display scale of 1.25, Chrome reports a
-   * 1920x1080 screen as 1536x864, and the window and window-fit use the same size.
+   * The profile with its screen in the pixels that pages measure. At a pixel ratio of 1.25, Chrome reports
+   * a 1920x1080 screen as 1536x864, and the window and window-fit use the same size.
    */
   private pageScreen(profile: Profile): Profile {
-    const scale = this.deviceScale(profile);
+    const scale = this.pixelRatio(profile) ?? 1;
     if (scale === 1) return profile;
     // Chrome rounds a scaled screen up, in 32-bit floats: 1920x1080 at 1.75 is 1098x618. A profile made
     // before Chromium 160 keeps the size it always showed.
@@ -1769,10 +1781,10 @@ export class Launcher {
     return { ...profile, screenWidth: css(profile.screenWidth), screenHeight: css(profile.screenHeight) };
   }
 
-  /** The display's available area in the CSS pixels of a Chromium launch; hostAvail has the display's own. */
-  private displayAvail(profile: Profile): { width: number; height: number } | null {
+  /** The display's available area in the pixels of pages that Windows draws at `ratio`; hostAvail has the computer's scale. */
+  private displayAvail(ratio: number): { width: number; height: number } | null {
     if (!this.hostAvail || this.hostPlatform !== "win32") return this.hostAvail;
-    const scale = this.hostScale / this.deviceScale(profile);
+    const scale = this.hostScale / ratio;
     return { width: Math.floor(this.hostAvail.width * scale), height: Math.floor(this.hostAvail.height * scale) };
   }
 
@@ -1793,7 +1805,7 @@ export class Launcher {
     this.windowFits.get(profileId)?.stop();
     const claimed = this.pageScreen(profile);
     const fit = this.watchWindowFitFn!(ws, claimedScreenArea(claimed, sample), {
-      scale: this.deviceScale(profile),
+      scale: this.hostPlatform === "win32" ? this.pixelRatio(profile) : 1,
       screen: { width: claimed.screenWidth, height: claimed.screenHeight },
       log: (msg) => this.log(`${profileId}: ${msg}`),
       onClose: () => { if (this.windowFits.get(profileId) === fit) this.windowFits.delete(profileId); },
@@ -2048,8 +2060,9 @@ export class Launcher {
     }
     // Pages measure the screen divided by the scale they draw at. With this computer's scale on every
     // open, one profile would show a different screen on each computer.
-    if (profile.displayScale === undefined && this.hostPlatform === "win32" && profile.chromiumRuntime && ALIASMODE_CHROMIUM_HOST_SCALE) {
-      this.store.setDisplayScale(profileId, this.hostScale);
+    if (profile.displayScale === undefined && this.hostPlatform === "win32" && profile.chromiumRuntime) {
+      const size = { width: profile.screenWidth, height: profile.screenHeight };
+      this.store.setDisplayScale(profileId, usualScale(profile.platformOs || platformFromUA(profile.ua) || "", size, this.hostScale, this.hostLines));
       profile = this.store.getProfile(profileId)!;
     }
     let profileSnapshot = JSON.stringify(profile);
@@ -2889,10 +2902,13 @@ export class Launcher {
     if (!nativeSessionLoaded) rmSync(join(userDataDir, "serviceworker.txt"), { force: true });
     this.syncFirefoxAddons(profile, userDataDir);
     const intelMac = this.hostPlatform === "darwin" && this.hostArch === "x64";
-    // On a display smaller than the profile's screen the window opens inside the display (firefoxLaunchConfig).
-    const hostAvail = this.hostAvail && (profile.screenWidth > this.hostAvail.width || profile.screenHeight > this.hostAvail.height)
-      ? this.hostAvail
+    // Firefox draws at the display's scale. No Mac has 125% or 150%, so a macOS profile on Windows gets 1 or 2.
+    const macRatio = this.hostPlatform === "win32" && firefoxPersonaOs(profile) === "macos"
+      ? pixelRatioOf("macos", this.hostScale, this.hostLines)
       : undefined;
+    // On a display smaller than the profile's screen the window opens inside the display (firefoxLaunchConfig).
+    const display = this.displayAvail(macRatio ?? this.hostScale);
+    const hostAvail = display && (profile.screenWidth > display.width || profile.screenHeight > display.height) ? display : undefined;
     let reserved = false;
     try {
       if (needsProxyRelay(profile)) {
@@ -2930,6 +2946,7 @@ export class Launcher {
           ...firefoxStartupPrefs(profile, this.hostPlatform, this.hostArch),
           ...(fontsDir ? firefoxFontPackPrefs(fontsDir, this.hostPlatform) : {}),
           ...(softwareHost && this.hostPlatform === "win32" ? firefoxTextBucketPrefs(textBucket(profile.fingerprintSeed, "windows")) : {}),
+          ...(macRatio ? { "layout.css.devPixelsPerPx": String(macRatio) } : {}),
           // Firefox outlives its last window on macOS anyway; elsewhere the engine keeps running for this pref.
           ...(opts.keepAliveWithoutWindows && this.hostPlatform !== "darwin" ? { "aliasmode.keepAliveWithoutWindows": true } : {}),
         },
