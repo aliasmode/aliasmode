@@ -875,16 +875,11 @@ export function readSnapshotChildBounded(
 
 /**
  * Rebuildable caches safe to remove automatically after a browser has fully
- * stopped. The whole Service Worker tree goes: CacheStorage has no Chromium
- * size cap and X.com's SW asset cache reached ~75 MB per profile (166 GB across
- * 2267 Cloud profiles on one operator machine). Registrations, ScriptCache and
- * CacheStorage are removed together so the SW database never points at cache
- * names that no longer exist. Sites re-register on the next page load; cookies,
- * Local Storage and IndexedDB carry the login and are untouched.
+ * stopped. Service workers stay, as in a normal browser; see trimSiteCaches for
+ * their caches.
  */
 const POST_STOP_CACHE_DIRS = [
   "Default/GPUCache",
-  "Default/Service Worker",
   "Default/DawnCache",
   "Default/DawnGraphiteCache",
   "Default/DawnWebGPUCache",
@@ -902,7 +897,7 @@ const POST_STOP_CACHE_DIRS = [
  * out and defeat the persistent-session design the whole migration relies on.
  */
 // Site caches stay across closes up to SITE_CACHE_CAP_BYTES per profile; over it, they go after
-// the stop, the compiled-script cache first.
+// the stop: the Cache Storage of single sites first, then the compiled-script cache.
 
 /** Bytes of the files under a directory; 0 when it is missing. */
 async function directoryBytes(dir: string): Promise<number> {
@@ -920,7 +915,9 @@ async function directoryBytes(dir: string): Promise<number> {
   return total;
 }
 const SITE_CACHE_DIRS = ["Default/Code Cache", "Default/Cache"];
-const CACHE_DIRS = [...SITE_CACHE_DIRS, ...POST_STOP_CACHE_DIRS];
+// One folder for each site's Cache Storage. Chromium sets no limit on it: one site kept about 75 MB.
+const SITE_STORAGE_CACHE_DIR = "Default/Service Worker/CacheStorage";
+const CACHE_DIRS = [...SITE_CACHE_DIRS, "Default/Service Worker", ...POST_STOP_CACHE_DIRS];
 const FIREFOX_CACHE_DIRS = ["cache2", "startupCache", "shader-cache"];
 const FIREFOX_SITE_CACHE_DIRS = ["cache2"];
 /** Firefox rebuilds its own startupCache (browser code, never site data) at every start without it. */
@@ -4587,19 +4584,25 @@ export class Launcher {
     return { cleared };
   }
 
-  /** Delete site cache directories, in order, until the rest fit SITE_CACHE_CAP_BYTES. */
+  /**
+   * Delete site cache directories until the rest fit SITE_CACHE_CAP_BYTES: first the Cache Storage of
+   * single sites, the largest first, so that a small site keeps its own; then `dirs`, in order.
+   */
   private async trimSiteCaches(profileId: string, dirs: readonly string[]): Promise<boolean> {
     if (!this.store.getProfile(profileId) || this.store.getLaunch(profileId)) return false;
     const base = this.containedUserDataDir(profileId, "site cache trim");
     if (!base) return false;
-    const sizes = await Promise.all(dirs.map((rel) => directoryBytes(join(base, rel))));
-    let total = sizes.reduce((sum, size) => sum + size, 0);
+    const measure = (rel: string) => directoryBytes(join(base, rel)).then((bytes) => ({ rel, bytes }));
+    const names = await readdir(join(base, SITE_STORAGE_CACHE_DIR)).catch(() => []);
+    const sites = await Promise.all(names.map((name) => measure(`${SITE_STORAGE_CACHE_DIR}/${name}`)));
+    const caches = [...sites.sort((a, b) => b.bytes - a.bytes), ...await Promise.all(dirs.map(measure))];
+    let total = caches.reduce((sum, cache) => sum + cache.bytes, 0);
     const over: string[] = [];
-    for (const [index, rel] of dirs.entries()) {
+    for (const { rel, bytes } of caches) {
       if (total <= SITE_CACHE_CAP_BYTES) break;
-      if (sizes[index]! === 0) continue;
+      if (bytes === 0) continue;
       over.push(rel);
-      total -= sizes[index]!;
+      total -= bytes;
     }
     return over.length > 0 && (await this.clearCacheDirs(profileId, over, "site cache trim")).cleared;
   }
