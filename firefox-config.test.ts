@@ -609,7 +609,7 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
   // another OS the names stay out that macOS keeps from pages, the system font and legacy STIX fonts among them.
   const macStock = [...new Set(stocked(1, "MacIntel").firefox!.config.fonts as string[])];
   const macAdded = (firefoxLaunchConfig(stocked(1, "MacIntel")).fonts as string[]).slice(macStock.length);
-  for (const font of ["PingFang MO", "Noto Sans WarangCiti", "华文宋体", "Kefa III", "कोहिनूर बांग्ला", "தமிழ் சங்கம் எம்என்", "نوٹو نستعلیق اردو"]) expect(macAdded).toContain(font);
+  for (const font of ["PingFang MO", "苹方-澳", "蘋方-澳", "Noto Sans WarangCiti", "华文宋体", "Kefa III", "Noto Sans Sunuwar", "कोहिनूर बांग्ला", "தமிழ் சங்கம் எம்என்", "نوٹو نستعلیق اردو"]) expect(macAdded).toContain(font);
   for (let seed = 1; seed <= 12; seed++) {
     expect(firefoxLaunchConfig(stocked(seed, "MacIntel")).fonts).toEqual([...macStock, ...macAdded]);
     const other = firefoxLaunchConfig(stocked(seed, "MacIntel"), undefined, "/data/runtimes/firefox-fonts/macos-2/fonts").fonts as string[];
