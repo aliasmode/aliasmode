@@ -68,7 +68,7 @@ import {
 } from "./firefox-fonts.ts";
 import { realProgramPath, renameWhenUnlocked, sha256FileCached, windowsSystemTool } from "./browser-install.ts";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, firefoxTextBucketPrefs, personaText, textBucket, writeTextBucketFontconfig, type TextBucket } from "./real-variation.ts";
-import { headlessDrawingArgs, type EngineKind } from "./software-host.ts";
+import { HEADLESS_DRAWING_ENV, headlessDrawingArgs, type EngineKind } from "./software-host.ts";
 import { WINDOWS_AUTOFILL_CHECKS } from "./chromium-features.ts";
 import {
   ALIASMODE_CHROMIUM_EXECUTABLE_SHA256,
@@ -2490,6 +2490,7 @@ export class Launcher {
               ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}),
               // Fontconfig prefers fonts by the language of the computer, here the profile's (as firefox-worker.mjs does).
               ...(this.hostPlatform === "linux" ? { FC_LANG: profile.locale || "en-US" } : {}),
+              ...(headless ? HEADLESS_DRAWING_ENV : {}),
             }
             : undefined,
         );
