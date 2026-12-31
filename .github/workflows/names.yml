@@ -1,0 +1,28 @@
+name: Font names on Windows (test only)
+on: { push: { branches: [tmp/names] } }
+permissions: { contents: read, actions: read }
+env: { V: 160.0.8195.83 }
+jobs:
+  names:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-11-arm, windows-2025]
+    name: names-${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts/osp }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          set -e; T=$(cygpath -u "$RUNNER_TEMP"); mkdir "$T/c" "$T/out"
+          curl -sSfL --retry 6 --retry-all-errors -o "$T/c.zip" "https://storage.googleapis.com/chrome-for-testing-public/$V/win64/chrome-win64.zip"
+          7z x -y -o"$(cygpath -w "$T/c")" "$(cygpath -w "$T/c.zip")" > /dev/null
+          c=$(cygpath -w "$T/c/chrome-win64/chrome.exe")
+          for f in "Webdings" "Arial"; do timeout 420 node scripts/osp/facename.mjs "$c" scripts/osp/uilet.json "$(cygpath -w "$T/out/$f.json")" "$f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "names-${{ matrix.runner }}", path: "${{ runner.temp }}/out", retention-days: 3 }
