@@ -38,11 +38,19 @@ export type EngineKind = "chromium" | "firefox";
 
 /**
  * Headless Chromium on Linux draws in software, also on a computer with a GPU, unless it is told how to draw.
- * With this it draws as its windows do: OpenGL on the display, or through EGL where there is none.
+ * With this it draws as its windows do: OpenGL on an X11 display, and through EGL in a Wayland session, where
+ * a window of Chrome is one of Wayland, and where there is no display.
  */
 export function headlessDrawingArgs(hostOs: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  return hostOs === "linux" ? [`--use-angle=${env.DISPLAY ? "gl" : "gl-egl"}`] : [];
+  const x11 = env.DISPLAY && !(env.WAYLAND_DISPLAY && env.XDG_SESSION_TYPE === "wayland");
+  return hostOs === "linux" ? [`--use-angle=${x11 ? "gl" : "gl-egl"}`] : [];
 }
+
+/**
+ * The environment for the same launches. Without a window Chromium cannot draw through the Wayland desktop
+ * that this variable names: it then draws in software, and every computer with Wayland read as one without a GPU.
+ */
+export const HEADLESS_DRAWING_ENV = { WAYLAND_DISPLAY: "" };
 
 /** The argv of a headless launch that opens `url` with a throwaway profile. */
 export function probeArgs(kind: EngineKind, executable: string, profileDir: string, url: string, hostOs: string, extraArgs: string[] = []): string[] {
@@ -95,6 +103,7 @@ export async function probeRenderer(
   const profileDir = mkdtempSync(join(tmpdir(), "aliasmode-renderer-"));
   // The engine's own environment, without a profile identity: it shows the host as it is.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^CAMOU_(CONFIG|PREFS)/i.test(key)));
+  if (kind === "chromium") Object.assign(env, HEADLESS_DRAWING_ENV);
   if (kind === "firefox") {
     writeFileSync(join(profileDir, "user.js"), Object.entries(FIREFOX_PROBE_PREFS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});\n`).join(""));
   }

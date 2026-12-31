@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { headlessDrawingArgs, isSoftwareRenderer, probeArgs, resetSoftwareRenderingForTest, softwareRendering, stopTree } from "./software-host.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { headlessDrawingArgs, isSoftwareRenderer, probeArgs, probeRenderer, resetSoftwareRenderingForTest, softwareRendering, stopTree } from "./software-host.ts";
 
 afterEach(() => resetSoftwareRenderingForTest());
 
@@ -32,9 +35,32 @@ test("the probe launch is headless and shows the host's own GPU for this compute
   expect(chromium).toContain(headlessDrawingArgs("linux")[0]!);
   expect(headlessDrawingArgs("linux", { DISPLAY: ":0" })).toEqual(["--use-angle=gl"]);
   expect(headlessDrawingArgs("linux", {})).toEqual(["--use-angle=gl-egl"]);
+  // GNOME and KDE name both displays. Chrome's windows are there on the one of the session.
+  const both = { DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0" };
+  expect(headlessDrawingArgs("linux", { ...both, XDG_SESSION_TYPE: "wayland" })).toEqual(["--use-angle=gl-egl"]);
+  expect(headlessDrawingArgs("linux", { ...both, XDG_SESSION_TYPE: "x11" })).toEqual(["--use-angle=gl"]);
   expect(probeArgs("chromium", "/x/chrome", "/tmp/p", "http://127.0.0.1:1/", "windows").join(" ")).not.toContain("--use-angle");
   expect(probeArgs("firefox", "/x/aliasmode", "/tmp/p", "http://127.0.0.1:1/", "windows"))
     .toEqual(["/x/aliasmode", "-headless", "-no-remote", "-profile", "/tmp/p", "http://127.0.0.1:1/"]);
+});
+
+test.skipIf(process.platform === "win32")("the Chromium probe knows of no Wayland desktop: it would draw in software there", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aliasmode-probe-test-"));
+  const engine = join(dir, "engine");
+  // Answers with the desktop that it is given. The last argument is the page's address.
+  writeFileSync(engine, `#!/bin/sh
+for url; do :; done
+curl -s -d "{\\"renderer\\":\\"desktop=$WAYLAND_DISPLAY\\"}" "$url"renderer
+sleep 5
+`, { mode: 0o755 });
+  const before = process.env.WAYLAND_DISPLAY;
+  process.env.WAYLAND_DISPLAY = "wayland-0";
+  try {
+    expect(await probeRenderer("chromium", engine, "linux")).toBe("desktop=");
+  } finally {
+    if (before === undefined) delete process.env.WAYLAND_DISPLAY; else process.env.WAYLAND_DISPLAY = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("only Windows Chromium probes disable the Autofill checks that cause failed logons (#351)", () => {
