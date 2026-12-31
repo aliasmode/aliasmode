@@ -410,6 +410,14 @@ async function run() {
   // Clients connected to the Playwright server. The Local API hands its URL out on every start,
   // so full network detail follows connected clients, not the server's existence.
   let playwrightClients = 0;
+  // Without a listener the driver answers a page's dialogs (alert, confirm, prompt, "leave page?") at once,
+  // so the user never gets to. A connected script keeps the driver's own behaviour, as in Chromium.
+  const leaveToUser = () => {};
+  const updateDialogs = () => {
+    context.off?.("dialog", leaveToUser);
+    if (!playwrightClients) context.on?.("dialog", leaveToUser);
+  };
+  updateDialogs();
   // An engine before the lean network build does not know the method; it keeps full detail.
   const updateNetworkDetail = () => context?._connection?.toImpl?.(context)?._browser?.session
     ?.send("Browser.setNetworkDetail", { enabled: !!(official || playwrightClients) })
@@ -426,6 +434,7 @@ async function run() {
     playwrightServer = undefined;
     playwrightEndpoint = undefined;
     playwrightClients = 0;
+    updateDialogs();
     try {
       await current?.close();
     } finally {
@@ -451,10 +460,12 @@ async function run() {
       playwrightServer = bridge;
       bridge._wsServer?._wsServer?.on("connection", (ws) => {
         playwrightClients++;
+        updateDialogs();
         void updateNetworkDetail();
         ws.once("close", () => {
           if (playwrightServer !== bridge) return;
           playwrightClients--;
+          updateDialogs();
           void updateNetworkDetail();
         });
       });
