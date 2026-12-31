@@ -543,10 +543,10 @@ const WINDOWS_11_FONTS = [
 /**
  * Families of a stock macOS that the engine's stock list lacks (read in stock Firefox on both kinds of Mac): some
  * newer ones, and the names that Apple's fonts for India and Urdu have in their own scripts. The macOS font pack
- * holds all but Kefa III, as macOS 26 calls Kefa.
+ * holds all but Kefa III, as macOS 26 calls Kefa, and Noto Sans Sunuwar, which came with macOS 27.
  */
 const MACOS_FONTS = [
-  "PingFang MO", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体", "Kefa III",
+  "PingFang MO", "苹方-澳", "蘋方-澳", "Noto Sans Sunuwar", "Noto Sans MeeteiMayek", "Noto Sans NewTaiLue", "Noto Sans OldPersian", "Noto Sans PauCinHau", "Noto Sans WarangCiti", "华文宋体", "Kefa III",
   "نوٹو نستعلیق اردو", "ڈیمسکس", "گیزا پرو", "आईटीएफ़ देवनागरी", "आईटीएफ़ देवनागरी मराठी", "आयटीएफ देवनागरी", "आयटीएफ देवनागरी मराठी", "इनाईमाथी",
   "उड़िया एमएन", "उड़िया संग एमएन", "कन्नड़ एमएन", "कन्नड़ संगम एमएन", "कोहिनूर गुजराती", "कोहिनूर तेलुगु", "कोहिनूर बांग्ला", "गीज़ा प्रो",
   "गुजराती एचटी", "गुजराती संगम एमएन", "गुरुमुखी एमएन", "गुरुमुखी एमटी", "गुरुमुखी संगति एमएन", "ग्रंथ संगम एमएन", "तमिल एमएन", "तमिल संगम एमएन",
