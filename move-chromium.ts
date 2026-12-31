@@ -10,7 +10,7 @@ import type { CloudBrowserLifecycle } from "./cloud-browser.ts";
 import { cloudProfileEditorErrorStatus } from "./cloud-profile-editor.ts";
 import type { CloudClient } from "./cloud-client.ts";
 import { generateId } from "./create.ts";
-import { withDefaultMachine } from "./machine.ts";
+import { defaultMachines } from "./machine.ts";
 import { isMobileUserAgent } from "./fingerprint.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import type { Launcher } from "./launcher.ts";
@@ -59,13 +59,13 @@ function assertMovable(profile: Profile): void {
 /** The copy. What CloakBrowser measured or drew (hardware, fingerprint captures) stays behind. */
 function movedProfile(profile: Profile, id: string, sessionBundle: string | null, others: Profile[]): Profile {
   const { hardware: _hardware, identity: _identity, displayScale: _scale, fpObserved: _observed, fpExpected: _expected, fpVerdict: _verdict, ...kept } = profile;
-  return withDefaultMachine({
+  return defaultMachines(others)({
     ...kept,
     id,
     engine: "chromium",
     cookies: sessionBundle ? normalizeBundle(JSON.parse(sessionBundle)).cookies : profile.cookies,
     seeded: false,
-  }, others);
+  });
 }
 
 export async function moveToAliasmodeChromium(deps: MoveChromiumDeps, profileId: string): Promise<MoveChromiumResult> {

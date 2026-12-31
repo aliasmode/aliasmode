@@ -11,7 +11,7 @@ import { readdirSync, existsSync, mkdirSync, watch, statSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { completeProfileFingerprint } from "./firefox-config.ts";
-import { withDefaultMachine } from "./machine.ts";
+import { defaultMachines } from "./machine.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import type { ParsedProfileImport } from "./parse.ts";
 import { parseImportFile } from "./import-formats.ts";
@@ -210,10 +210,11 @@ export async function prepareImportBuffers(
   // A new profile whose import names no browser gets this computer's default. Stored
   // hardware belongs to CloakBrowser. A saved profile never changes its browser.
   await waitForHostGpu();
+  const withMachine = defaultMachines(others);
   for (const entry of collected) {
     if (saved(entry.profile.id) || entry.profile.engine === "firefox" || entry.profile.hardware) continue;
     if (entry.sourceFields.chromium_runtime?.trim()) continue;
-    entry.profile = withDefaultMachine(entry.profile, others, !!entry.sourceFields.seed?.trim());
+    entry.profile = withMachine(entry.profile, !!entry.sourceFields.seed?.trim());
   }
 
   return {

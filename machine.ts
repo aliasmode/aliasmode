@@ -92,10 +92,18 @@ const made = new Map<string, string>();
  * its old machine too.
  */
 export function withOwnMachine(make: () => Profile, others: Profile[], host = thisComputer()): Profile {
+  return besideThese(others, host)(make);
+}
+
+/** withOwnMachine that works out the machines of `others` once, for an import of many profiles. */
+function besideThese(others: Profile[], host: HostMachine): (make: () => Profile) => Profile {
+  const stored = others.filter((other) => other.chromiumRuntime).map((other) => [other.id, machineKey(other, host)] as const);
+  return (make) => chooseMachine(make, new Map([...made, ...stored]), host);
+}
+
+function chooseMachine(make: () => Profile, machines: Map<string, string>, host: HostMachine): Profile {
   let best = make();
   if (!best.chromiumRuntime) return best;
-  const machines = new Map(made);
-  for (const other of others) if (other.chromiumRuntime) machines.set(other.id, machineKey(other, host));
   const office = needsOfficeMachine(best.platformOs, host.os, host.gpu);
   const cost = (profile: Profile) => {
     const { cores, memory } = drawnMachine(profile, host);
@@ -114,12 +122,15 @@ export function withOwnMachine(make: () => Profile, others: Profile[], host = th
 }
 
 /**
- * withDefaultBrowser for an imported or moved profile, with the machine rule of a new one (machine.ts).
- * Each further try draws another seed, unless the profile keeps its own (`keepSeed`).
+ * withDefaultBrowser for imported and moved profiles, with the machine rule of a new one. Each further try
+ * draws another seed, unless the profile keeps its own (`keepSeed`).
  */
-export function withDefaultMachine(profile: Profile, others: Profile[], keepSeed = false): Profile {
-  let tries = 0;
-  return withOwnMachine(() => withDefaultBrowser(tries++ && !keepSeed
-    ? { ...profile, fingerprintSeed: crypto.getRandomValues(new Uint32Array(1))[0]! || 1 }
-    : profile), others);
+export function defaultMachines(others: Profile[], host = thisComputer()): (profile: Profile, keepSeed?: boolean) => Profile {
+  const choose = besideThese(others, host);
+  return (profile, keepSeed = false) => {
+    let tries = 0;
+    return choose(() => withDefaultBrowser(tries++ && !keepSeed
+      ? { ...profile, fingerprintSeed: crypto.getRandomValues(new Uint32Array(1))[0]! || 1 }
+      : profile));
+  };
 }
