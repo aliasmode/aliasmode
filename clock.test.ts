@@ -80,6 +80,24 @@ test("an answer without a usable Date header keeps the newest measurement; small
   expect(clockError()).toBe(60_000);
 });
 
+test("a slow answer that fits the newest measurement does not replace it", () => {
+  const now = Date.parse("2027-01-01T00:00:00Z") + 500;
+  noteServerDate(header(now - 4_000), now, now);
+  // Eight seconds long, the server gave its time at the end, in the middle, at the start.
+  for (const at of [8_000, 4_000, 0]) {
+    noteServerDate(header(now + at - 4_000), now, now + 8_000);
+    expect(clockError()).toBe(4_000);
+  }
+  // Both headers rounded the other way: still the same clock.
+  noteServerDate(header(now + 9_000 - 4_000), now, now + 8_000);
+  expect(clockError()).toBe(4_000);
+  // A quick answer corrects a measurement of a slow one.
+  noteServerDate(header(now - 60_000), now, now + 8_000);
+  expect(clockError()).toBe(64_000);
+  noteServerDate(header(now - 60_000), now, now);
+  expect(clockError()).toBe(60_000);
+});
+
 test("a measurement ends when the computer's clock is set", () => {
   const real = Date.now;
   let wrongBy = 60_000;

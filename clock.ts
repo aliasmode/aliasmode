@@ -8,13 +8,17 @@ const sinceStart = (): number => Date.now() - performance.now();
 /**
  * Compare this computer's clock with the `Date` header of an answer to a request that ran between the two
  * times. The header has whole seconds. An error counts from 1.5 seconds on, and only when the server did not
- * give its time somewhere within a slow request.
+ * give its time somewhere within a slow request. An answer that fits the newest error leaves it as it is.
  */
 export function noteServerDate(date: string | null | undefined, startedAt: number, answeredAt: number): void {
   const server = Date.parse(date ?? "");
   if (Number.isNaN(server)) return;
   const error = Math.round((startedAt + answeredAt) / 2 - (server + 500));
-  const known = Math.abs(error) > Math.max(1_500, 500 + (answeredAt - startedAt) / 2);
+  const halfRequest = (answeredAt - startedAt) / 2;
+  const newest = clockError();
+  // Half a second for the whole seconds of each of the two headers.
+  if (newest && Math.abs(error - newest) <= 1_000 + halfRequest) return;
+  const known = Math.abs(error) > Math.max(1_500, 500 + halfRequest);
   measured = { error: known ? error : 0, sinceStart: sinceStart() };
 }
 
