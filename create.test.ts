@@ -77,6 +77,8 @@ test("new profiles default to AliasMode Chromium on Windows and AliasMode Firefo
   expect(defaultProfileEngine("win32")).toBe("chromium");
   expect(defaultProfileEngine("darwin")).toBe("firefox");
   expect(defaultProfileEngine("linux")).toBe("firefox");
+  expect(defaultProfileEngine("win32", "macos")).toBe("chromium");
+  expect(defaultProfileEngine("win32", "linux")).toBe("firefox");
   expect(buildNewProfile({}, () => false).engine).toBe(defaultProfileEngine());
 
   // A named runtime implies Chromium. An explicit CloakBrowser request makes a CloakBrowser profile on any computer.

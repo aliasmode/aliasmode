@@ -158,9 +158,10 @@ function displayBehind(os: string, screenWidth: number, screenHeight: number): P
 /**
  * The engine of a new profile that names none: AliasMode Chromium on Windows and AliasMode
  * Firefox on macOS and Linux. CloakBrowser profiles on one computer can be linked to each other.
+ * A Linux profile is Firefox everywhere: in Chromium it draws the emoji of the computer's own system.
  */
-export function defaultProfileEngine(platform: NodeJS.Platform = process.platform): ProfileEngine {
-  return platform === "darwin" || platform === "linux" ? "firefox" : "chromium";
+export function defaultProfileEngine(platform: NodeJS.Platform = process.platform, platformOs?: string | null): ProfileEngine {
+  return platform === "darwin" || platform === "linux" || platformOs === "linux" ? "firefox" : "chromium";
 }
 
 /** A unique profile id, collision-checked against `exists`. */
@@ -213,13 +214,13 @@ export function buildNewProfile(
   const proxy: ProxySpec | null = normalizeProxySpec(input.proxy);
 
   // A named Chromium runtime implies Chromium. A CloakBrowser profile stores no runtime.
-  const engine = input.engine ?? (input.chromiumRuntime ? "chromium" : defaultProfileEngine());
+  const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
+  const engine = input.engine ?? (input.chromiumRuntime ? "chromium" : defaultProfileEngine(undefined, platformOs));
   if (engine !== "chromium" && engine !== "firefox") throw new Error("unsupported profile engine");
   const chromiumRuntime = input.chromiumRuntime
     ? normalizeChromiumRuntime(input.chromiumRuntime, engine)
     : engine === "chromium" ? defaultChromiumRuntime() : undefined;
   const screen = (input.screen || "").trim();
-  const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
   const selected = screen ? parseStrictResolution(screen) : newProfileScreen(platformOs, engine, chromiumRuntime);
   const firefox = engine === "firefox"
     ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor, hostGpu()?.name)
@@ -317,7 +318,7 @@ export function freshIdentity(
  * timezone. Chrome extensions need Chromium.
  */
 export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVendor()): Profile {
-  const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine());
+  const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine(undefined, parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua)));
   if (engine === "chromium") {
     const chromiumRuntime = defaultChromiumRuntime();
     if (!chromiumRuntime) return { ...profile, engine };
