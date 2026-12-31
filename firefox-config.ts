@@ -335,6 +335,11 @@ export function createFirefoxProfileConfig(
   });
 }
 
+/** navigator.oscpu of stock Firefox on each system. */
+const OSCPU: Record<PersonaOs, string> = {
+  windows: "Windows NT 10.0; Win64; x64", macos: "Intel Mac OS X 10.15", linux: "Linux x86_64",
+};
+
 /** The usable area's top and the height it leaves out, per system (see fitDesktopPersona). */
 const BASELINE_AVAIL: Record<PersonaOs, { top: number; less: number }> = {
   windows: { top: 0, less: 48 }, macos: { top: 25, less: 76 }, linux: { top: 0, less: 0 },
@@ -437,6 +442,8 @@ export function firefoxLaunchConfig(
   const os = firefoxPersonaOs(profile, config);
   // Without it all profiles show the error of this computer's clock. An engine without the key ignores it.
   config["clock:offset"] = profileClockOffset(profile.fingerprintSeed, os);
+  // A few generated configs have none, and the engine then gives pages this computer's.
+  config["navigator.oscpu"] ??= OSCPU[os];
   const graphics = replacedGraphics(profile, config, intelMac);
   if (graphics) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];
