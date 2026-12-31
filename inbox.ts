@@ -11,7 +11,7 @@ import { readdirSync, existsSync, mkdirSync, watch, statSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { completeProfileFingerprint } from "./firefox-config.ts";
-import { withDefaultBrowser } from "./create.ts";
+import { withDefaultMachine } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import type { ParsedProfileImport } from "./parse.ts";
 import { parseImportFile } from "./import-formats.ts";
@@ -165,6 +165,7 @@ export async function prepareImportBuffers(
   exists: (id: string) => boolean = () => false,
   timezoneFetch?: FetchLike,
   saved: (id: string) => Profile | null = () => null,
+  others: Profile[] = [],
 ): Promise<PreparedImportBatch> {
   let cookiesStripped = 0;
   let skipped = 0;
@@ -212,7 +213,7 @@ export async function prepareImportBuffers(
   for (const entry of collected) {
     if (saved(entry.profile.id) || entry.profile.engine === "firefox" || entry.profile.hardware) continue;
     if (entry.sourceFields.chromium_runtime?.trim()) continue;
-    entry.profile = withDefaultBrowser(entry.profile);
+    entry.profile = withDefaultMachine(entry.profile, others, !!entry.sourceFields.seed?.trim());
   }
 
   return {
@@ -236,7 +237,7 @@ export async function importBuffers(
   beforeCommit?: (profiles: readonly Profile[]) => void,
   timezoneFetch?: FetchLike,
 ): Promise<InboxResult> {
-  const batch = await prepareImportBuffers(files, log, overrides, (id) => !!store.getProfile(id) || store.isTrashed(id), timezoneFetch, (id) => store.getProfile(id));
+  const batch = await prepareImportBuffers(files, log, overrides, (id) => !!store.getProfile(id) || store.isTrashed(id), timezoneFetch, (id) => store.getProfile(id), store.listProfiles());
   const collected = batch.imports;
   const trashedIds = collected.map((entry) => entry.profile.id).filter((id) => store.isTrashed(id));
   if (trashedIds.length) throw unsafeImportError([

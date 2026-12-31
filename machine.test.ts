@@ -28,10 +28,11 @@ test("the threads and the memory of a seed are the engine's own", () => {
 
 const pc = { cores: 8, memory: 15.8, arch: "x64" };
 /** New profiles with the seeds 1, 2, 3 …, so every run and every computer makes the same ones. */
+// Their screen is no real one: the machines of profiles that other tests make in the same run stay known.
 function chromium(anchor: string) {
   let seed = 1;
   return (): Profile => ({
-    ...buildNewProfile({ engine: "chromium", chromiumRuntime: "aliasmode", platformOs: anchor.split("-")[0], screen: "1920x1080" }, () => false, () => seed++),
+    ...buildNewProfile({ engine: "chromium", chromiumRuntime: "aliasmode", platformOs: anchor.split("-")[0], screen: "1922x1082" }, () => false, () => seed++),
     identity: { gpu: { vendor: "x", anchor }, mediaCatalogue: 2, gpuCatalogue: 2 },
   });
 }

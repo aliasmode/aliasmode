@@ -15,6 +15,7 @@ import { completeProfileFingerprint, createFirefoxProfileConfig, firefoxPersonaO
 import { defaultChromiumRuntime, hostDisplayScale, hostDisplaySize, pixelRatioOf } from "./aliasmode-chromium.ts";
 import { deterministicSeed, FONT_PACK_RELEASE, generateProfileHardware, hostOsRelease, hostPlatformOs, newChromiumIdentity, newProfileGpuIdentity, platformFromUA, switchOff } from "./fingerprint.ts";
 import { hostGpu } from "./host-gpu.ts";
+import { withOwnMachine } from "./machine.ts";
 import { normalizeProxySpec } from "./proxy.ts";
 import { isFirefoxAddonId } from "./extensions.ts";
 import { parseStrictCustomNo, parseStrictResolution, parsePlatformOs } from "./parse.ts";
@@ -202,6 +203,17 @@ export function changeSystem(profile: Profile, platformOs: string): void {
 }
 
 /** `gpuVendor` is this computer's GPU vendor: a new profile claims a GPU of that vendor where it can. */
+/**
+ * withDefaultBrowser for an imported or moved profile, with the machine rule of a new one (machine.ts).
+ * Each further try draws another seed, unless the profile keeps its own (`keepSeed`).
+ */
+export function withDefaultMachine(profile: Profile, others: Profile[], keepSeed = false): Profile {
+  let tries = 0;
+  return withOwnMachine(() => withDefaultBrowser(tries++ && !keepSeed
+    ? { ...profile, fingerprintSeed: crypto.getRandomValues(new Uint32Array(1))[0]! || 1 }
+    : profile), others);
+}
+
 export function buildNewProfile(
   input: NewProfileInput,
   exists: (id: string) => boolean,

@@ -9,7 +9,7 @@ import { defaultChromiumRuntime } from "./aliasmode-chromium.ts";
 import type { CloudBrowserLifecycle } from "./cloud-browser.ts";
 import { cloudProfileEditorErrorStatus } from "./cloud-profile-editor.ts";
 import type { CloudClient } from "./cloud-client.ts";
-import { generateId, withDefaultBrowser } from "./create.ts";
+import { generateId, withDefaultMachine } from "./create.ts";
 import { isMobileUserAgent } from "./fingerprint.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import type { Launcher } from "./launcher.ts";
@@ -56,15 +56,15 @@ function assertMovable(profile: Profile): void {
 }
 
 /** The copy. What CloakBrowser measured or drew (hardware, fingerprint captures) stays behind. */
-function movedProfile(profile: Profile, id: string, sessionBundle: string | null): Profile {
+function movedProfile(profile: Profile, id: string, sessionBundle: string | null, others: Profile[]): Profile {
   const { hardware: _hardware, identity: _identity, displayScale: _scale, fpObserved: _observed, fpExpected: _expected, fpVerdict: _verdict, ...kept } = profile;
-  return withDefaultBrowser({
+  return withDefaultMachine({
     ...kept,
     id,
     engine: "chromium",
     cookies: sessionBundle ? normalizeBundle(JSON.parse(sessionBundle)).cookies : profile.cookies,
     seeded: false,
-  });
+  }, others);
 }
 
 export async function moveToAliasmodeChromium(deps: MoveChromiumDeps, profileId: string): Promise<MoveChromiumResult> {
@@ -97,7 +97,7 @@ export async function moveToAliasmodeChromium(deps: MoveChromiumDeps, profileId:
     }
     const current = await cloud.getProfile(profileId);
     const { profile, sessionBundle } = decodePortableProfile(current.payload);
-    await cloudBrowser.importProfiles(current.profile.group, [{ ...movedProfile(profile, newId, sessionBundle), sessionBundle }]);
+    await cloudBrowser.importProfiles(current.profile.group, [{ ...movedProfile(profile, newId, sessionBundle, store.listProfiles()), sessionBundle }]);
     try {
       await cloud.trashProfile(profileId, { expectedVersion: current.profile.version });
     } catch (error) {
@@ -120,7 +120,7 @@ export async function moveToAliasmodeChromium(deps: MoveChromiumDeps, profileId:
   }
   await launcher.cacheCleanupSettled(profileId);
   const bundle = store.getSessionBundle(profileId);
-  const next = movedProfile(store.getProfile(profileId)!, newId, bundle);
+  const next = movedProfile(store.getProfile(profileId)!, newId, bundle, store.listProfiles());
   // The list shows the row number of a profile without its own number; the copy keeps the number people know.
   const serial = store.getSerial(profileId);
   if (!next.customNo && serial) next.customNo = String(serial);
