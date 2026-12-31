@@ -1,7 +1,7 @@
 // Page dialogs in the real engines. Set ALIASMODE_LIVE_FIREFOX or ALIASMODE_LIVE_CHROMIUM to the engine to run.
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,3 +82,46 @@ test.skipIf(!firefox || !existsSync(firefox))("an open Firefox profile leaves a 
     await rm(directory, { recursive: true, force: true });
   }
 }, 60_000);
+
+const chromium = process.env.ALIASMODE_LIVE_CHROMIUM;
+
+/** A Chromium with a debugging port, and the app's Playwright worker to save its session. */
+async function openChromium(directory: string, urls: string[]) {
+  const child = Bun.spawn([chromium!, "--no-sandbox", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${directory}`, ...urls],
+    { stdout: "ignore", stderr: "ignore", env: { ...process.env, GOOGLE_API_KEY: "no", GOOGLE_DEFAULT_CLIENT_ID: "no", GOOGLE_DEFAULT_CLIENT_SECRET: "no" } });
+  const portFile = join(directory, "DevToolsActivePort");
+  await until(() => existsSync(portFile) && readFileSync(portFile, "utf8").includes("\n"));
+  const [port, path] = readFileSync(portFile, "utf8").split("\n");
+  const save = async () => {
+    const worker = Bun.spawn(["node", join(import.meta.dir, "playwright-worker.mjs")], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    worker.stdin.write(JSON.stringify({ version: 1, operation: "session-capture", payload: { endpoint: `ws://127.0.0.1:${port}${path}` } }));
+    worker.stdin.end();
+    const body = JSON.parse(await new Response(worker.stdout).text());
+    if (!body.ok) throw new Error(JSON.stringify(body.error));
+    return JSON.parse(body.result);
+  };
+  return { save, stop: async () => { child.kill(); await child.exited; } };
+}
+
+// Chromium needs a display for two tabs.
+test.skipIf(!chromium || !existsSync(chromium))("a Chromium save with an open question takes all but that page's storage", async () => {
+  const pages = site();
+  const directory = await mkdtemp(join(tmpdir(), "page-dialogs-"));
+  const browser = await openChromium(directory, [pages.asking, pages.other]);
+  try {
+    await until(() => pages.requests.includes("/asking") && pages.requests.includes("/other"));
+    // Past the question, 500 ms after the page loaded.
+    await Bun.sleep(2_000);
+    const saved = await browser.save();
+    expect(saved.cookies.map((cookie: any) => cookie.name)).toContain("c");
+    expect(saved.origins).toEqual([{ origin: new URL(pages.other).origin, localStorage: [{ name: "who", value: "other" }] }]);
+    expect(saved.tabs.sort()).toEqual([pages.asking, pages.other].sort());
+    expect(saved.unreadableOrigins).toEqual([new URL(pages.asking).origin]);
+    // The save did not answer the question.
+    expect(pages.requests.filter((request) => request.startsWith("/answer"))).toEqual([]);
+  } finally {
+    await browser.stop();
+    pages.stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  }
+}, 90_000);

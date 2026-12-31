@@ -533,7 +533,7 @@ test("native capture names a closed origin that the browser does not open and re
   });
 });
 
-test("a hung origin read is bounded, starts no further read, and keeps the cookies", async () => {
+test("a tab that hangs costs only its own origin, and the save keeps everything else", async () => {
   const reads: string[] = [];
   const page = (origin: string, hang: boolean) => ({
     url: () => `${origin}/`,
@@ -552,12 +552,38 @@ test("a hung origin read is bounded, starts no further read, and keeps the cooki
   const started = Date.now();
   const result = JSON.parse(await captureSession({ contexts: () => [context] }, {}, { originReadTimeoutMs: 50 }));
   expect(Date.now() - started).toBeLessThan(2_000);
-  expect(reads).toEqual(["https://a-busy.example"]);
+  expect(reads).toEqual(["https://a-busy.example", "https://b-live.example"]);
   expect(result).toEqual({
     cookies: [{ name: "sid", value: "fresh", domain: ".example.com", path: "/" }],
-    origins: [],
+    origins: [{ origin: "https://b-live.example", localStorage: [{ name: "token", value: "https://b-live.example" }] }],
     tabs: ["https://a-busy.example/", "https://b-live.example/"],
-    unreadableOrigins: ["https://a-busy.example", "https://b-live.example"],
+    unreadableOrigins: ["https://a-busy.example"],
+  });
+});
+
+test("a hung read on the hidden page starts no further read there", async () => {
+  const reads: string[] = [];
+  const context = {
+    pages: () => [],
+    async cookies() { return []; },
+    async newPage() {
+      return storagePage((origin) => { reads.push(origin); return new Promise(() => {}); });
+    },
+  };
+  const result = JSON.parse(await captureSession({ contexts: () => [context] }, {
+    captureSeed: { origins: ["https://a.example", "https://b.example"] },
+  }, { nativeStorage: true, originReadTimeoutMs: 50 }));
+  expect(reads).toEqual(["https://a.example"]);
+  expect(result.unreadableOrigins).toEqual(["https://a.example", "https://b.example"]);
+});
+
+test("a save keeps the address of a page that answers nothing and leaves its storage to the saved copy", async () => {
+  const context = { pages: () => [], async cookies() { return []; } };
+  expect(JSON.parse(await captureSession({ contexts: () => [context] }, {}, { blocked: ["https://asking.example/page"] }))).toEqual({
+    cookies: [],
+    origins: [],
+    tabs: ["https://asking.example/page"],
+    unreadableOrigins: ["https://asking.example"],
   });
 });
 
