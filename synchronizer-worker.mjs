@@ -4,10 +4,12 @@
 // the same element in the other profile and uses real browser input, so it works when the windows
 // have other sizes. Chromium profiles are driven from this process; a Firefox profile can only be
 // driven from the process that owns it, so firefox-worker.mjs runs the same two classes there.
+import { createHash } from "node:crypto";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { keystrokes } from "./keystrokes.mjs";
 import { connectChromium } from "./playwright-worker.mjs";
 
 const FIND_MS = 3_000;
@@ -28,6 +30,8 @@ const implOf = (object) => object._connection.toImpl(object);
 // A browser's own page. With DuckDuckGo as the search engine, Chromium shows New Tab from its address.
 const ownPage = (url) => /^(about:(?!blank|srcdoc)|chrome|moz-extension:|https:\/\/duckduckgo\.com\/chrome_newtab)/i.test(url ?? "");
 const webUrl = (url) => /^(https?|file):/i.test(url) && !ownPage(url);
+/** A character that was typed: each profile types it in its own rhythm. Every other key goes down and up as by hand. */
+const typed = (event) => event.k === "key" && event.key.length === 1 && !(event.mods & 7) && !event.repeat;
 
 /** Runs in the page's isolated world. `mac`: this computer makes shortcuts with Command. */
 function installRecorder([injected, mac]) {
@@ -36,8 +40,9 @@ function installRecorder([injected, mac]) {
   const state = globalThis[key] = { queue: [], wake: undefined, files: new Map(), nextFile: 1 };
   const refs = new WeakMap();
   const push = (event) => {
+    event.t = Date.now();
     const last = state.queue.at(-1);
-    if (last && last.k === event.k && (event.k === "move" || (event.k === "scroll" && last.el?.css === event.el?.css))) state.queue.pop();
+    if (last && last.k === event.k && (event.k === "move" || event.k === "scroll") && last.el?.css === event.el?.css) state.queue.pop();
     state.queue.push(event);
     state.wake?.();
   };
@@ -75,18 +80,33 @@ function installRecorder([injected, mac]) {
   const pressedMods = (event) => swapped && mods(event) & 6 ? mods(event) & 9 | (mac ? 4 : 2) : mods(event);
   const on = (type, listener, options) => window.addEventListener(type, (event) => { if (event.isTrusted) listener(event); }, { capture: true, passive: true, ...options });
 
+  // On a drawing, a slider or a map the point itself says something.
+  const drawn = (element) => !element.closest("a[href],button,[role=button]") && (!!element.closest("canvas,svg,[role=application],[role=slider],input[type=range]") || /crosshair|grab|move/.test(getComputedStyle(element).cursor));
+  // A control does the same wherever it is pressed. A press into written text puts the cursor there.
+  const exact = (element) => {
+    const control = element.closest("a[href],button,summary,label,select,input,textarea,[contenteditable],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch]");
+    // In a number or date field the point picks the arrow or the part.
+    return !control || drawn(element) || element.matches("[ismap],[usemap],input:is([type=image],[type=number],[type=date],[type=time],[type=datetime-local],[type=month],[type=week])")
+      || (control.matches("textarea,[contenteditable],input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])") && !!(control.value ?? control.textContent));
+  };
+
   let held;
+  let under;
   let moveAt = 0;
+  // A free movement counts for where it leads: into which element, for what opens there.
+  // In a drag and on a drawing every point counts.
   on("mousemove", (event) => {
-    if (event.timeStamp - moveAt < (held ? 25 : 60)) return;
-    moveAt = event.timeStamp;
     const element = held ?? targetOf(event);
-    push({ k: "move", el: ref(element), at: place(element, event), drag: !!held });
+    const every = !!held || drawn(element);
+    if (every ? event.timeStamp - moveAt < (held ? 25 : 60) : element === under) return;
+    moveAt = event.timeStamp;
+    under = element;
+    push({ k: "move", el: ref(element), at: place(element, event), drag: !!held, exact: every });
   });
   on("mousedown", (event) => {
     if (event.button === 2) return;
     held = targetOf(event);
-    push({ k: "down", el: ref(held), at: place(held, event), button: event.button, count: event.detail || 1, mods: pressedMods(event) });
+    push({ k: "down", el: ref(held), at: place(held, event), button: event.button, count: event.detail || 1, mods: pressedMods(event), exact: exact(held) });
   });
   on("mouseup", (event) => {
     if (event.button === 2) return;
@@ -98,7 +118,7 @@ function installRecorder([injected, mac]) {
   on("contextmenu", (event) => {
     const element = targetOf(event);
     const at = place(element, event);
-    setTimeout(() => { if (event.defaultPrevented) push({ k: "right", el: ref(element), at }); });
+    setTimeout(() => { if (event.defaultPrevented) push({ k: "right", el: ref(element), at, exact: exact(element) }); });
   });
 
   let lastKey = "";
@@ -111,10 +131,14 @@ function installRecorder([injected, mac]) {
     return ref(element);
   };
   on("focusout", () => { keyTarget = undefined; });
+  // The keys that were held do not come up in this window any more.
+  on("blur", (event) => { if (event.target === window) push({ k: "release" }); });
+  const modifier = /^(Shift|Control|Alt|Meta)$/;
   on("keydown", (event) => {
     lastKey = event.key;
     if (event.isComposing || event.key === "Process" || event.key === "Dead" || event.key === "Unidentified") return;
-    if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|ScrollLock|Fn)$/.test(event.key)) return;
+    if (modifier.test(event.key)) { if (!event.repeat) push({ k: "mods", mods: pressedMods(event) }); return; }
+    if (/^(AltGraph|CapsLock|NumLock|ScrollLock|Fn)$/.test(event.key)) return;
     const single = event.key.length === 1;
     const typed = single && (event.getModifierState("AltGraph") || (pressedMods(event) & 3) === 3);
     const held = typed ? 0 : pressedMods(event);
@@ -131,11 +155,16 @@ function installRecorder([injected, mac]) {
     const pressed = { k: "key", key, code: event.code, vk: event.keyCode, loc: event.location, mods: held, repeat: event.repeat, el };
     // On a Mac, Option types characters, like @ on a German keyboard. Elsewhere Alt and a letter is a shortcut.
     if (held & 1 && !(held & 6) && single) {
-      const timer = setTimeout(() => { option = undefined; push(pressed); }, 30);
-      option = () => { clearTimeout(timer); option = undefined; push({ ...pressed, mods: 0 }); };
+      const timer = setTimeout(() => option?.(), 30);
+      option = (mods = held) => { clearTimeout(timer); option = undefined; push({ ...pressed, mods }); };
     } else push(pressed);
   });
-  on("keypress", () => { option?.(); });
+  on("keypress", () => { option?.(0); });
+  on("keyup", (event) => {
+    if (modifier.test(event.key)) { push({ k: "mods", mods: pressedMods(event) }); return; }
+    option?.();
+    push({ k: "keyup", code: event.code });
+  });
   on("compositionend", (event) => { if (event.data) push({ k: "text", text: event.data, el: focusOf(targetOf(event)) }); });
   on("paste", (event) => { push({ k: "paste", text: event.clipboardData?.getData("text/plain") ?? "", el: focusOf(targetOf(event)) }); });
   // Text that no key or paste made: the emoji panel, a spelling correction, a password manager.
@@ -169,7 +198,7 @@ function installRecorder([injected, mac]) {
     const steps = Math.abs(event.wheelDeltaY || event.wheelDeltaX) / 120;
     notch = steps && Number.isInteger(steps) ? Math.abs(event.deltaY || event.deltaX) / steps : undefined;
     setTimeout(() => {
-      if (event.defaultPrevented) push({ k: "wheel", el: ref(element), at, dx: event.deltaX, dy: event.deltaY, mods: mods(event) });
+      if (event.defaultPrevented) push({ k: "wheel", el: ref(element), at, dx: event.deltaX, dy: event.deltaY, mods: mods(event), exact: true });
       else wheelAt = performance.now();
     });
   });
@@ -302,6 +331,7 @@ export class SyncRecorder {
     const impl = implOf(frame);
     const page = frame.page();
     let pressed;
+    let heard = false;
     while (!this.stopped && !frame.isDetached() && !page.isClosed()) {
       try {
         const world = await impl._utilityContext();
@@ -310,6 +340,7 @@ export class SyncRecorder {
           const taken = await world.evaluate(takeRecorded);
           if (this.stopped || !taken) break;
           for (const event of taken.events) {
+            heard = true;
             if (/^(down|up|right|select)$/.test(event.k) || (event.k === "key" && /^(Enter| )$/.test(event.key))) info.inputAt = Date.now();
             if (event.k === "files") event.paths = await this.saveFiles(world, event);
             const sent = { ...event, page: id, frame: this.framePath(frame, taken.address), url: frame.parentFrame() ? page.url() : taken.address };
@@ -322,6 +353,9 @@ export class SyncRecorder {
         // The page changed: record in the new one. A click that opened it can end before its release arrived.
         if (pressed) this.emit({ ...pressed, k: "up" });
         pressed = undefined;
+        // What is held now comes up unheard.
+        if (heard && !page.isClosed()) this.emit({ k: "release", page: id });
+        heard = false;
         await sleep(50);
       }
     }
@@ -382,7 +416,7 @@ function originOf(address) {
 
 /** Repeats recorded actions in one other profile. */
 export class SyncPlayer {
-  constructor(context, report = () => {}) {
+  constructor(context, report = () => {}, profile = "") {
     this.context = context;
     this.report = report;
     this.pages = new Map();
@@ -394,8 +428,17 @@ export class SyncPlayer {
     this.stopped = false;
     this.offs = [];
     this.firefox = context.browser()?.browserType().name() !== "chromium";
-    // Each profile lags by its own small time, so the profiles never act in the same instant.
+    // Each profile lags by its own small time, which changes slowly, so the profiles never act in the same instant.
     this.lag = 60 + Math.random() * 240;
+    // How fast this profile types, and how often its next key goes down before the last one is up.
+    const [pace, rollover] = createHash("sha256").update(profile).digest();
+    this.pace = 0.8 + pace / 255 * 0.5;
+    this.rollover = 0.1 + rollover / 255 * 0.3;
+    // Keys held in the browser, and keys and modifiers held at the end of the queue.
+    this.pressed = new Map();
+    this.keyboards = new WeakMap();
+    this.codes = new Set();
+    this.queued = 0;
     const onPage = (page) => { this.prepare(page); this.popups.push(page); };
     this.context.on("page", onPage);
     const onDialog = (dialog) => { if (dialog.type() === "alert" || dialog.type() === "beforeunload") void dialog.accept().catch(() => {}); };
@@ -417,6 +460,7 @@ export class SyncPlayer {
     page.on("filechooser", onChooser);
     // The driver knows the US keyboard only. A character goes out with the key it has on the user's.
     const keyboard = implOf(page).keyboard;
+    this.keyboards.set(page.keyboard, keyboard);
     keyboard._keyDescriptionForString = (name) => {
       const key = this.key;
       if (key?.key !== name) return Object.getPrototypeOf(keyboard)._keyDescriptionForString.call(keyboard, name);
@@ -429,16 +473,51 @@ export class SyncPlayer {
 
   play(event) {
     if (this.stopped) return;
+    if (typed(event)) this.textAt = Date.now();
+    else {
+      // A modifier alone waits for what it is held for: typed text and a paste bring their own.
+      if (event.k === "mods" && !this.queued) { this.waiting = event.mods ? event : undefined; return; }
+      if (event.k === "keyup" && !this.codes.delete(event.code)) {
+        // A typed key is not queued when it comes up, but its typing has to know that it did.
+        const item = this.queue.findLast((item) => item.event.code === event.code && typed(item.event));
+        if (item) item.up = true;
+        return;
+      }
+      if (event.k === "release") {
+        this.waiting = undefined;
+        // Typed keys that are still down in that window do not come up any more.
+        for (const item of this.queue) item.up = true;
+        if (!this.codes.size && !this.queued) return;
+        this.codes.clear();
+        this.queued = 0;
+      } else if (this.waiting && /^(key|down|right|move|wheel)$/.test(event.k)) {
+        this.add(this.waiting);
+        this.queued = this.waiting.mods;
+        this.waiting = undefined;
+      }
+      if (event.mods !== undefined) this.queued = event.mods;
+      if (event.k === "key" && event.code) {
+        // A typed key that is now repeating was never released.
+        const first = event.repeat && this.queue.findLast((item) => item.event.code === event.code && typed(item.event));
+        if (first) first.held = true;
+        this.codes.add(event.code);
+      }
+    }
+    this.add(event);
+  }
+
+  add(event) {
     const last = this.queue.at(-1);
-    // Only the newest place counts once this profile falls behind.
-    if (last && !last.busy && last.due < Date.now() && last.event.k === event.k && last.event.page === event.page && (event.k === "move" || last.event.el?.css === event.el?.css)) {
+    // Only the newest place in an element counts once this profile falls behind.
+    if (last && !last.busy && last.due < Date.now() && last.event.k === event.k && last.event.page === event.page && last.event.el?.css === event.el?.css) {
       if (event.k === "move" || event.k === "scroll") this.queue.pop();
       else if (event.k === "wheel" && last.event.mods === event.mods) {
         this.queue.pop();
         event = { ...event, dx: event.dx + last.event.dx, dy: event.dy + last.event.dy };
       }
     }
-    this.queue.push({ event, due: Date.now() + this.lag + Math.random() * 60 });
+    this.lag = Math.min(360, Math.max(60, this.lag + (Math.random() - 0.5) * 30));
+    this.queue.push({ event, due: Date.now() + this.lag });
     this.running ??= this.run().finally(() => { this.running = undefined; });
   }
 
@@ -447,21 +526,41 @@ export class SyncPlayer {
   }
 
   async run() {
+    let writing = false;
     while (!this.stopped && this.queue.length) {
       const item = this.queue[0];
+      const { k, t, repeat } = item.event;
+      const text = typed(item.event);
+      // Text is typed when a piece of it is there, not letter by letter behind the person's hand.
+      if (text && !writing) {
+        const pause = 500 + Math.random() * 500;
+        while (!this.stopped && Date.now() - this.textAt < pause && this.queue.length < 12 && this.queue.every((other) => typed(other.event))) await sleep(30);
+      }
+      writing = text;
       item.busy = true;
-      const wait = item.due - Date.now();
+      let due = item.due;
+      // Two clicks that were apart stay two clicks, also when this profile is behind.
+      if (k === "down" && this.lastUp) due = Math.max(due, this.lastUp.ran + Math.min(t - this.lastUp.t, 550 + Math.random() * 200));
+      // What is held stays held about as long as by hand, also when this profile is behind.
+      if (this.last && !text && /^(key|keyup|up|mods)$/.test(k)) {
+        const gap = t - this.last.t;
+        due = Math.max(due, this.last.ran + (repeat ? gap : /up$/.test(k) ? gap * (0.8 + Math.random() * 0.4) : Math.min(gap, 80 + Math.random() * 120)));
+      }
+      const wait = due - Date.now();
       if (wait > 0) await sleep(wait);
-      try { await within(this.step(item.event), STEP_MS); }
+      if (this.stopped) break;
+      try { await within(this.step(item.event, item), STEP_MS); }
       catch (error) {
         // A pointer position or scroll that did not fit costs nothing. A lost click or key does,
         // except on a browser's own page, like New Tab: that is not the same in every browser.
-        if (item.event.k !== "move" && item.event.k !== "scroll" && item.event.k !== "wheel" && item.event.k !== "up" && !ownPage(item.event.url) && !this.stopped) {
+        if (!/^(move|scroll|wheel|up|keyup|mods|release)$/.test(k) && !ownPage(item.event.url) && !this.stopped) {
           this.missed++;
           this.behind = true;
-          this.report({ missed: this.missed, action: item.event.k, reason: String(error?.message ?? error).split("\n")[0].slice(0, 200) });
+          this.report({ missed: this.missed, action: k, reason: String(error?.message ?? error).split("\n")[0].slice(0, 200) });
         }
       }
+      if (t) this.last = { t, ran: item.ran ?? Date.now() };
+      if (k === "up") this.lastUp = this.last;
       this.queue.shift();
     }
   }
@@ -475,17 +574,18 @@ export class SyncPlayer {
     return page;
   }
 
-  async step(event) {
+  async step(event, item) {
     if (event.k === "key" || event.k === "text") {
       // The field was not found here. What is typed next must not land somewhere else.
       if (this.lost && !event.el) return;
       this.lost = !!event.el;
     } else if (event.k === "down") this.lost = true;
-    await this.act(event);
+    await this.act(event, item);
     if (event.k === "key" || event.k === "text" || event.k === "down") this.lost = false;
   }
 
-  async act(event) {
+  async act(event, item) {
+    if (event.k === "release") { await this.release(); return; }
     if (event.k === "start") {
       let page = await this.pageFor(event);
       if (webUrl(event.url) && page.url() !== event.url) page = await this.open(page, event);
@@ -518,10 +618,11 @@ export class SyncPlayer {
       this.places.set(page, { main: place(event.url), own: place(page.url()) });
       return;
     }
-    if (event.k === "front") { await page.bringToFront(); return; }
-    page = await this.settle(page, event);
+    if (event.k === "front") { await this.release(); await page.bringToFront(); return; }
+    // A key that comes up leads nowhere, also when the main profile is on another page by now.
+    if (event.k !== "keyup" && event.k !== "mods") page = await this.settle(page, event);
     if (event.k === "at") return;
-    await this.input(page, event);
+    await this.input(page, event, item);
   }
 
   /** The main profile moved to another page. The same click gets this one there too, or it opens the page. */
@@ -566,12 +667,13 @@ export class SyncPlayer {
     await before?.detach().catch(() => {});
   }
 
-  async input(page, event) {
+  async input(page, event, item) {
     const { mouse, keyboard } = page;
     await this.wake(page);
+    if (this.rolled && !typed(event)) await this.lift(this.rolled);
     switch (event.k) {
       case "move": {
-        if (event.drag && !this.down) return;
+        if (event.drag && (!this.down || this.rests(event.at))) return;
         await this.aim(page, await this.point(page, event, event.drag ? 0 : 300));
         return;
       }
@@ -581,18 +683,17 @@ export class SyncPlayer {
         await this.modifiers(keyboard, event.mods);
         if (SYSTEM_MENUS) await (await this.find(page, event, FIND_MS)).evaluateInUtility(keepListClosed);
         await mouse.down({ button: ["left", "middle"][event.button] ?? "left", clickCount: event.count });
-        this.down = event.at;
+        this.down = { ...event.at, own: !event.exact };
         return;
       }
       case "up": {
         // Without this profile's own press there is nothing to release.
         if (!this.down) return;
-        const still = Math.hypot(event.at.x - this.down.x, event.at.y - this.down.y) < 3;
+        const still = this.rests(event.at) || Math.hypot(event.at.x - this.down.x, event.at.y - this.down.y) < 3;
         const point = still ? null : await this.point(page, event, 0).catch(() => null);
         if (point) await this.aim(page, point);
         this.down = undefined;
         await mouse.up({ button: ["left", "middle"][event.button] ?? "left", clickCount: event.count });
-        await this.modifiers(keyboard, 0);
         return;
       }
       case "right": {
@@ -605,18 +706,19 @@ export class SyncPlayer {
       case "key": {
         await this.focus(page, event);
         if (SYSTEM_MENUS && /^(ArrowUp|ArrowDown| )$/.test(event.key) && await this.onList(page, event)) return;
+        if (typed(event)) { await this.type(keyboard, event, item); return; }
         await this.modifiers(keyboard, event.mods);
-        if (event.key.length === 1 && event.vk) this.key = event;
-        try { await keyboard.press(event.key, { delay: event.repeat || this.late() ? 0 : 40 + Math.random() * 50 }); }
-        catch (error) {
-          if (event.key.length > 2 || event.mods & 6) throw error;
-          await keyboard.insertText(event.key);
-        } finally {
-          this.key = undefined;
-          await this.modifiers(keyboard, 0);
-        }
+        // A cut arrives as a Delete that has no key of its own.
+        if (event.code) await this.press(keyboard, event);
+        else await keyboard.press(event.key);
         return;
       }
+      case "keyup":
+        await this.lift(event.code);
+        return;
+      case "mods":
+        await this.modifiers(keyboard, event.mods);
+        return;
       case "text":
         await this.focus(page, event);
         await keyboard.insertText(event.text);
@@ -664,23 +766,123 @@ export class SyncPlayer {
       }
       case "wheel": {
         await this.aim(page, await this.point(page, event, 500));
+        const before = this.held ?? 0;
         await this.modifiers(keyboard, event.mods);
         await mouse.wheel(event.dx, event.dy);
-        await this.modifiers(keyboard, 0);
+        await this.modifiers(keyboard, before);
         return;
       }
     }
   }
 
-  /** Moves the pointer as a hand does: in small steps on whole screen pixels, and never by nothing. */
+  /** The hand has not left its press on this profile's own spot: a move to the hand's pixel would drag from there. */
+  rests(at) {
+    if (Math.max(Math.abs(at.x - this.down.x), Math.abs(at.y - this.down.y)) >= 4) this.down.own = false;
+    return this.down.own;
+  }
+
+  /** A key of the user's keyboard, down or up. */
+  async send(keyboard, way, event) {
+    if (event.key.length === 1 && event.vk) this.key = event;
+    try { await keyboard[way](event.key); }
+    finally { this.key = undefined; }
+  }
+
+  /** A second press of a key that is still down is a repeat, as in every browser. */
+  async press(keyboard, event) {
+    // A new press of a key that is still down: its keyup never came.
+    if (!event.repeat) await this.lift(event.code);
+    try {
+      await this.send(keyboard, "down", event);
+      this.pressed.set(event.code, [keyboard, event]);
+      if (this.firefox) await this.ownRepeatsOnly(keyboard);
+    } catch (error) {
+      if (event.key.length > 2 || event.mods & 6) throw error;
+      await keyboard.insertText(event.key);
+    }
+  }
+
+  /**
+   * Our Firefox repeats a held key by itself, but here the repeats of the hand arrive. An event of a kind
+   * it does not know takes that repeat over and ends it; no page sees it. Older engines only refuse it.
+   */
+  async ownRepeatsOnly(keyboard) {
+    await this.keyboards.get(keyboard)?._raw._client
+      ?.send("Page.dispatchKeyEvent", { type: "none", key: "", code: "", keyCode: 0, location: 0, repeat: false })
+      .catch(() => {});
+  }
+
+  async lift(code) {
+    if (this.rolled === code) this.rolled = undefined;
+    const down = this.pressed.get(code);
+    if (!down) return;
+    this.pressed.delete(code);
+    await this.send(down[0], "up", down[1]);
+  }
+
+  /** Types a character in this profile's own rhythm, with the key that the user's keyboard has for it. */
+  async type(keyboard, event, item) {
+    const shift = event.mods & 8;
+    const times = keystrokes(shift ? "A" : "a").map((step) => step.delay * this.pace);
+    if (shift && !((this.held ?? 0) & 8)) {
+      await this.modifiers(keyboard, 8);
+      this.lent = true;
+      await sleep(times[0]);
+    } else await this.modifiers(keyboard, shift);
+    const [dwell, after] = shift ? times.slice(1) : times;
+    const rolled = this.rolled;
+    await this.press(keyboard, event);
+    const pressedAt = Date.now();
+    if (rolled) {
+      await sleep(dwell / 3);
+      await this.lift(rolled);
+    }
+    if (!item.held) await sleep(dwell);
+    // The hand may still have the key down: it shows with its first repeat, which can come late.
+    while (!item.held && !item.up && !this.stopped && !this.queue.some((other) => other !== item && /^(key|down)$/.test(other.event.k))) await sleep(15);
+    // The repeats count their delay from the press.
+    if (item.held) { item.ran = pressedAt; return; }
+    const next = this.queue[1];
+    const more = next && typed(next.event) && next.event.mods === event.mods;
+    // A quick hand presses the next key before it lets this one go.
+    if (more && next.event.code !== event.code && next.due < Date.now() + 100 && Math.random() < this.rollover) {
+      this.rolled = event.code;
+      return;
+    }
+    await this.lift(event.code);
+    // With much text waiting the pauses get short, as in a quick hand, so this profile stays near the user.
+    await sleep(after * Math.max(0.3, Math.min(1, 12 / this.queue.length)));
+    if (this.lent && !(more && shift)) {
+      await this.modifiers(keyboard, 0);
+      this.lent = false;
+      await sleep(times[3] ?? 0);
+    }
+  }
+
+  /** Nothing stays held: the page changed, the window lost the focus, or it all ends. */
+  async release() {
+    // A tab that is gone takes its keys with it.
+    for (const code of [...this.pressed.keys()]) await this.lift(code).catch(() => {});
+    if (this.held) await this.modifiers(this.keyboard, 0).catch(() => {});
+    this.held = 0;
+    this.lent = false;
+  }
+
+  /** Moves the pointer as a hand does: on a short bent path of its own, in small steps on whole screen pixels, and never by nothing. */
   async aim(page, to) {
     const from = this.pointer?.page === page ? this.pointer : { x: to.x - 1, y: to.y - 1 };
-    const steps = this.late() || this.down ? 1 : Math.min(4, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 12));
+    const far = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const steps = this.down ? 1 : Math.max(1, Math.min(this.late() ? 4 : 12, Math.ceil(far / 25)));
+    const bend = (Math.random() - 0.5) * Math.min(40, far / 5);
     for (let step = 1; step <= steps; step++) {
-      if (step > 1) await sleep(14);
+      if (step > 1) await sleep(8 + Math.random() * 14);
+      const part = step / steps;
+      const gone = part * part * (3 - 2 * part);
+      const aside = step < steps ? Math.sin(Math.PI * part) * bend / far : 0;
+      const at = { x: from.x + (to.x - from.x) * gone - (to.y - from.y) * aside, y: from.y + (to.y - from.y) * gone + (to.x - from.x) * aside };
       const [x, y] = ["x", "y"].map((axis) => {
         const off = to.off?.[axis] ?? 0;
-        return Math.round((from[axis] + (to[axis] - from[axis]) * step / steps + off) * to.ratio) / to.ratio - off;
+        return Math.round((at[axis] + off) * to.ratio) / to.ratio - off;
       });
       if (x === this.pointer?.x && y === this.pointer?.y && this.pointer.page === page) continue;
       await page.mouse.move(x, y);
@@ -729,7 +931,13 @@ export class SyncPlayer {
         if (!state.same) { paste.preventDefault(); paste.stopImmediatePropagation(); }
       }, { capture: true, once: true });
     }, event.text);
-    await page.keyboard.press("ControlOrMeta+v", { delay: 40 + Math.random() * 50 });
+    // The command key can be down already, and stays down then.
+    const before = this.held ?? 0;
+    const command = process.platform === "darwin" ? 4 : 2;
+    await this.modifiers(page.keyboard, before | command);
+    if (!(before & command)) await sleep(60 + Math.random() * 80);
+    await page.keyboard.press("v", { delay: 40 + Math.random() * 50 });
+    await this.modifiers(page.keyboard, before);
     return !!await world.evaluate(() => globalThis.__aliasmodePaste?.same);
   }
 
@@ -811,11 +1019,15 @@ export class SyncPlayer {
   }
 
   async modifiers(keyboard, wanted) {
+    this.keyboard = keyboard;
     for (const [bit, key] of [[1, "Alt"], [2, "Control"], [4, "Meta"], [8, "Shift"]]) {
       if (!!(wanted & bit) === !!((this.held ?? 0) & bit)) continue;
       if (wanted & bit) await keyboard.down(key); else await keyboard.up(key);
     }
+    const command = this.held & 4 && !(wanted & 4);
     this.held = wanted;
+    // A Mac sends no keyup for a key that is let go while Command is down: those keys come up after it.
+    if (command) for (const code of [...this.pressed.keys()]) await this.lift(code);
   }
 
   async focus(page, event) {
@@ -852,17 +1064,34 @@ export class SyncPlayer {
     }
   }
 
+  /** Each profile presses its own spot near the user's, and the same one again for a double click. */
+  spot(event) {
+    const element = event.el.css ?? event.el.sel;
+    const last = this.lastSpot;
+    if (last?.element === element && Math.hypot(last.at.x - event.at.x, last.at.y - event.at.y) < 5) return last.by;
+    const by = { x: Math.random() * 2 - 1, y: Math.random() * 2 - 1 };
+    this.lastSpot = { element, at: event.at, by };
+    return by;
+  }
+
   /** Where the event happened, in this window: the same place of the same element, on the screen's pixels. */
   async point(page, event, ms) {
     const element = await this.find(page, event, ms);
     const exact = event.drag || event.k === "up";
+    const by = exact || event.exact ? null : this.spot(event);
     const look = async (hidden) => {
-      const spot = await element.evaluateInUtility(([, node, { at, exact, show, hidden }]) => {
+      const spot = await element.evaluateInUtility(([, node, { at, exact, by, show, hidden }]) => {
         const inBox = () => {
           const box = node.getBoundingClientRect();
           // Keep the exact distance from the corner while it fits, so sliders and drawings match.
           const inside = (value, size, from) => exact || Math.abs(size - from) < 2 ? value : from ? Math.min(size - 1, Math.max(1, value * size / from)) : size / 2;
-          const x = inside(at.x, box.width, at.w), y = inside(at.y, box.height, at.h);
+          let x = inside(at.x, box.width, at.w), y = inside(at.y, box.height, at.h);
+          if (by) {
+            const near = (value, size, way, reach) => Math.min(size - 1, Math.max(1, value + way * Math.min(reach, size / 4)));
+            const own = { x: near(x, box.width, by.x, 12), y: near(y, box.height, by.y, 8) };
+            const there = node.getRootNode().elementFromPoint?.(box.left + own.x, box.top + own.y);
+            if (there === node) ({ x, y } = own);
+          }
           return { x, y, left: box.left + x, top: box.top + y };
         };
         const hit = () => {
@@ -884,7 +1113,7 @@ export class SyncPlayer {
         }
         const { left, top } = node.getBoundingClientRect();
         return { ...inBox(), ratio: devicePixelRatio, screen: { x: stand.x + left, y: stand.y + top } };
-      }, { at: event.at, exact, show: event.k !== "move", hidden });
+      }, { at: event.at, exact, by, show: event.k !== "move", hidden });
       const box = await element.boundingBox();
       if (!box) throw new Error("the same element is not visible");
       return { x: box.x + spot.x, y: box.y + spot.y, ratio: spot.ratio, off: this.firefox ? undefined : { x: spot.screen.x - box.x, y: spot.screen.y - box.y } };
@@ -900,6 +1129,8 @@ export class SyncPlayer {
   async stop() {
     this.stopped = true;
     this.queue.length = 0;
+    await within(Promise.resolve(this.running), 1_000).catch(() => {});
+    await within(this.release(), 1_000).catch(() => {});
     this.keepActive(false);
     await this.awake?.session.detach().catch(() => {});
     for (const off of this.offs.splice(0)) off();
@@ -930,7 +1161,7 @@ export function createSyncOwner(context) {
       }
       if (payload.do === "front") { await recorder?.front(payload.page); return null; }
       if (payload.do === "play") {
-        player ??= new SyncPlayer(context, (value) => { last = value; });
+        player ??= new SyncPlayer(context, (value) => { last = value; }, payload.profile);
         for (const event of payload.events) player.play(event);
         return { missed: player.missed, last };
       }
@@ -997,9 +1228,10 @@ async function followerOf(chromium, target, report, gone) {
     let sending;
     let missed = 0;
     let live = true;
+    const play = (events) => ownerCall(target.owner, { do: "play", profile: target.id, events });
     const send = async () => {
       while (live && pending.length) {
-        const result = await ownerCall(target.owner, { do: "play", events: pending.splice(0) });
+        const result = await play(pending.splice(0));
         if (result.missed > missed) { missed = result.missed; report({ ...result.last, missed }); }
       }
     };
@@ -1007,10 +1239,10 @@ async function followerOf(chromium, target, report, gone) {
       pending.push(...events);
       sending ??= send().catch(() => { if (live) { live = false; gone(); } }).finally(() => { sending = undefined; });
     };
-    await ownerCall(target.owner, { do: "play", events: [] });
+    await play([]);
     // Misses are known only after the actions ran.
     const timer = setInterval(() => {
-      if (live && !sending) void ownerCall(target.owner, { do: "play", events: [] }).then((result) => {
+      if (live && !sending) void play([]).then((result) => {
         if (result.missed > missed) { missed = result.missed; report({ ...result.last, missed }); }
       }, () => { if (live) { live = false; gone(); } });
     }, 2_000);
@@ -1018,7 +1250,7 @@ async function followerOf(chromium, target, report, gone) {
   }
   const { browser, context } = await attach(chromium, target);
   browser.on("disconnected", gone);
-  const player = new SyncPlayer(context, report);
+  const player = new SyncPlayer(context, report, target.id);
   return { play: (event) => player.play(event), stop: async () => { await player.stop(); await browser.close().catch(() => {}); } };
 }
 
@@ -1053,7 +1285,7 @@ async function main() {
   const all = (event) => { for (const follower of followers.values()) follower.play(event); };
   leader = await leaderOf(chromium, request.leader, (event) => {
     if (event.k === "close" && active === event.page) active = undefined;
-    const acts = event.page && !["open", "close", "goto", "at"].includes(event.k);
+    const acts = event.page && !["open", "close", "goto", "at", "release"].includes(event.k);
     if (acts && active !== event.page) {
       const changed = active !== undefined;
       active = event.page;
