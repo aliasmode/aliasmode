@@ -492,3 +492,50 @@ diff --git a/lib/server/chromium/chromium.js b/lib/server/chromium/chromium.js
        const browserOptions = {
          slowMo: options.slowMo,
          name: "chromium",
+diff --git a/lib/server/chromium/crExecutionContext.js b/lib/server/chromium/crExecutionContext.js
+--- a/lib/server/chromium/crExecutionContext.js
++++ b/lib/server/chromium/crExecutionContext.js
+@@ -63,7 +63,7 @@ class CRExecutionContext {
+       throw new js.JavaScriptErrorInEvaluate((0, import_crProtocolHelper.getExceptionMessage)(exceptionDetails));
+     return createHandle(context, remoteObject);
+   }
+-  async evaluateWithArguments(expression, returnByValue, utilityScript, values, handles) {
++  async evaluateWithArguments(expression, returnByValue, utilityScript, values, handles, userGesture) {
+     const { exceptionDetails, result: remoteObject } = await this._client.send("Runtime.callFunctionOn", {
+       functionDeclaration: expression,
+       objectId: utilityScript._objectId,
+@@ -74,7 +74,9 @@ class CRExecutionContext {
+       ],
+       returnByValue,
+       awaitPromise: true,
+-      userGesture: true
++      // AliasMode: a script in Playwright's own world (snapshot, title, state checks) is no click of the user, so it
++      // gives the page's scripts no right to open windows or play sound. A script run on purpose says so.
++      userGesture: userGesture ?? utilityScript._context.world !== "utility"
+     }).catch(rewriteError);
+     if (exceptionDetails)
+       throw new js.JavaScriptErrorInEvaluate((0, import_crProtocolHelper.getExceptionMessage)(exceptionDetails));
+diff --git a/lib/server/javascript.js b/lib/server/javascript.js
+--- a/lib/server/javascript.js
++++ b/lib/server/javascript.js
+@@ -63,9 +63,9 @@ class ExecutionContext extends import_instrumentation.SdkObject {
+   rawEvaluateHandle(expression) {
+     return this._raceAgainstContextDestroyed(this.delegate.rawEvaluateHandle(this, expression));
+   }
+-  async evaluateWithArguments(expression, returnByValue, values, handles) {
++  async evaluateWithArguments(expression, returnByValue, values, handles, userGesture) {
+     const utilityScript = await this.utilityScript();
+-    return this._raceAgainstContextDestroyed(this.delegate.evaluateWithArguments(expression, returnByValue, utilityScript, values, handles));
++    return this._raceAgainstContextDestroyed(this.delegate.evaluateWithArguments(expression, returnByValue, utilityScript, values, handles, userGesture));
+   }
+   getProperties(object) {
+     return this._raceAgainstContextDestroyed(this.delegate.getProperties(object));
+@@ -214,7 +214,7 @@ async function evaluateExpression(context, expression, options, ...args) {
+   const utilityScriptValues = [options.isFunction, options.returnByValue, expression, args.length, ...args];
+   const script = `(utilityScript, ...args) => utilityScript.evaluate(...args)`;
+   try {
+-    return await context.evaluateWithArguments(script, options.returnByValue || false, utilityScriptValues, utilityScriptObjects);
++    return await context.evaluateWithArguments(script, options.returnByValue || false, utilityScriptValues, utilityScriptObjects, options.userGesture);
+   } finally {
+     toDispose.map((handlePromise) => handlePromise.then((handle) => handle.dispose()));
+   }

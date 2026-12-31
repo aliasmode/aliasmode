@@ -1,0 +1,68 @@
+// What a page can see of the agent's and MCP tools: the patched Playwright library against a fake browser that
+// records what it is told. agent-hand-browser.test.ts has the same against a real one.
+import { expect, test } from "bun:test";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+type Message = { method: string; params: any };
+
+/** A Chromium with one tab. Context 1 is the page's own world, context 2 Playwright's. */
+async function withChromium(run: (page: any, browser: any, sent: Message[]) => Promise<void>) {
+  const sent: Message[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch: (request, srv) => srv.upgrade(request) ? undefined : new Response("no", { status: 400 }),
+    websocket: {
+      message(ws, raw) {
+        const { id, method, sessionId, params } = JSON.parse(String(raw));
+        sent.push({ method, params });
+        const context = (contextId: number, name: string) => ws.send(JSON.stringify({ method: "Runtime.executionContextCreated", sessionId, params: { context: {
+          id: contextId, uniqueId: String(contextId), origin: "", name, auxData: { frameId: "tab", isDefault: !name, type: name ? "isolated" : "default" },
+        } } }));
+        const answers: Record<string, () => object> = {
+          "Browser.getVersion": () => ({ product: "Chrome/160.0.0.0", userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/160.0.0.0" }),
+          "Page.getFrameTree": () => ({ frameTree: { frame: { id: "tab", loaderId: "load", url: "https://example.com/", securityOrigin: "https://example.com", mimeType: "text/html" } } }),
+          "Runtime.evaluate": () => ({ result: { type: "object", objectId: `utility script ${params.contextId}` } }),
+          "Runtime.callFunctionOn": () => ({ result: { type: "string", value: "x" } }),
+        };
+        ws.send(JSON.stringify({ id, result: answers[method]?.() ?? {}, ...(sessionId ? { sessionId } : {}) }));
+        if (method === "Runtime.enable") context(1, "");
+        if (method === "Page.createIsolatedWorld") context(2, params.worldName);
+        if (method === "Target.setAutoAttach" && !sessionId) {
+          ws.send(JSON.stringify({ method: "Target.attachedToTarget", params: {
+            sessionId: "tab-session",
+            targetInfo: { targetId: "tab", type: "page", title: "", url: "https://example.com/", attached: true, canAccessOpener: false, browserContextId: "default" },
+            waitingForDebugger: false,
+          } }));
+        }
+      },
+    },
+  });
+  const { chromium } = require("playwright-core");
+  try {
+    const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${server.port}/devtools/browser/test`, { timeout: 5_000 });
+    await run(browser.contexts()[0].pages()[0], browser, sent);
+    await browser.close();
+  } finally {
+    server.stop(true);
+  }
+}
+
+const calls = (sent: Message[]) => sent.filter((message) => message.method === "Runtime.callFunctionOn").map((message) => message.params);
+
+test("only a script that is run on purpose counts as a click of the user", async () => {
+  await withChromium(async (page, browser, sent) => {
+    await page.title();
+    expect(calls(sent).map((call) => call.userGesture)).toEqual([false]);
+
+    sent.length = 0;
+    await page.evaluate(() => 1);
+    expect(calls(sent).map((call) => call.userGesture)).toEqual([true]);
+
+    // browser_evaluate runs in Playwright's world, and the agent asked for it.
+    sent.length = 0;
+    const { toImpl } = browser._connection;
+    await toImpl(page.mainFrame()).evaluateExpression("1", { world: "utility", userGesture: true });
+    expect(calls(sent).map((call) => call.userGesture)).toEqual([true]);
+  });
+});
