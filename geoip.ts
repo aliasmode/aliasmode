@@ -5,10 +5,11 @@ import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
 import type { ProxySpec } from "./types.ts";
 import { canonicalTimezone, localeForCountry, localeForTimezone } from "./profile-locale.ts";
 import { canonicalIp } from "./ip.ts";
+import { noteServerDate } from "./clock.ts";
 import { deterministicSeed, seedFraction } from "./fingerprint.ts";
 import { TIMEZONE_CITIES } from "./timezone-cities.ts";
 
-export type FetchLike = (url: string, init: RequestInit) => Promise<{ json(): Promise<any> }>;
+export type FetchLike = (url: string, init: RequestInit) => Promise<{ headers?: Headers; json(): Promise<any> }>;
 
 function readExactly(socket: Socket, length: number, timeoutMs: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -155,7 +156,11 @@ export async function lookupExitLocation(
     } as RequestInit;
     const ask = async (url: string, signal: AbortSignal, read: (row: Record<string, unknown>) => ExitLocation | null) => {
       try {
-        const raw: unknown = await (await fetchFn(url, { ...init, signal })).json();
+        const startedAt = Date.now();
+        const response = await fetchFn(url, { ...init, signal });
+        const answeredAt = Date.now();
+        const raw: unknown = await response.json();
+        noteServerDate(response.headers?.get("date"), startedAt, answeredAt);
         return raw && typeof raw === "object" && !Array.isArray(raw) ? read(raw as Record<string, unknown>) : null;
       } catch {
         return null;

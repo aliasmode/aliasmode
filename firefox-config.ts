@@ -11,7 +11,7 @@ import { isIP } from "node:net";
 import { availableParallelism } from "node:os";
 import type { ChromiumRuntime, FirefoxProfileConfig, JsonValue, Profile, ProfileEngine } from "./types.ts";
 import fonts from "camoufox-js/dist/mappings/fonts.config.js";
-import { deterministicSeed, hostOsRelease, launchWindow, platformFromUA, seedFraction } from "./fingerprint.ts";
+import { deterministicSeed, hostOsRelease, launchWindow, platformFromUA, profileClockOffset, seedFraction } from "./fingerprint.ts";
 import { canonicalTimezone, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
 import { isSoftwareRenderer } from "./software-host.ts";
 import { firefoxMediaDevices, firefoxSpeechdGrid, firefoxVoices, type PersonaOs } from "./firefox-media.ts";
@@ -435,6 +435,8 @@ export function firefoxLaunchConfig(
   // Without these, profiles on one computer read back the same canvas and WebGL pixels.
   config["aliasmode:canvasSeed"] ??= seed("aliasmode:canvasSeed");
   const os = firefoxPersonaOs(profile, config);
+  // Without it all profiles show the error of this computer's clock. An engine without the key ignores it.
+  config["clock:offset"] = profileClockOffset(profile.fingerprintSeed, os);
   const graphics = replacedGraphics(profile, config, intelMac);
   if (graphics) {
     for (const key of Object.keys(config)) if (/^webGl2?:/.test(key)) delete config[key];

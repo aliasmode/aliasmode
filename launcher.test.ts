@@ -10,6 +10,7 @@ import { ProfileStore } from "./store.ts";
 import { AutofillBridge } from "./autofill-bridge.ts";
 import { CloudBrowserCoordinator } from "./cloud-browser.ts";
 import { PendingSyncQueue } from "./pending-sync.ts";
+import { noteServerDate } from "./clock.ts";
 import { profileGeolocation, type ExitLocation } from "./geoip.ts";
 import { autofillExtensionDir } from "./autofill-extension.ts";
 import {
@@ -2123,6 +2124,29 @@ test("start imports unexpired cookies for any site without a platform selection"
     expect(injected).toEqual([cookies.slice(0, 2)]);
     expect(store.getProfile(profile.id)!.seeded).toBe(true);
   } finally {
+    await launcher.stop(profile.id);
+    store.close();
+  }
+});
+
+test("a computer whose clock is five days ahead still imports a cookie that lives two more days", async () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  const right = Date.now() - 5 * 86_400_000;
+  store.upsertProfile({ ...profile, platform: "", cookies: [
+    { name: "SID", value: "session", domain: ".example.com", path: "/", expires: right / 1000 + 2 * 86_400 },
+    { name: "expired", value: "old", domain: ".example.net", path: "/", expires: right / 1000 - 3600 },
+  ] });
+  const injected: string[][] = [];
+  const launcher = newLauncher(store, fleet(), [], undefined, undefined, {
+    ensureCookies: async (_ws, cookies) => { injected.push(cookies.map(({ name }) => name)); return { injected: true }; },
+  });
+  noteServerDate(new Date(right).toUTCString(), Date.now(), Date.now());
+  try {
+    await launcher.start(profile.id);
+    expect(injected).toEqual([["SID"]]);
+  } finally {
+    noteServerDate(new Date().toUTCString(), Date.now(), Date.now());
     await launcher.stop(profile.id);
     store.close();
   }

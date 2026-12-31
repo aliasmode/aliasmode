@@ -33,6 +33,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dlopen, ptr } from "bun:ffi";
 import type { CookieRecord, LaunchInfo, LaunchPersona, Profile, ProxySpec } from "./types.ts";
 import type { ProfileStore } from "./store.ts";
+import { clockError } from "./clock.ts";
 import { lookupProxyExitLocation, profileGeolocation, type ExitLocation, type ProfileGeolocation } from "./geoip.ts";
 import { proxyId } from "./proxy-pool.ts";
 import { canonicalTimezone, localeAfterProxyExit } from "./profile-locale.ts";
@@ -451,7 +452,7 @@ export function launchIdentityChanged(profile: Profile, launch: Pick<LaunchInfo,
 }
 
 function cookieIsCurrent(c: CookieRecord): boolean {
-  const nowSec = Date.now() / 1000;
+  const nowSec = (Date.now() - clockError()) / 1000;
   const expires = Number(c.expires);
   return c.expires === undefined || expires < 0 || expires > nowSec;
 }

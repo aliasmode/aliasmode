@@ -6,7 +6,7 @@
  * CertificateTransparencyAskBeforeEnabling, the built-in AI features), how a Chromium build keeps text as wide as stock
  * and WebGL as the card draws it (--fingerprint-noise=2,fonts=0,webgl=0; --text-gamma and --text-contrast), the
  * profile's own scroll bars on a Mac
- * (OverlayScrollbar), no wish for less motion (--force-prefers-no-reduced-motion), and the size and place of the
+ * (OverlayScrollbar), the clock error of the profile (--fingerprint-clock-offset, clock:offset), no wish for less motion (--force-prefers-no-reduced-motion), and the size and place of the
  * window: every profile opened the same window until each got its own (launchWindow), and the real window of a
  * Firefox profile of another system leaves out or adds the border that Windows gives a window.
  */
