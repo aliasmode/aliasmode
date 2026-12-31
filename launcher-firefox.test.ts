@@ -480,6 +480,33 @@ test("a Firefox window opens inside a display smaller than the profile's screen,
   expect(f.store.getProfile(profile.id)!.firefox).toEqual(profile.firefox);
 });
 
+test("a macOS Firefox profile on Windows is drawn at 1 or 2: no Mac has 125% or 150%", async () => {
+  const ratio = "layout.css.devPixelsPerPx";
+  for (const [platform, hostScale, hostLines, expected, usable] of [
+    ["win32", 1.25, 1080, "1", { width: 1920, height: 1020 }],
+    ["win32", 1.5, 1600, "2", { width: 1152, height: 612 }],
+    // Other computers draw at 1 or 2 themselves.
+    ["darwin", 2, 1800, undefined, { width: 1536, height: 816 }],
+  ] as const) {
+    const f = fixture(platform, platform === "darwin" ? "arm64" : "x64");
+    const config = { ...f.profile.firefox!.config, "navigator.platform": "MacIntel", "screen.width": 2560, "screen.height": 1440 };
+    f.store.upsertProfile({ ...f.profile, platformOs: "macos", firefox: { ...f.profile.firefox!, config } });
+    const profile = f.store.getProfile(f.profile.id)!;
+    const launcher = new Launcher({ ...f.options, hostScale, hostLines, hostAvail: { width: 1536, height: 816 } });
+    await launcher.start(profile.id);
+    expect((f.prefs() as Record<string, unknown>)[ratio]).toBe(expected as any);
+    // The window fits the display in the pixels of that ratio.
+    expect(f.config()).toMatchObject(firefoxLaunchConfig(profile, WINDOW, undefined, undefined, undefined, usable));
+    expect(await launcher.stop(profile.id)).toBe(true);
+  }
+  // A Windows profile keeps the display's own scale.
+  const f = fixture();
+  const launcher = new Launcher({ ...f.options, hostScale: 1.25, hostLines: 1080 });
+  await launcher.start(f.profile.id);
+  expect(f.prefs()).not.toHaveProperty([ratio]);
+  expect(await launcher.stop(f.profile.id)).toBe(true);
+});
+
 test("Firefox rejects unsupported host tuples without changing saved config", async () => {
   for (const [platform, arch] of [["linux", "arm64"], ["win32", "arm64"]] as const) {
     const f = fixture(platform, arch);
@@ -913,7 +940,7 @@ test("a Firefox profile of another OS opens with that OS's font pack", async () 
   const fontsDir = join(f.options.chromiumRuntimeRoot!, "firefox-fonts", "macos", "fonts");
   expect(f.config()).toEqual(firefoxLaunchConfig(profile, WINDOW, fontsDir));
   expect(f.config()).toMatchObject({ "aliasmode:fontsDir": fontsDir });
-  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, "win32", "x64"), ...firefoxFontPackPrefs(fontsDir, "win32") });
+  expect(f.prefs()).toEqual({ ...firefoxStartupPrefs(profile, "win32", "x64"), ...firefoxFontPackPrefs(fontsDir, "win32"), "layout.css.devPixelsPerPx": "1" });
   // The profile gets the stock fonts of macOS, not the ones of this Windows computer.
   expect(f.prefs()).toMatchObject({ "font.name-list.emoji": "Apple Color Emoji", "font.name-list.serif.x-western": "Times, Times New Roman" });
   // The saved identity never stores the folder of this computer.
