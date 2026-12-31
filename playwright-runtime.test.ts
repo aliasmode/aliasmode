@@ -533,7 +533,7 @@ test("native capture names a closed origin that the browser does not open and re
   });
 });
 
-test("a hung origin read is bounded, starts no further read, and keeps the cookies", async () => {
+test("a tab that hangs costs only its own origin, and the save keeps everything else", async () => {
   const reads: string[] = [];
   const page = (origin: string, hang: boolean) => ({
     url: () => `${origin}/`,
@@ -552,12 +552,38 @@ test("a hung origin read is bounded, starts no further read, and keeps the cooki
   const started = Date.now();
   const result = JSON.parse(await captureSession({ contexts: () => [context] }, {}, { originReadTimeoutMs: 50 }));
   expect(Date.now() - started).toBeLessThan(2_000);
-  expect(reads).toEqual(["https://a-busy.example"]);
+  expect(reads).toEqual(["https://a-busy.example", "https://b-live.example"]);
   expect(result).toEqual({
     cookies: [{ name: "sid", value: "fresh", domain: ".example.com", path: "/" }],
-    origins: [],
+    origins: [{ origin: "https://b-live.example", localStorage: [{ name: "token", value: "https://b-live.example" }] }],
     tabs: ["https://a-busy.example/", "https://b-live.example/"],
-    unreadableOrigins: ["https://a-busy.example", "https://b-live.example"],
+    unreadableOrigins: ["https://a-busy.example"],
+  });
+});
+
+test("a hung read on the hidden page starts no further read there", async () => {
+  const reads: string[] = [];
+  const context = {
+    pages: () => [],
+    async cookies() { return []; },
+    async newPage() {
+      return storagePage((origin) => { reads.push(origin); return new Promise(() => {}); });
+    },
+  };
+  const result = JSON.parse(await captureSession({ contexts: () => [context] }, {
+    captureSeed: { origins: ["https://a.example", "https://b.example"] },
+  }, { nativeStorage: true, originReadTimeoutMs: 50 }));
+  expect(reads).toEqual(["https://a.example"]);
+  expect(result.unreadableOrigins).toEqual(["https://a.example", "https://b.example"]);
+});
+
+test("a save keeps the address of a page that answers nothing and leaves its storage to the saved copy", async () => {
+  const context = { pages: () => [], async cookies() { return []; } };
+  expect(JSON.parse(await captureSession({ contexts: () => [context] }, {}, { blocked: ["https://asking.example/page"] }))).toEqual({
+    cookies: [],
+    origins: [],
+    tabs: ["https://asking.example/page"],
+    unreadableOrigins: ["https://asking.example"],
   });
 });
 
@@ -693,6 +719,21 @@ for (const nativeStorage of [false, true]) {
     })).toEqual(["https://one.example", "http://plain.example", "https://two.example"]);
   });
 }
+
+test("cookies that ask for more than the browser keeps expire each at a moment of its own", async () => {
+  const jar = new Map<string, number>();
+  const context = {
+    pages: () => [],
+    async clearCookies() {},
+    async addCookies(list: Array<{ name: string; expires: number }>) { for (const { name, expires } of list) jar.set(name, expires); },
+  };
+  const names = ["a", "b", "c", "d"];
+  const far = names.map((name) => ({ name, value: "1", domain: ".example.com", path: "/", expires: 4_000_000_000 }));
+  await restoreSession({}, context, { bundle: JSON.stringify({ cookies: far, origins: [] }), urls: [] });
+  const moments = [...jar.values()].map((expires) => expires - Date.now() / 1000);
+  expect(new Set(jar.values()).size).toBe(names.length);
+  expect(moments.every((seconds) => seconds > 399 * 86_400 && seconds <= 400 * 86_400)).toBe(true);
+});
 
 test("one cookie that the browser refuses does not stop the others", async () => {
   // A browser refuses the whole list, and Firefox drops a cookie that lives longer than 400 days.
@@ -2374,7 +2415,7 @@ test("Firefox opens saved tabs in the window of the empty first page, not in new
       url: () => url,
       async goto(target: string) { url = target; visits.push(`${name} ${target}`); },
       // A page opens the next tab with window.open.
-      async evaluate() { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); },
+      async evaluate(script: () => unknown) { if (String(script).includes("open")) { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); } },
       async bringToFront() { front = name; },
       async close() {},
     };
@@ -2407,7 +2448,7 @@ test("Firefox opens a page beside the open tabs and shows it, leaving them untou
   const makePage = (name: string, url: string) => ({
     url: () => url,
     async goto(target: string) { url = target; visits.push(`${name} ${target}`); },
-    async evaluate() { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); },
+    async evaluate(script: () => unknown) { if (String(script).includes("open")) { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); } },
     async bringToFront() { front = name; },
     async close() { closed.push(name); },
   });

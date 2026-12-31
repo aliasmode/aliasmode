@@ -77,6 +77,16 @@ test("each Firefox launch gets canvas and text seeds, voices and media devices f
   expect(other["aliasmode:canvasSeed"]).not.toBe(first["aliasmode:canvasSeed"]);
 });
 
+test("a profile without a stored oscpu gets its own system's at launch, not the computer's", () => {
+  const oscpu = (platform: string, stored?: string) => firefoxLaunchConfig(profile(7, {
+    "navigator.platform": platform, ...(stored ? { "navigator.oscpu": stored } : {}),
+  }))["navigator.oscpu"];
+  expect(["Win32", "MacIntel", "Linux x86_64"].map((platform) => oscpu(platform))).toEqual([
+    "Windows NT 10.0; Win64; x64", "Intel Mac OS X 10.15", "Linux x86_64",
+  ]);
+  expect(oscpu("Win32", "Windows NT 10.0")).toBe("Windows NT 10.0");
+});
+
 test("a Firefox launch keeps a seed, voice list or media device set that the profile stores", () => {
   const config = firefoxLaunchConfig(profile(7, { "aliasmode:canvasSeed": 42, voices: [], "voices:blockIfNotDefined": false, "mediaDevices:enabled": false }));
   expect(config).toMatchObject({ "aliasmode:canvasSeed": 42, voices: [], "voices:blockIfNotDefined": false, "mediaDevices:enabled": false });

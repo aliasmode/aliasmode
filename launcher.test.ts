@@ -4564,10 +4564,10 @@ test("clearCache removes cache dirs, preserves the session, and skips a live bro
   await launcher.stop("k1d0cd11");
   // The post-stop cache delete runs on after stop() returns.
   await (launcher as any).cacheClears.get("k1d0cd11");
-  // Site caches under the cap stay for the next open; Service Worker data goes.
+  // Service workers and site caches under the cap stay for the next open.
   expect(existsSync(cacheDir)).toBe(true);
-  expect(existsSync(scriptCache)).toBe(false);
-  expect(existsSync(cacheStorage)).toBe(false);
+  expect(existsSync(scriptCache)).toBe(true);
+  expect(existsSync(cacheStorage)).toBe(true);
   expect(existsSync(cookies)).toBe(true);
   expect(existsSync(localStorage)).toBe(true);
   rmSync(dataRoot, { recursive: true, force: true });
@@ -4598,6 +4598,18 @@ test("after a stop, site caches stay up to 35 MB, the compiled-script cache goin
   expect(await cycle(10, 20)).toEqual([true, true]);
   expect(await cycle(20, 20)).toEqual([false, true]);
   expect(await cycle(0, 40)).toEqual([true, false]);
+
+  // Over the limit, the Cache Storage of single sites goes first, the largest first.
+  const sites = "Default/Service Worker/CacheStorage";
+  sized(`${sites}/small`, 2);
+  sized(`${sites}/large`, 30);
+  sized("Default/Service Worker/ScriptCache", 1);
+  expect(await cycle(5, 10)).toEqual([true, true]);
+  expect(["small", "large"].map((name) => existsSync(join(base, ...sites.split("/"), name)))).toEqual([true, false]);
+  expect(existsSync(join(base, "Default", "Service Worker", "ScriptCache"))).toBe(true);
+  // The page cache alone is over the limit: it goes, and a small site keeps its caches.
+  expect(await cycle(0, 40)).toEqual([true, false]);
+  expect(existsSync(join(base, ...sites.split("/"), "small"))).toBe(true);
   store.close();
 });
 

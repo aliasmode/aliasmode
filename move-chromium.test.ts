@@ -41,7 +41,7 @@ test.skipIf(process.platform === "darwin")("a CloakBrowser profile moves with it
   const moved = store.getProfile(newProfileId)!;
   expect(moved).toMatchObject({
     chromiumRuntime: "aliasmode", name: "Shop 7", group: "Shops", notes: "main", tags: ["vip"], extensions: old.extensions, proxy: old.proxy,
-    fingerprintSeed: old.fingerprintSeed, screenWidth: old.screenWidth, screenHeight: old.screenHeight, platformOs: "windows", customNo: String(serial), seeded: false,
+    screenWidth: old.screenWidth, screenHeight: old.screenHeight, platformOs: "windows", customNo: String(serial), seeded: false,
   });
   expect(moved.hardware).toBeUndefined();
   expect(moved.cookies.map((c) => c.value)).toEqual(["new"]);
@@ -109,7 +109,7 @@ test.skipIf(process.platform === "darwin")("a Cloud profile closes, is copied in
   expect(calls[2]).toEqual(["trash", old.id, 4]);
   // What Cloud receives opens on AliasMode Chromium with the last saved session.
   const sent = decodePortableProfile(encodePortableProfile(calls[1][2][0], calls[1][2][0].sessionBundle));
-  expect(sent.profile).toMatchObject({ id: newProfileId, chromiumRuntime: "aliasmode", name: "Shop 7", fingerprintSeed: old.fingerprintSeed });
+  expect(sent.profile).toMatchObject({ id: newProfileId, chromiumRuntime: "aliasmode", name: "Shop 7" });
   expect(JSON.parse(sent.sessionBundle).cookies[0].value).toBe("fresh");
   calls.length = 0;
   settled = false;

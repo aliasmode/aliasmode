@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MAX_BYTES, VERSION, operatePersistentContext } from "./playwright-worker.mjs";
+import { MAX_BYTES, VERSION, operatePersistentContext, pageAnswer } from "./playwright-worker.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -410,6 +410,14 @@ async function run() {
   // Clients connected to the Playwright server. The Local API hands its URL out on every start,
   // so full network detail follows connected clients, not the server's existence.
   let playwrightClients = 0;
+  // Without a listener the driver answers a page's dialogs (alert, confirm, prompt, "leave page?") at once,
+  // so the user never gets to. A connected script keeps the driver's own behaviour, as in Chromium.
+  const leaveToUser = () => {};
+  const updateDialogs = () => {
+    context.off?.("dialog", leaveToUser);
+    if (!playwrightClients) context.on?.("dialog", leaveToUser);
+  };
+  updateDialogs();
   // An engine before the lean network build does not know the method; it keeps full detail.
   const updateNetworkDetail = () => context?._connection?.toImpl?.(context)?._browser?.session
     ?.send("Browser.setNetworkDetail", { enabled: !!(official || playwrightClients) })
@@ -426,6 +434,7 @@ async function run() {
     playwrightServer = undefined;
     playwrightEndpoint = undefined;
     playwrightClients = 0;
+    updateDialogs();
     try {
       await current?.close();
     } finally {
@@ -451,10 +460,12 @@ async function run() {
       playwrightServer = bridge;
       bridge._wsServer?._wsServer?.on("connection", (ws) => {
         playwrightClients++;
+        updateDialogs();
         void updateNetworkDetail();
         ws.once("close", () => {
           if (playwrightServer !== bridge) return;
           playwrightClients--;
+          updateDialogs();
           void updateNetworkDetail();
         });
       });
@@ -533,7 +544,7 @@ async function run() {
     if (name === "list-tabs") {
       const targets = pageTargets();
       return Promise.all(context.pages().map(async (page, index) => ({
-        ...targets[index], title: await page.title().catch(() => ""),
+        ...targets[index], title: await pageAnswer(page.title()).catch(() => ""),
       })));
     }
     if (name === "bring-to-front") {
@@ -543,10 +554,13 @@ async function run() {
       // Raising a page also selects its tab, so without a target raise the tab already shown.
       let page = payload.targetId ? pageFor(targets.find((item) => item.id === payload.targetId)) : undefined;
       if (!payload.targetId) {
+        // A tab with an open dialog does not answer. When no other says that it is shown, it is the one.
+        let silent;
         for (const candidate of pages) {
-          if (await candidate.evaluate(() => document.visibilityState === "visible").catch(() => false)) { page = candidate; break; }
+          const shown = pageAnswer(candidate.evaluate(() => document.visibilityState === "visible"));
+          if (await shown.catch(() => { silent ??= candidate; return false; })) { page = candidate; break; }
         }
-        page ??= pages[0];
+        page ??= silent ?? pages[0];
       }
       if (!page) throw typed("operation_failed");
       await page.bringToFront();
