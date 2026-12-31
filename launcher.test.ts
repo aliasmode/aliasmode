@@ -4613,6 +4613,30 @@ test("after a stop, site caches stay up to 35 MB, the compiled-script cache goin
   store.close();
 });
 
+test("on a Mac, a profile's compiled shaders have a folder of their own, which goes with its cache, its identity and the profile", async () => {
+  const store = seeded();
+  const f = fleet();
+  const root = mkdtempSync(join(tmpdir(), "cloak-mac-shaders-"));
+  const launcher = (hostPlatform: NodeJS.Platform) => new Launcher({
+    store, binaryPath: "/fake", dataRoot: join(root, "profiles"), spawn: f.spawn, fetch: f.fetchFn, findProfileDirHolderPids: async () => [],
+    hostPlatform, macUserDir: () => `${root}/0/`,
+  });
+  const mac = launcher("darwin");
+  const profile = { ...store.getProfile("k1d0cd11")!, chromiumRuntime: "aliasmode" as const };
+  const given = (host: Launcher) => host.buildArgs(profile, 9333, "/data", []).filter((arg) => arg.startsWith("--aliasmode-shader-cache"));
+  expect([given(mac), given(launcher("linux")), given(launcher("win32"))]).toEqual([["--aliasmode-shader-cache=aliasmode-k1d0cd11"], [], []]);
+
+  const folders = (id: string) => ["0", "C", "T"].map((folder) => join(root, folder, `aliasmode-${id}`));
+  const removals = [() => mac.clearCache("k1d0cd11"), () => mac.resetUserData("k1d0cd11"), () => mac.removeUserDataDir("k1d0cd11")];
+  for (const remove of removals) {
+    for (const folder of [...folders("k1d0cd11"), ...folders("another")]) mkdirSync(join(folder, "com.apple.metal"), { recursive: true });
+    await remove();
+    expect([folders("k1d0cd11"), folders("another")].map((all) => all.filter(existsSync).length)).toEqual([0, 3]);
+  }
+  rmSync(root, { recursive: true, force: true });
+  store.close();
+});
+
 test("clearCache refuses ids that escape the data root (path-traversal safety)", async () => {
   const store = seeded(); // only knows k1d0cd11
   const f = fleet();

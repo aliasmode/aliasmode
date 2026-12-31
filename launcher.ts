@@ -10,6 +10,7 @@
  * persistent browser state without replacing cookies changed by the browser.
  */
 
+import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import {
   closeSync,
@@ -622,6 +623,8 @@ export interface LauncherOptions {
   enforceHostCompatibility?: boolean;
   /** Injectable host tuple for compatibility-policy tests. */
   hostPlatform?: NodeJS.Platform;
+  /** One of the three folders that macOS keeps for the user's programs, beside the other two. Defaults to asking getconf. */
+  macUserDir?: () => string;
   /** Injectable Windows DPAPI check for cookie-key tests. Defaults to PowerShell. */
   dpapiKeysReadable?: (keys: string[]) => Promise<boolean[] | null>;
   hostArch?: string;
@@ -915,9 +918,10 @@ async function directoryBytes(dir: string): Promise<number> {
   return total;
 }
 /**
- * The compiled shaders of the graphics driver of a Linux computer. By default all programs of the user share
- * one folder, and a page can time whether a shader is ready: one profile could leave a mark that another
- * reads. It stays across closes like a site cache, since a start without it takes about a second longer.
+ * The compiled shaders of the graphics driver. By default all programs of the user share one folder, and a page
+ * can time whether a shader is ready: one profile could leave a mark that another reads. On Linux this folder in
+ * the user-data dir takes them. It stays across closes like a site cache, since a start without it takes about a
+ * second longer.
  */
 const DRIVER_CACHE_DIR = "driver-shader-cache";
 function driverCacheEnv(userDataDir: string): Record<string, string> {
@@ -925,6 +929,8 @@ function driverCacheEnv(userDataDir: string): Record<string, string> {
   mkdirSync(dir, { recursive: true });
   return { MESA_SHADER_CACHE_DIR: dir, __GL_SHADER_DISK_CACHE_PATH: dir };
 }
+/** A Mac takes a name only: the engine makes a folder of that name in each of the three that macOS keeps for the user's programs. */
+const macShaderCacheName = (profileId: string) => `aliasmode-${profileId}`;
 const SITE_CACHE_DIRS = ["Default/Code Cache", "Default/Cache", DRIVER_CACHE_DIR];
 // One folder for each site's Cache Storage. Chromium sets no limit on it: one site kept about 75 MB.
 const SITE_STORAGE_CACHE_DIR = "Default/Service Worker/CacheStorage";
@@ -1003,6 +1009,7 @@ export class Launcher {
   private navigateFn: LaunchNavigator;
   private enforceHostCompatibility: boolean;
   private hostPlatform: NodeJS.Platform;
+  private macUserDir: () => string;
   private hostArch: string;
   private hostTimezone: string;
   private hostScale: number;
@@ -1130,6 +1137,7 @@ export class Launcher {
     // identity gate must be requested through the conspicuous unsafe option.
     this.enforceHostCompatibility = opts.enforceHostCompatibility ?? !this.unsafeDisableIdentityGates;
     this.hostPlatform = opts.hostPlatform ?? process.platform;
+    this.macUserDir = opts.macUserDir ?? (() => execFileSync("/usr/bin/getconf", ["DARWIN_USER_DIR"], { encoding: "utf8" }).trim());
     this.hostArch = opts.hostArch ?? process.arch;
     this.hostTimezone = opts.hostTimezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     this.hostScale = opts.hostScale ?? hostDisplayScale();
@@ -1653,6 +1661,7 @@ export class Launcher {
     }
     // Pages find the app's own local services and remote-desktop servers on this computer closed.
     if (profile.chromiumRuntime) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
+    if (profile.chromiumRuntime && this.hostPlatform === "darwin") args.push(`--aliasmode-shader-cache=${macShaderCacheName(profile.id)}`);
     // We launch the raw stealth chromium binary, which behaves like stock
     // Chromium: the PRESENCE of --headless (any value, even "false") turns
     // headless ON. So headful = omit the flag entirely; headless = pass it.
@@ -4579,8 +4588,9 @@ export class Launcher {
     const base = this.containedUserDataDir(profileId, op);
     if (!base) return { cleared: false };
     let cleared = false;
-    for (const rel of cacheDirs) {
-      const dir = join(base, rel);
+    const dirs = cacheDirs.map((rel) => join(base, rel));
+    if (cacheDirs.includes(DRIVER_CACHE_DIR)) dirs.push(...this.macShaderFolders(profileId));
+    for (const dir of dirs) {
       try {
         if (existsSync(dir)) {
           // Async: this thread also runs every browser's proxy relay, and a
@@ -4908,8 +4918,14 @@ export class Launcher {
   removeUserDataDir(profileId: string): boolean {
     const dir = this.containedUserDataDir(profileId, "removeUserDataDir");
     if (!dir) return false;
-    rmSync(dir, { recursive: true, force: true });
+    for (const folder of [dir, ...this.macShaderFolders(profileId)]) rmSync(folder, { recursive: true, force: true });
     return true;
+  }
+
+  /** The folders of macShaderCacheName on a Mac, which lie outside the user-data dir. */
+  private macShaderFolders(profileId: string): string[] {
+    if (this.hostPlatform !== "darwin") return [];
+    return ["0", "C", "T"].map((folder) => join(dirname(this.macUserDir()), folder, macShaderCacheName(profileId)));
   }
 
   /**
@@ -4927,7 +4943,7 @@ export class Launcher {
     // A leaked browser would hold its files open; on Windows the delete then fails partway.
     if (existsSync(dir)) await this.reapForeignProfileDirHolders(profileId, dir);
     // Async, as in clearCacheDirs: a synchronous delete of a large profile stalls every proxy relay.
-    await rm(dir, { recursive: true, force: true });
+    for (const folder of [dir, ...this.macShaderFolders(profileId)]) await rm(folder, { recursive: true, force: true });
   }
 
   /** Whether this computer already deleted the profile's browser data for the New identity with this token. */
