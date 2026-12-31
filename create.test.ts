@@ -155,12 +155,15 @@ test("a new profile's screen is a usual display of its system, not smaller than 
   // Without a known display any display of the system can be picked.
   expect(draws("windows", null, 1, "macos", "firefox")).toEqual(new Set(["1920x1080", "3440x1440", "2560x1440"]));
 
-  // No Windows or Linux computer has the screen of a MacBook.
+  // No Windows or Linux computer has the screen of a MacBook: a display of another system may be 10% smaller.
+  for (const macBook of ["2940x1912", "3024x1964"]) {
+    expect(draws("macos", macBook, 2, "windows", "firefox")).toEqual(new Set(["1440x900", "1440x960", "1920x1080"]));
+  }
+  for (const macBook of ["3420x2214", "3456x2234"]) expect(draws("macos", macBook, 2, "windows", "firefox")).toEqual(new Set(["1920x1080"]));
   for (const macBook of ["2940x1912", "3024x1964", "3420x2214", "3456x2234"]) {
-    expect(draws("macos", macBook, 2, "windows", "firefox")).toEqual(new Set(["1920x1080"]));
     expect(draws("macos", macBook, 2, "linux", "firefox")).toEqual(new Set(["1920x1080"]));
   }
-  expect(draws("macos", "3456x2234", 2, "windows", "chromium")).toEqual(new Set(["2560x1440", "1920x1200", "3440x1440"]));
+  expect(draws("macos", "3456x2234", 2, "windows", "chromium")).toEqual(new Set(["1920x1080", "2560x1440", "1920x1200", "3440x1440", "2560x1080"]));
 
   // No Mac has 125% or 150%: its pages are drawn at 1, or at 2 on a display with more than 1440 lines.
   for (const engine of ["chromium", "firefox"] as const) {

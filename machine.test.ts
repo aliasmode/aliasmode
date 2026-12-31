@@ -48,6 +48,26 @@ test("a new Chromium profile takes a machine that no other profile has, then the
   expect(machines()).toEqual([2, 2, 2, 2, 2, 2]);
 });
 
+test("when every machine is taken, a usual screen is taken again before a rare one", () => {
+  const office = { cores: 8, memory: 15.8, arch: "x64", os: "windows", gpu: "nvidia" };
+  // Displays of 100% that people have: 1920x1080 27%, 3440x1440 1%.
+  const screens = ["1920x1080", "3440x1440"];
+  let next = 0;
+  const make = chromium(NVIDIA);
+  const profiles: Profile[] = [];
+  for (let i = 0; i < 80; i++) {
+    const [screenWidth, screenHeight] = screens[next++ % 2]!.split("x").map(Number) as [number, number];
+    profiles.push(withOwnMachine(() => {
+      const [width, height] = screens[next++ % 2]!.split("x").map(Number) as [number, number];
+      return { ...make(), platformOs: "windows", screenWidth: width, screenHeight: height };
+    }, profiles, office));
+  }
+  const rare = profiles.filter((profile) => profile.screenWidth === 3440).length;
+  // Each machine once, then in proportion to the screens.
+  expect(rare).toBeGreaterThan(0);
+  expect(rare).toBeLessThan(16);
+});
+
 test("a new Mac profile names a chip that was sold with the threads and the memory of this Mac", () => {
   const macBook = { cores: 8, memory: 8, arch: "arm64" };
   const make = chromium(APPLE);

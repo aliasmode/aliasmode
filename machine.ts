@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { availableParallelism, totalmem } from "node:os";
 import tables from "./chromium-data/machines.json";
+import { screenShare, withDefaultBrowser } from "./create.ts";
 import { hostPlatformOs, needsOfficeMachine, platformFromUA } from "./fingerprint.ts";
 import { hostGpu } from "./host-gpu.ts";
 import type { Profile } from "./types.ts";
@@ -83,8 +84,8 @@ export function machineKey(profile: Profile, host = thisComputer()): string {
 const made = new Map<string, string>();
 
 /**
- * A new profile from `make` with a machine that no other profile has, or the one that the fewest have out
- * of 32 tries. Its GPU is one that was sold with as few threads and as little memory as this computer has:
+ * A new profile from `make` with a machine that no other profile has, or else out of 32 tries the one that the
+ * fewest have for the share of people with its screen, so a rare screen is not used as often as a usual one. Its GPU is one that was sold with as few threads and as little memory as this computer has:
  * with any other the engine shows this computer's own, for example an Apple M4 Max with 8 threads. Where the
  * profile needs an office computer (fingerprint.ts), it has 4 threads and 8 GB at most. `others`
  * are the profiles stored on this computer. For a new identity they hold the profile itself, so it leaves
@@ -99,7 +100,8 @@ export function withOwnMachine(make: () => Profile, others: Profile[], host = th
   const cost = (profile: Profile) => {
     const { cores, memory } = drawnMachine(profile, host);
     const machine = machineKey(profile, host);
-    return (cores && memory ? 0 : 1e6) + (office && (cores! > 4 || memory! > 8) ? 1e3 : 0) + [...machines.values()].filter((other) => other === machine).length;
+    const same = [...machines.values()].filter((other) => other === machine).length;
+    return (cores && memory ? 0 : 1e9) + (office && (cores! > 4 || memory! > 8) ? 1e6 : 0) + same / screenShare(profile);
   };
   let lowest = cost(best);
   for (let tries = 1; lowest > 0 && tries < 32; tries++) {
@@ -109,4 +111,15 @@ export function withOwnMachine(make: () => Profile, others: Profile[], host = th
   }
   made.set(best.id, machineKey(best, host));
   return best;
+}
+
+/**
+ * withDefaultBrowser for an imported or moved profile, with the machine rule of a new one (machine.ts).
+ * Each further try draws another seed, unless the profile keeps its own (`keepSeed`).
+ */
+export function withDefaultMachine(profile: Profile, others: Profile[], keepSeed = false): Profile {
+  let tries = 0;
+  return withOwnMachine(() => withDefaultBrowser(tries++ && !keepSeed
+    ? { ...profile, fingerprintSeed: crypto.getRandomValues(new Uint32Array(1))[0]! || 1 }
+    : profile), others);
 }
