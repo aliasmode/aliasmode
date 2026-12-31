@@ -1,5 +1,5 @@
 import { test, expect, setSystemTime } from "bun:test";
-import { headlessDrawingArgs } from "./software-host.ts";
+import { HEADLESS_DRAWING_ENV, headlessDrawingArgs } from "./software-host.ts";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
@@ -6525,7 +6525,7 @@ test("Chromium 155 beta is refused on unsupported hosts before any download", as
 });
 
 test("on a computer that draws in software, AliasMode Chromium shows the host's renderer, no noise, and the profile's text bucket", async () => {
-  const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined, ownCard = false) => {
+  const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined, ownCard = false, headless = false) => {
     const store = new ProfileStore(":memory:");
     // No stored GPU anchor: only the software rendering probe should select the host renderer.
     const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false, undefined, "");
@@ -6548,7 +6548,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
       },
     });
     try {
-      await launcher.start(profile.id);
+      await launcher.start(profile.id, [], { headless });
       await launcher.stop(profile.id);
     } finally {
       store.close();
@@ -6566,6 +6566,8 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   const bucket = textBucket(linux.seed, "linux")!;
   expect(linux.env?.FONTCONFIG_FILE).toEndWith(`${bucket.id}.conf`);
   expect(readFileSync(linux.env!.FONTCONFIG_FILE!, "utf8")).toBe(textBucketFontconfig(bucket, process.env.FONTCONFIG_FILE || undefined));
+  expect(linux.env?.WAYLAND_DISPLAY).toBeUndefined();
+  expect((await launch("linux", "linux", false, false, true)).env).toMatchObject(HEADLESS_DRAWING_ENV);
 
   const windows = await launch("win32", "windows", true);
   expect(windows.args).toContain("--fingerprint-gpu-host");
