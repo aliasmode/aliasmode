@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MAX_BYTES, VERSION, operatePersistentContext } from "./playwright-worker.mjs";
+import { MAX_BYTES, VERSION, operatePersistentContext, pageAnswer } from "./playwright-worker.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -544,7 +544,7 @@ async function run() {
     if (name === "list-tabs") {
       const targets = pageTargets();
       return Promise.all(context.pages().map(async (page, index) => ({
-        ...targets[index], title: await page.title().catch(() => ""),
+        ...targets[index], title: await pageAnswer(page.title()).catch(() => ""),
       })));
     }
     if (name === "bring-to-front") {
@@ -554,10 +554,13 @@ async function run() {
       // Raising a page also selects its tab, so without a target raise the tab already shown.
       let page = payload.targetId ? pageFor(targets.find((item) => item.id === payload.targetId)) : undefined;
       if (!payload.targetId) {
+        // A tab with an open dialog does not answer. When no other says that it is shown, it is the one.
+        let silent;
         for (const candidate of pages) {
-          if (await candidate.evaluate(() => document.visibilityState === "visible").catch(() => false)) { page = candidate; break; }
+          const shown = pageAnswer(candidate.evaluate(() => document.visibilityState === "visible"));
+          if (await shown.catch(() => { silent ??= candidate; return false; })) { page = candidate; break; }
         }
-        page ??= pages[0];
+        page ??= silent ?? pages[0];
       }
       if (!page) throw typed("operation_failed");
       await page.bringToFront();

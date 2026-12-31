@@ -2415,7 +2415,7 @@ test("Firefox opens saved tabs in the window of the empty first page, not in new
       url: () => url,
       async goto(target: string) { url = target; visits.push(`${name} ${target}`); },
       // A page opens the next tab with window.open.
-      async evaluate() { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); },
+      async evaluate(script: () => unknown) { if (String(script).includes("open")) { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); } },
       async bringToFront() { front = name; },
       async close() {},
     };
@@ -2448,7 +2448,7 @@ test("Firefox opens a page beside the open tabs and shows it, leaving them untou
   const makePage = (name: string, url: string) => ({
     url: () => url,
     async goto(target: string) { url = target; visits.push(`${name} ${target}`); },
-    async evaluate() { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); },
+    async evaluate(script: () => unknown) { if (String(script).includes("open")) { openers.push(name); resolveTab?.(makePage(`tab${openers.length}`, "about:blank")); } },
     async bringToFront() { front = name; },
     async close() { closed.push(name); },
   });

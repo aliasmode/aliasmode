@@ -78,6 +78,9 @@ async function within(promise, timeoutMs, onTimeout) {
   } finally { if (timer) clearTimeout(timer); }
 }
 
+// A page with an open dialog answers nothing until the user does, so no operation may wait for it.
+export const pageAnswer = (promise, timeoutMs = 1_000) => within(promise, timeoutMs, () => {});
+
 async function closeWithin(close, timeoutMs = 5_000) {
   if (!close) return true;
   let timer;
@@ -984,6 +987,8 @@ async function shownPageUrls(context, pages, isFirefox) {
 // In Firefox a new page from Playwright is a new window. A page can open a tab in its own window,
 // and "noopener" leaves that tab with no link to the page.
 async function openTabBeside(context, page) {
+  // A page with an open dialog would open the tab only after the user's answer, so it is not asked to.
+  if (!await pageAnswer(page.evaluate(() => 0), 5_000).then(() => true, () => false)) return undefined;
   const opened = context.waitForEvent("page", { timeout: 5_000 });
   try {
     await page.evaluate(() => { globalThis.open("about:blank", "_blank", "noopener"); });

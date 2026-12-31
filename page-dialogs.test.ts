@@ -76,6 +76,11 @@ test.skipIf(!firefox || !existsSync(firefox))("an open Firefox profile leaves a 
     // The driver answered within 100 ms of the question.
     await Bun.sleep(2_000);
     expect(pages.requests.filter((path) => path.startsWith("/answer"))).toEqual([]);
+    // The app's own calls do not wait for the answer: the tray list, "Show window" and a new address.
+    expect(await browser.call("list-tabs")).toHaveLength(1);
+    await browser.call("bring-to-front");
+    await browser.call("navigate", { urls: [pages.other] });
+    expect(pages.requests).toContain("/other");
   } finally {
     await browser.stop();
     pages.stop();
