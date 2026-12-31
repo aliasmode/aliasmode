@@ -328,7 +328,13 @@ async function launchOwner(input, driver) {
   if (input.timezone) process.env.TZ = input.timezone;
   // Fontconfig chooses serif, sans-serif and monospace by the language of the computer: all profiles on a
   // Japanese Linux had the same Japanese fonts. The profile's own language decides.
-  if (process.platform === "linux") process.env.FC_LANG = input.prefs?.["intl.locale.requested"] ?? "en-US";
+  if (process.platform === "linux") {
+    process.env.FC_LANG = input.prefs?.["intl.locale.requested"] ?? "en-US";
+    // The graphics driver's own cache, as driverCacheEnv in launcher.ts does for Chromium.
+    const driverCache = join(input.userDataDir, "driver-shader-cache");
+    mkdirSync(driverCache, { recursive: true });
+    process.env.MESA_SHADER_CACHE_DIR = process.env.__GL_SHADER_DISK_CACHE_PATH = driverCache;
+  }
   process.env.ALIASMODE_FIREFOX_SESSION_GENERATION = input.sessionGeneration ?? input.owner.generation;
   let runtime;
   try { runtime = await driver; } catch { throw typed("runtime_unavailable"); }

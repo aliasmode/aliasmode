@@ -5996,7 +5996,7 @@ test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac o
     const conf = envs[0]?.FONTCONFIG_FILE;
     // The folder that the engine reads the fonts of Windows or macOS from itself.
     const engineFonts = spawned[0]!.filter((arg) => /^--aliasmode-(windows|mac)-fonts=/.test(arg));
-    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, engineFonts, env: envs[0] };
+    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, engineFonts, env: envs[0], userDataDir: launcher.userDataDir(chromium155.id) };
   };
   const linux = await launch("linux", "aliasmode", "windows");
   expect(linux.packs).toEqual(["windows"]);
@@ -6005,13 +6005,16 @@ test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac o
   expect(linux.content).toContain(`<dir>${linux.fontsDir}</dir>`);
   expect(linux.content).toContain(`<include ignore_missing="yes">${process.env.FONTCONFIG_FILE || "/etc/fonts/fonts.conf"}</include>`);
   // Its fonts follow the profile's language, not that of this computer.
-  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no", FC_LANG: "en-US" });
+  // Its graphics driver keeps its shaders in the profile's own folder.
+  const driverCache = join(linux.userDataDir, "driver-shader-cache");
+  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no", FC_LANG: "en-US", MESA_SHADER_CACHE_DIR: driverCache, __GL_SHADER_DISK_CACHE_PATH: driverCache });
   expect(linux.engineFonts).toEqual([`--aliasmode-windows-fonts=${linux.fontsDir}`]);
   const macPersona = await launch("linux", "aliasmode", "macos");
   expect([macPersona.packs, macPersona.engineFonts]).toEqual([["macos"], [`--aliasmode-mac-fonts=${macPersona.fontsDir}`]]);
   // Windows and macOS have no fontconfig: only the engine reads the folder there.
   const onMac = await launch("darwin", "aliasmode", "windows");
   expect([onMac.packs, onMac.conf, onMac.engineFonts, onMac.env?.FC_LANG]).toEqual([["windows"], undefined, [`--aliasmode-windows-fonts=${onMac.fontsDir}`], undefined]);
+  expect(onMac.env).not.toHaveProperty("MESA_SHADER_CACHE_DIR");
   const onWindows = await launch("win32", "aliasmode", "macos");
   expect([onWindows.packs, onWindows.conf, onWindows.engineFonts]).toEqual([["macos"], undefined, [`--aliasmode-mac-fonts=${onWindows.fontsDir}`]]);
   // The host's own OS and CloakBrowser get no pack.

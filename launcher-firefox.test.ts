@@ -880,7 +880,7 @@ test("Firefox refuses unsupported saved runtime identities without regenerating 
 test("Firefox cache cleanup preserves native storage and lock files", async () => {
   const f = fixture();
   const root = f.launcher.userDataDir(f.profile.id);
-  for (const dir of ["cache2", "startupCache", "shader-cache", "storage/default"]) {
+  for (const dir of ["cache2", "startupCache", "shader-cache", "driver-shader-cache", "storage/default"]) {
     mkdirSync(join(root, dir), { recursive: true });
     writeFileSync(join(root, dir, "state"), "test data");
   }
@@ -892,10 +892,10 @@ test("Firefox cache cleanup preserves native storage and lock files", async () =
   expect(existsSync(join(root, "cache2/state"))).toBe(true);
   expect(await f.launcher.stop(f.profile.id)).toBe(true);
   // The post-stop cache delete runs on after stop() returns. Firefox's own startupCache stays, and
-  // so does its site cache (cache2) under the 35 MB cap.
+  // so do its site cache (cache2) and the shaders of the graphics driver under the 35 MB cap.
   await (f.launcher as any).cacheClears.get(f.profile.id);
   expect(existsSync(join(root, "shader-cache"))).toBe(false);
-  for (const file of ["cache2/state", "startupCache/state", "storage/default/state", "cookies.sqlite", "prefs.js", "parent.lock", "sessionstore.jsonlz4"]) {
+  for (const file of ["cache2/state", "startupCache/state", "driver-shader-cache/state", "storage/default/state", "cookies.sqlite", "prefs.js", "parent.lock", "sessionstore.jsonlz4"]) {
     expect(existsSync(join(root, file))).toBe(true);
   }
 });

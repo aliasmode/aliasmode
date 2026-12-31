@@ -914,12 +914,23 @@ async function directoryBytes(dir: string): Promise<number> {
   }
   return total;
 }
-const SITE_CACHE_DIRS = ["Default/Code Cache", "Default/Cache"];
+/**
+ * The compiled shaders of the graphics driver of a Linux computer. By default all programs of the user share
+ * one folder, and a page can time whether a shader is ready: one profile could leave a mark that another
+ * reads. It stays across closes like a site cache, since a start without it takes about a second longer.
+ */
+const DRIVER_CACHE_DIR = "driver-shader-cache";
+function driverCacheEnv(userDataDir: string): Record<string, string> {
+  const dir = join(userDataDir, DRIVER_CACHE_DIR);
+  mkdirSync(dir, { recursive: true });
+  return { MESA_SHADER_CACHE_DIR: dir, __GL_SHADER_DISK_CACHE_PATH: dir };
+}
+const SITE_CACHE_DIRS = ["Default/Code Cache", "Default/Cache", DRIVER_CACHE_DIR];
 // One folder for each site's Cache Storage. Chromium sets no limit on it: one site kept about 75 MB.
 const SITE_STORAGE_CACHE_DIR = "Default/Service Worker/CacheStorage";
 const CACHE_DIRS = [...SITE_CACHE_DIRS, "Default/Service Worker", ...POST_STOP_CACHE_DIRS];
-const FIREFOX_CACHE_DIRS = ["cache2", "startupCache", "shader-cache"];
-const FIREFOX_SITE_CACHE_DIRS = ["cache2"];
+const FIREFOX_SITE_CACHE_DIRS = ["cache2", DRIVER_CACHE_DIR];
+const FIREFOX_CACHE_DIRS = [...FIREFOX_SITE_CACHE_DIRS, "startupCache", "shader-cache"];
 /** Firefox rebuilds its own startupCache (browser code, never site data) at every start without it. */
 const FIREFOX_POST_STOP_CACHE_DIRS = ["shader-cache"];
 
@@ -2516,7 +2527,7 @@ export class Launcher {
             ? {
               ...ALIASMODE_CHROMIUM_ENV, ...(timezone ? { TZ: timezone } : {}), ...(fontconfigFile ? { FONTCONFIG_FILE: fontconfigFile } : {}),
               // Fontconfig prefers fonts by the language of the computer, here the profile's (as firefox-worker.mjs does).
-              ...(this.hostPlatform === "linux" ? { FC_LANG: profile.locale || "en-US" } : {}),
+              ...(this.hostPlatform === "linux" ? { FC_LANG: profile.locale || "en-US", ...driverCacheEnv(userDataDir) } : {}),
               ...(headless ? HEADLESS_DRAWING_ENV : {}),
             }
             : undefined,
