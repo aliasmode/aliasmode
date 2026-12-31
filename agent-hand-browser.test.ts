@@ -1,7 +1,7 @@
 // What a page reads while the agent's tools work on it, in a real Chromium.
 // Opt-in: ALIASMODE_HAND_BROWSER=<path of a Chromium> bun test agent-hand-browser.test.ts (needs a display).
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PlaywrightToolProxy } from "./agent/playwright-proxy.mjs";
@@ -29,6 +29,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>hand</title><style>
 <div id="narrow" style="position:relative;width:300px;height:40px"><button style="width:300px;height:40px">Narrow gap</button>
   <i style="position:absolute;left:0;top:0;width:140px;height:40px"></i><i style="position:absolute;right:0;top:0;width:140px;height:40px"></i></div>
 <div id="slide" role="slider" aria-label="Handle" style="width:40px;height:20px;background:#999"></div>
+<p><button id="ask" onclick="this.textContent = confirm('sure?') ? 'yes' : 'no'">Ask me</button> <input id="file" type="file" aria-label="File"></p>
 <iframe src="/frame" style="width:300px;height:60px"></iframe>
 <script>
   window.seen = { events: [], styles: [], opened: 0, sound: [] };
@@ -187,6 +188,21 @@ browserTest("the agent's tools act on a page as a hand does", async () => {
     await call("browser_mouse_drag_xy", { element: "handle", startX: handle.x + 5, startY: handle.y + 5, endX: handle.x + 205, endY: handle.y + 5 });
     const path = (await read()).events.filter((event: any) => event.type === "pointermove");
     expect(path.length).toBeGreaterThan(8);
+
+    // A click that opens a dialog, and one that asks for a file.
+    await call("browser_click", ref("button", "Ask me"));
+    await call("browser_handle_dialog", { accept: true });
+    expect(await run("ask.textContent")).toBe("yes");
+    writeFileSync(join(data, "upload.txt"), "x");
+    await call("browser_click", { element: "File", ref: (await call("browser_snapshot")).match(/button "File"[^\n]*?\[ref=(\w+)\]/)![1]! });
+    await call("browser_file_upload", { paths: [join(data, "upload.txt")] });
+    expect(await run("file.files[0].name")).toBe("upload.txt");
+
+    // The longest text that is typed takes longer than a tool's five seconds for one action.
+    const sentence = "Every word of this Sentence has to arrive, also the Last One!!!!";
+    expect(sentence.length).toBe(64);
+    await call("browser_type", { ...ref("textbox", "Long"), text: sentence });
+    expect(await page.inputValue("#long")).toBe(sentence);
 
     // Everything else that the tools could fill before.
     await call("browser_fill_form", { fields: [
