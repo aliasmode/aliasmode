@@ -1,0 +1,56 @@
+name: Update from the public app (test only)
+on:
+  push: { branches: [tmp/upg] }
+permissions: { contents: read }
+jobs:
+  upg:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: win25-100, runner: windows-2025, scale: "1", avail: "1920x1032", percent: "100" }
+          - { name: win25-125, runner: windows-2025, scale: "1.25", avail: "1920x1020", percent: "125" }
+          - { name: mac26, runner: macos-26, scale: "", avail: "", percent: "" }
+          - { name: mac15x, runner: macos-15-intel, scale: "", avail: "", percent: "" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: actions/checkout@v4
+        with: { ref: v0.1.0-beta.83, path: old }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.23.2 }
+      - run: (cd new && bun install --frozen-lockfile) && (cd old && bun install --frozen-lockfile)
+      - name: Font packs of the next release
+        run: |
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; ls "$d"
+          p=python3; command -v python3 > /dev/null || p=python
+          nohup $p -m http.server 8741 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 &
+      - name: The old app makes profiles, the new one opens them
+        env:
+          LIMIT: "3000"
+          INSTALL: "1"
+          BACK: "1"
+          ALIASMODE_TEST_FONT_PACKS: "http://127.0.0.1:8741"
+        run: |
+          set +e; O="${RUNNER_TEMP//\\//}/out"; mkdir -p "$O"
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command "if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }"
+            [ "${{ matrix.percent }}" = 100 ] || powershell -NoProfile -ExecutionPolicy Bypass -File new/scripts/osp/dpi.ps1 ${{ matrix.percent }} > "$O/dpi.txt" 2>&1
+            export SCREEN_SIZE=1920x1080 ALIASMODE_HOST_SCALE=${{ matrix.scale }} ALIASMODE_HOST_AVAIL=${{ matrix.avail }}
+          fi
+          bun new/scripts/osp/upgrade.ts old new "$O/result.json" > "$O/log.txt" 2>&1; echo "exit $?"
+          grep -E "failed of" "$O/log.txt" | tail -n 1; true
+      - name: Seal
+        if: always()
+        run: cd new && bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" "../upg-${{ matrix.name }}.enc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "upg-${{ matrix.name }}", path: "upg-${{ matrix.name }}.enc" }
