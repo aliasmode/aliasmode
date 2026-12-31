@@ -720,6 +720,21 @@ for (const nativeStorage of [false, true]) {
   });
 }
 
+test("cookies that ask for more than the browser keeps expire each at a moment of its own", async () => {
+  const jar = new Map<string, number>();
+  const context = {
+    pages: () => [],
+    async clearCookies() {},
+    async addCookies(list: Array<{ name: string; expires: number }>) { for (const { name, expires } of list) jar.set(name, expires); },
+  };
+  const names = ["a", "b", "c", "d"];
+  const far = names.map((name) => ({ name, value: "1", domain: ".example.com", path: "/", expires: 4_000_000_000 }));
+  await restoreSession({}, context, { bundle: JSON.stringify({ cookies: far, origins: [] }), urls: [] });
+  const moments = [...jar.values()].map((expires) => expires - Date.now() / 1000);
+  expect(new Set(jar.values()).size).toBe(names.length);
+  expect(moments.every((seconds) => seconds > 399 * 86_400 && seconds <= 400 * 86_400)).toBe(true);
+});
+
 test("one cookie that the browser refuses does not stop the others", async () => {
   // A browser refuses the whole list, and Firefox drops a cookie that lives longer than 400 days.
   const cookie = (name: string, expires?: number) => ({ name, value: "1", domain: ".example.com", path: "/", ...(expires ? { expires } : {}) });

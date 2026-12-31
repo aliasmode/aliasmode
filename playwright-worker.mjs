@@ -1069,7 +1069,9 @@ async function navigatePages(context, urls, replacePages = false, tabsInOneWindo
 
 /**
  * Adds cookies. The browser refuses a whole list for one cookie that it does not accept, so only that one is
- * left out. It also keeps no cookie for more than 400 days, and Firefox drops one that asks for more.
+ * left out. It also keeps no cookie for more than 400 days, and Firefox drops one that asks for more. Each
+ * longer one gets a moment of its own just under that, as cookies that a site sets have: one second for all
+ * of them would show a page that they were put in together.
  */
 async function addCookies(context, cookies) {
   const latest = Date.now() / 1000 + 400 * 86_400;
@@ -1087,7 +1089,7 @@ async function addCookies(context, cookies) {
       await add(list.slice(half));
     }
   };
-  await add(cookies.map((cookie) => (cookie.expires > latest ? { ...cookie, expires: latest } : cookie)));
+  await add(cookies.map((cookie) => (cookie.expires > latest ? { ...cookie, expires: latest - Math.random() * 3_600 } : cookie)));
   if (refusal && !added) throw refusal;
 }
 
