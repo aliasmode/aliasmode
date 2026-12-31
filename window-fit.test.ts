@@ -11,7 +11,7 @@ test("a maximized window larger than the profile's screen becomes its available 
   expect(fitWindow({ left: 1916, top: -8, width: 1936, height: 1048, windowState: "maximized" }, AREA))
     .toEqual({ left: 1924, top: 0, width: 1440, height: 852 });
   // A Mac reports a zoomed window without a border, below its menu bar.
-  expect(fitWindow({ left: 0, top: 25, width: 1470, height: 931, windowState: "maximized" }, AREA))
+  expect(fitWindow({ left: 0, top: 25, width: 1470, height: 931, windowState: "maximized" }, AREA, 1, AREA, 0))
     .toEqual({ left: 0, top: 25, width: 1440, height: 852 });
   // On a display no larger than the profile's screen, maximized already fits.
   expect(fitWindow({ left: -4, top: -4, width: 1374, height: 736, windowState: "maximized" }, AREA)).toBeNull();
@@ -27,6 +27,17 @@ test("a maximized window stays when this computer's taskbar is smaller than the 
   }
   // A larger display still gives the profile's available screen.
   expect(fitWindow({ left: -8, top: -8, width: 2576, height: 1416, windowState: "maximized" }, area, 1, screen)).toEqual(area);
+});
+
+test("on Windows a window maximized on a monitor shifted both ways from the main one keeps its hidden border", () => {
+  const area = { left: 0, top: 0, width: 1920, height: 1032 };
+  const screen = { width: 1920, height: 1080 };
+  // 1920x1080 monitors at (2560,180) and (-1920,180): no edge of the window is off the desktop's corner.
+  for (const left of [2552, -1928]) {
+    const bounds = { left, top: 172, width: 1936, height: 1048, windowState: "maximized" };
+    expect(fitWindow(bounds, area, 1, screen, 8)).toBeNull();
+    expect(fitWindow({ ...bounds, width: 2576, height: 1408 }, area, 1, screen, 8)).toEqual({ ...area, left: left + 8, top: 180 });
+  }
 });
 
 test("a snapped or tall window stays, as in stock Chrome", () => {
