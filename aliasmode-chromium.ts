@@ -62,9 +62,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
 const WINDOWS_BUILD = {
   ...pinned(PINS.windows, "windows-x64", "zip"),
   executable: "chrome.exe",
-  // Pages read and draw at --force-device-scale-factor, and
   // --aliasmode-window-label names the window without touching page titles.
-  hostScale: true,
   windowLabel: true,
   // Behind an HTTP proxy, where WebRTC has no UDP, --fingerprint-webrtc-ip still gives a page
   // an mDNS host candidate and a server-reflexive candidate at that address, and sends nothing.
@@ -83,7 +81,6 @@ const WINDOWS_BUILD = {
 const MACOS_BUILD = {
   ...pinned(PINS.macosArm64, "macos-arm64", "zip"),
   executable: "Chromium.app/Contents/MacOS/Chromium",
-  hostScale: false,
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
@@ -98,7 +95,6 @@ const MACOS_X64_BUILD = {
 const LINUX_BUILD = {
   ...pinned(PINS.linux, "linux-x64", "tar.zst"),
   executable: "chrome",
-  hostScale: false,
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
@@ -121,8 +117,6 @@ export const ALIASMODE_CHROMIUM_RUNTIME_DIR = BUILD.dir;
 export const ALIASMODE_CHROMIUM_ARCHIVE_URL = BUILD.url;
 export const ALIASMODE_CHROMIUM_ARCHIVE_SHA256 = BUILD.archiveSha256;
 export const ALIASMODE_CHROMIUM_EXECUTABLE_SHA256 = BUILD.executableSha256;
-/** The pinned Windows build can draw pages at the display's own scale; an earlier build must get scale 1. */
-export const ALIASMODE_CHROMIUM_HOST_SCALE = WINDOWS_BUILD.hostScale;
 /** The pinned builds take --aliasmode-window-label. */
 export const ALIASMODE_CHROMIUM_WINDOW_LABEL = WINDOWS_BUILD.windowLabel;
 /** The pinned builds show --fingerprint-webrtc-ip behind an HTTP proxy, where WebRTC has no UDP. */
@@ -293,9 +287,12 @@ export function hostDisplayAvail(env: NodeJS.ProcessEnv = process.env): { width:
   return avail && { width: Math.floor(avail.width / scale), height: Math.floor(avail.height / scale) };
 }
 
-/** Chromium 155 on Windows draws pages at the display's scale; every other launch at 1. */
-export function chromiumDeviceScale(hostPlatform: NodeJS.Platform, chromiumRuntime: string | undefined, hostScale: number): number {
-  return hostPlatform === "win32" && chromiumRuntime && ALIASMODE_CHROMIUM_HOST_SCALE ? hostScale : 1;
+/**
+ * The pixel ratio of a profile of this system on a Windows display with this scale and number of lines. No
+ * Mac has 1.25 or 1.5: it draws at 1, or at 2 on a display with more than 1440 lines.
+ */
+export function pixelRatioOf(os: string, scale: number, lines: number): number {
+  return os !== "macos" ? scale : scale >= 1.5 && lines > 1440 ? 2 : 1;
 }
 
 export interface AliasmodeChromiumDeps {
