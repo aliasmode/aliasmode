@@ -164,7 +164,13 @@ export function watchWindowFit(ws: string, area: ScreenArea, opts: WindowFitOpti
   const fitMaximized = async (windowId: number, track: WindowTrack, fit: ScreenArea) => {
     // Chromium ignores bounds sent with the restore of a maximized window, so restore first.
     await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
-    const restored: WindowBounds | undefined = (await send("Browser.getWindowBounds", { windowId }))?.bounds;
+    // A Linux desktop puts the window back a moment later (20 ms); until then it is about as large as it was.
+    let restored: WindowBounds | undefined;
+    for (let reads = 0; reads < 20; reads++) {
+      restored = (await send("Browser.getWindowBounds", { windowId }))?.bounds;
+      if (!restored || !fitWindow(restored, area, opts.scale, opts.screen)) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     const back = track.maximized && restored && near(restored, track.maximized.window) ? track.maximized.before : undefined;
     const { left, top, width, height } = restored ?? {};
     const before = left === undefined || top === undefined || width === undefined || height === undefined ? undefined : { left, top, width, height };
