@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { connectChromiumForTools } from "../playwright-worker.mjs";
+import { createHand } from "../human-input.mjs";
 
 const CAPABILITIES = ["core", "core-tabs", "vision", "pdf", "testing", "tracing"];
 const FILTERED_TOOLS = new Set(["browser_close", "browser_install"]);
@@ -73,6 +74,9 @@ export class PlaywrightToolProxy {
       await browser.close();
       throw new Error("AliasMode browser did not expose a persistent context");
     }
+    // The tools type and click as a person does. A script that connects by itself is left as the library has it.
+    const own = context._connection?.toImpl?.(context);
+    if (own) own.aliasmodeHand = createHand("chromium");
 
     try {
       const official = await connectOfficial(

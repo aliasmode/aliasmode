@@ -560,3 +560,57 @@ diff --git a/lib/server/screenshotter.js b/lib/server/screenshotter.js
        try {
          await handle._waitAndScrollIntoViewIfNeeded(
            progress,
+diff --git a/lib/server/input.js b/lib/server/input.js
+--- a/lib/server/input.js
++++ b/lib/server/input.js
+@@ -77,7 +77,29 @@ class Keyboard {
+   async insertText(progress, text) {
+     await this._raw.sendText(progress, text);
+   }
++  // AliasMode: Shift for the characters that need it, and keys held as long as a person holds them.
++  async _typeByHand(progress, steps) {
++    progress.disableTimeout();
++    // A long text goes faster, so that it ends before whoever asked for it gives up.
++    const pace = Math.min(1, 2e4 / steps.reduce((sum, step) => sum + step.delay, 0));
++    for (const { method, params, delay } of steps) {
++      if (method === "Input.insertText") {
++        if (usKeyboardLayout.has(params.text))
++          await this.press(progress, params.text, { delay: delay * pace / 2 });
++        else
++          await this.insertText(progress, params.text);
++      } else if (params.type === "keyUp") {
++        await this.up(progress, params.key);
++      } else {
++        await this.down(progress, params.key);
++      }
++      await progress.wait(delay * pace);
++    }
++  }
+   async type(progress, text, options) {
++    const keys = !options?.delay && !this._pressedModifiers.size && this._page.browserContext.aliasmodeHand?.keys;
++    if (keys)
++      return await this._typeByHand(progress, keys(text));
+     const delay = options && options.delay || void 0;
+     for (const char of text) {
+       if (usKeyboardLayout.has(char)) {
+@@ -104,10 +126,19 @@ class Keyboard {
+       keys.push(building);
+       return keys;
+     }
++    const hand = this._page.browserContext.aliasmodeHand;
++    if (hand?.keys && !options.delay) {
++      if (key.length === 1 && usKeyboardLayout.has(key) && !this._pressedModifiers.size)
++        return await this.type(progress, key);
++      options = { delay: hand.hold() };
++    }
+     const tokens = split(key);
+     key = tokens[tokens.length - 1];
+-    for (let i = 0; i < tokens.length - 1; ++i)
++    for (let i = 0; i < tokens.length - 1; ++i) {
+       await this.down(progress, tokens[i]);
++      if (hand?.keys)
++        await progress.wait(hand.hold());
++    }
+     await this.down(progress, key);
+     if (options.delay)
+       await progress.wait(options.delay);
