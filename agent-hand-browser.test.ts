@@ -26,6 +26,9 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>hand</title><style>
 <label>Pick <select id="pick"><option>one</option><option>two</option></select></label>
 <div id="source" draggable="true" role="button" style="width:90px;height:30px;background:#cde">Drag source</div>
 <div id="drop" role="button" style="width:90px;height:30px;background:#dec">Drop zone</div>
+<div id="narrow" style="position:relative;width:300px;height:40px"><button style="width:300px;height:40px">Narrow gap</button>
+  <i style="position:absolute;left:0;top:0;width:140px;height:40px"></i><i style="position:absolute;right:0;top:0;width:140px;height:40px"></i></div>
+<div id="slide" role="slider" aria-label="Handle" style="width:40px;height:20px;background:#999"></div>
 <iframe src="/frame" style="width:300px;height:60px"></iframe>
 <script>
   window.seen = { events: [], styles: [], opened: 0, sound: [] };
@@ -56,6 +59,9 @@ browserTest("the agent's tools act on a page as a hand does", async () => {
   const browser = Bun.spawn([browserPath!, `--user-data-dir=${data}`, "--remote-debugging-port=0", "--no-first-run", "--no-sandbox",
     "--window-size=1200,900", `http://127.0.0.1:${server.port}/`], { stdout: "ignore", stderr: "ignore" });
   const tools = new PlaywrightToolProxy("test");
+  // The tools write their pictures into the current folder.
+  const folder = process.cwd();
+  process.chdir(data);
   try {
     let port = "";
     for (let i = 0; i < 100 && !port; i++) {
@@ -131,6 +137,57 @@ browserTest("the agent's tools act on a page as a hand does", async () => {
     expect(await page.inputValue("#long")).toBe(long);
     expect((await read()).events.filter((event: any) => event.type === "keydown")).toEqual([]);
 
+    // The pointer comes on a path, beside the middle, and the button stays down.
+    const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+    const spots: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      await clear();
+      await call("browser_click", ref("button", "Press me"));
+      const seen = (await read()).events;
+      const [down, up, click] = ["pointerdown", "pointerup", "click"].map((type) => seen.find((event: any) => event.type === type));
+      const area = await box("#press");
+      expect(click.id).toBe("press");
+      expect(up.at - down.at).toBeGreaterThan(45);
+      expect(up.at - down.at).toBeLessThan(300);
+      expect(down.x > area.x && down.x < area.x + area.width && down.y > area.y && down.y < area.y + area.height).toBe(true);
+      expect(Math.abs(down.x - (area.x + area.width / 2))).toBeGreaterThan(5);
+      spots.push(`${down.x} ${down.y}`);
+      // From elsewhere the next time.
+      await call("browser_hover", ref("textbox", "Name"));
+      expect((await read()).events.filter((event: any) => event.type === "pointermove").length).toBeGreaterThan(6);
+    }
+    expect(new Set(spots).size).toBeGreaterThan(1);
+
+    await clear();
+    await call("browser_click", ref("checkbox", "Tiny"));
+    expect(await run("tiny.checked")).toBe(true);
+    await call("browser_click", { ...ref("button", "Press me"), doubleClick: true });
+    expect((await read()).events.filter((event: any) => event.type === "dblclick").length).toBe(1);
+    // Covered but for its middle: the click still arrives.
+    await clear();
+    await call("browser_click", ref("button", "Narrow gap"));
+    expect((await read()).events.filter((event: any) => event.type === "click").length).toBe(1);
+
+    await clear();
+    const source = ref("button", "Drag source"), target = ref("button", "Drop zone");
+    await call("browser_drag", { startElement: source.element, startRef: source.ref, endElement: target.element, endRef: target.ref });
+    const dragged = (await read()).events;
+    expect(dragged.filter((event: any) => event.type === "drop").map((event: any) => event.id)).toEqual(["drop"]);
+
+    // At coordinates: a click, and a drag of something that follows the pointer.
+    await clear();
+    const press = await box("#press");
+    await call("browser_mouse_click_xy", { element: "button", x: press.x + 20, y: press.y + 10 });
+    const at = (await read()).events;
+    const [pressed, released] = ["pointerdown", "pointerup"].map((type) => at.find((event: any) => event.type === type));
+    expect([pressed.x, pressed.y]).toEqual([Math.round(press.x + 20), Math.round(press.y + 10)]);
+    expect(released.at - pressed.at).toBeGreaterThan(45);
+    const handle = await box("#slide");
+    await clear();
+    await call("browser_mouse_drag_xy", { element: "handle", startX: handle.x + 5, startY: handle.y + 5, endX: handle.x + 205, endY: handle.y + 5 });
+    const path = (await read()).events.filter((event: any) => event.type === "pointermove");
+    expect(path.length).toBeGreaterThan(8);
+
     // Everything else that the tools could fill before.
     await call("browser_fill_form", { fields: [
       { name: "Amount", type: "textbox", ...ref("spinbutton", "Amount"), value: "12.5" },
@@ -146,6 +203,7 @@ browserTest("the agent's tools act on a page as a hand does", async () => {
     expect(await page.frames()[1]!.evaluate(() => (window as any).seen)).toEqual(["Shift", "I", "n", "Enter"]);
   } finally {
     await tools.detach();
+    process.chdir(folder);
     browser.kill();
     server.stop(true);
     await browser.exited;

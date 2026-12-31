@@ -136,3 +136,44 @@ test("Firefox keys are left to the engine", async () => {
     expect(keys(sent)).toEqual(["down H", "up H"]);
   });
 });
+
+const mouse = (sent: Message[]) => sent.filter((message) => message.method === "Input.dispatchMouseEvent");
+
+test("the pointer goes to its target on a bent path and the button is held", async () => {
+  for (const engine of ["chromium", "firefox"] as const) {
+    await withChromium(async (page, browser, sent) => {
+      await page.mouse.move(600, 400);
+      expect(mouse(sent).map((message) => message.params.type)).toEqual(["mouseMoved"]);
+
+      giveHand(page, browser, engine);
+      sent.length = 0;
+      await page.mouse.move(100, 100);
+      const moves = mouse(sent);
+      expect(moves.length).toBeGreaterThan(5);
+      expect(moves.every((message) => message.params.type === "mouseMoved")).toBe(true);
+      expect(moves.at(-1)!.params).toMatchObject({ x: 100, y: 100 });
+      const time = moves.at(-1)!.at - moves[0]!.at;
+      expect(time).toBeGreaterThan(50);
+      expect(time).toBeLessThan(400);
+      // Off the straight line from (600, 400) to (100, 100).
+      const off = moves.map(({ params }) => Math.abs((params.x - 600) * 300 - (params.y - 400) * 500) / Math.hypot(500, 300));
+      expect(Math.max(...off)).toBeGreaterThan(5);
+
+      sent.length = 0;
+      await page.mouse.down();
+      await page.mouse.up();
+      const [down, up] = mouse(sent);
+      expect(up!.at - down!.at).toBeGreaterThan(45);
+    });
+  }
+});
+
+test("the click point is inside the box, beside its middle and new each time", () => {
+  const hand = createHand("chromium");
+  for (const [width, height] of [[160, 40], [13, 13], [8, 8]] as const) {
+    const quad = [{ x: 10, y: 20 }, { x: 10 + width, y: 20 }, { x: 10 + width, y: 20 + height }, { x: 10, y: 20 + height }];
+    const points = Array.from({ length: 50 }, () => hand.point(quad));
+    expect(points.every((p) => p.x > 10 && p.x < 10 + width && p.y > 20 && p.y < 20 + height)).toBe(true);
+    expect(new Set(points.map((p) => `${p.x} ${p.y}`)).size).toBeGreaterThan(3);
+  }
+});

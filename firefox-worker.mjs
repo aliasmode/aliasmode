@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MAX_BYTES, VERSION, operatePersistentContext } from "./playwright-worker.mjs";
+import { createHand } from "./human-input.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -560,7 +561,14 @@ async function run() {
       if (typeof payload.name !== "string" || /pdf/i.test(payload.name)) throw typed("invalid_request");
       const bridge = await initializeOfficial();
       if (!bridge.tools.some((tool) => tool.name === payload.name && !/pdf/i.test(tool.name))) throw typed("invalid_request");
-      return bridge.client.callTool({ name: payload.name, arguments: payload.arguments ?? {} });
+      // While a tool runs, mouse moves and clicks are a hand's. Scripts that connect share this context.
+      const own = context._connection?.toImpl?.(context);
+      if (own) own.aliasmodeHand = createHand("firefox");
+      try {
+        return await bridge.client.callTool({ name: payload.name, arguments: payload.arguments ?? {} });
+      } finally {
+        if (own) delete own.aliasmodeHand;
+      }
     }
     if (name === "detach") {
       await closeOfficial();
