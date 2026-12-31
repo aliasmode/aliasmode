@@ -122,6 +122,49 @@ diff --git a/lib/server/dom.js b/lib/server/dom.js
      const utility = await this._context.injectedScript();
      this._setPreview(await utility.evaluate((injected, e) => "JSHandle@" + injected.previewNode(e), this));
    }
+@@ -501,12 +504,31 @@ class ElementHandle extends js.JSHandle {
+     const result = await this._fill(progress, value, options);
+     assertDone(throwRetargetableDOMError(result));
+   }
++  // AliasMode: a person clicks into a text field before typing. A date or colour field is left alone, a click would
++  // open its picker.
++  async _clickToType(progress) {
++    const field = await progress.race(this.evaluateInUtility(([injected, node]) => {
++      const element = injected.retarget(node, "follow-label");
++      return !!element && (element.nodeName === "TEXTAREA" || element.isContentEditable || element.nodeName === "INPUT" && ["email", "number", "password", "search", "tel", "text", "url"].includes(element.type));
++    }, {}));
++    if (field !== true)
++      return;
++    await this._click(progress, { noAutoWaiting: true, waitAfter: "disabled" }).catch((error) => {
++      // Something covers the field, or it takes no input: the fill goes on without the click, as before.
++      if (!(error instanceof NonRecoverableDOMError))
++        throw error;
++    });
++  }
+   async _fill(progress, value, options) {
+     progress.log(`  fill("${value}")`);
++    // AliasMode: with the tools' hand, a short text of one line is typed key by key.
++    const typed = !!this._page.browserContext.aliasmodeHand?.keys && value.length <= 64 && !/[\r\n\t]/.test(value);
+     return await this._retryAction(progress, "fill", async () => {
+       await progress.race(this.instrumentation.onBeforeInputAction(this, progress.metadata));
+       if (!options.force)
+         progress.log("  waiting for element to be visible, enabled and editable");
++      if (typed)
++        await this._clickToType(progress);
+       const result = await progress.race(this.evaluateInUtility(async ([injected, node, { value: value2, force }]) => {
+         if (!force) {
+           const checkResult = await injected.checkElementStates(node, ["visible", "enabled", "editable"]);
+@@ -516,7 +538,9 @@ class ElementHandle extends js.JSHandle {
+         return injected.fill(node, value2);
+       }, { value, force: options.force }));
+       if (result === "needsinput") {
+-        if (value)
++        if (value && typed)
++          await this._page.keyboard.type(progress, value);
++        else if (value)
+           await this._page.keyboard.insertText(progress, value);
+         else
+           await this._page.keyboard.press(progress, "Delete");
 diff --git a/lib/utilsBundle.js b/lib/utilsBundle.js
 index 188aa33465d8f91ca457237873952f966be4272e..7324a9f0d4b7f7d9370d428216952ba26cf82dfc 100644
 --- a/lib/utilsBundle.js
