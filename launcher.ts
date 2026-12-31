@@ -4587,6 +4587,7 @@ export class Launcher {
   /**
    * Delete site cache directories until the rest fit SITE_CACHE_CAP_BYTES: first the Cache Storage of
    * single sites, the largest first, so that a small site keeps its own; then `dirs`, in order.
+   * A site that still fits after that stays: `dirs` alone can be over the cap.
    */
   private async trimSiteCaches(profileId: string, dirs: readonly string[]): Promise<boolean> {
     if (!this.store.getProfile(profileId) || this.store.getLaunch(profileId)) return false;
@@ -4603,6 +4604,11 @@ export class Launcher {
       if (bytes === 0) continue;
       over.push(rel);
       total -= bytes;
+    }
+    for (const { rel, bytes } of [...sites].reverse()) {
+      if (!over.includes(rel) || total + bytes > SITE_CACHE_CAP_BYTES) continue;
+      over.splice(over.indexOf(rel), 1);
+      total += bytes;
     }
     return over.length > 0 && (await this.clearCacheDirs(profileId, over, "site cache trim")).cleared;
   }

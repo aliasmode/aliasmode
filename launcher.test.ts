@@ -4607,6 +4607,9 @@ test("after a stop, site caches stay up to 35 MB, the compiled-script cache goin
   expect(await cycle(5, 10)).toEqual([true, true]);
   expect(["small", "large"].map((name) => existsSync(join(base, ...sites.split("/"), name)))).toEqual([true, false]);
   expect(existsSync(join(base, "Default", "Service Worker", "ScriptCache"))).toBe(true);
+  // The page cache alone is over the limit: it goes, and a small site keeps its caches.
+  expect(await cycle(0, 40)).toEqual([true, false]);
+  expect(existsSync(join(base, ...sites.split("/"), "small"))).toBe(true);
   store.close();
 });
 
