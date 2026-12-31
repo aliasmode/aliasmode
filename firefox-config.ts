@@ -476,9 +476,6 @@ export function firefoxLaunchConfig(
   }
   // Windows' own text shortcuts and AltGr key code, where the engine would use this computer's.
   if (os === "windows" && hostOs !== "windows") config["input:windowsKeyboard"] ??= true;
-  // The engine refuses an add-on that opens a tab unless told otherwise. A wallet opens its first page
-  // in one, and its settings.
-  config["allowAddonNewtab"] = true;
   // The engine shows the label in the native window title, adding its own separator, and next to the
   // address bar, and the badge (the profile number) on the window's taskbar button, Dock or window
   // icon. An engine without the badge ignores the key.
@@ -635,7 +632,7 @@ const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_F
  * from Twemoji Mozilla. A family this computer does not have stays absent, as in stock Firefox.
  * The seven after those are the interface fonts of Ubuntu and GNOME desktops: `font: caption`, buttons and
  * `system-ui` read the desktop's font, and a listed one draws where a page names it. Chinese, Japanese
- * and Korean text draws in the last eighteen, which the distributions install.
+ * and Korean text draws in the others, which the distributions install.
  * The Linux font pack has none of them, so on another OS these names stay out.
  */
 const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
@@ -643,7 +640,10 @@ const OWN_OS_FONTS: Partial<Record<PersonaOs, string[]>> = {
     "Noto Sans", "Noto Sans Mono", "Noto Serif", "Arial", "Courier New", "Times New Roman",
     "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono",
     ...["JP", "KR", "SC", "TC", "HK"].flatMap((region) => [`Noto Sans CJK ${region}`, `Noto Sans Mono CJK ${region}`, `Noto Serif CJK ${region}`]),
-    "Droid Sans Fallback", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei"],
+    "Droid Sans Fallback",
+    // These two carry Chinese names as well, and the engine looks up the simplified one for `local()`.
+    "WenQuanYi Micro Hei", "WenQuanYi Micro Hei Mono", "文泉驛微米黑", "文泉驿微米黑", "文泉驛等寬微米黑", "文泉驿等宽微米黑",
+    "WenQuanYi Zen Hei", "WenQuanYi Zen Hei Mono", "WenQuanYi Zen Hei Sharp", "文泉驛正黑", "文泉驿正黑", "文泉驛等寬正黑", "文泉驿等宽正黑", "文泉驛點陣正黑", "文泉驿点阵正黑"],
 };
 
 /**

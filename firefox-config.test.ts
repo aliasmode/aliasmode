@@ -177,8 +177,6 @@ test("a Firefox launch shows the window label and badge and starts in the profil
   expect(firefoxLaunchConfig(german, { text: "Shop · #3", badge: "3" })).toMatchObject({ "aliasmode:windowLabel": "Shop · #3", "aliasmode:windowBadge": "3" });
   // A profile with no number known has a label and no badge.
   expect(firefoxLaunchConfig(german, { text: "Shop" })).not.toHaveProperty("aliasmode:windowBadge");
-  // An add-on may open a tab, as in Firefox.
-  expect(firefoxLaunchConfig(german)["allowAddonNewtab"]).toBe(true);
   expect(firefoxStartupPrefs(german)).toEqual({
     "intl.locale.requested": "de-DE", "dom.webgpu.enabled": true, "dom.webgpu.service-workers.enabled": true, "gfx.blacklist.webgpu": 4, "browser.startup.couldRestoreSession.count": -1,
     "gfx.font_rendering.fallback.async": false,
@@ -605,7 +603,10 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
     "Ubuntu", "Ubuntu Mono", "Ubuntu Sans", "Ubuntu Sans Mono", "Cantarell", "Adwaita Sans", "Adwaita Mono",
     "Noto Sans CJK JP", "Noto Sans Mono CJK JP", "Noto Serif CJK JP", "Noto Sans CJK KR", "Noto Sans Mono CJK KR", "Noto Serif CJK KR",
     "Noto Sans CJK SC", "Noto Sans Mono CJK SC", "Noto Serif CJK SC", "Noto Sans CJK TC", "Noto Sans Mono CJK TC", "Noto Serif CJK TC",
-    "Noto Sans CJK HK", "Noto Sans Mono CJK HK", "Noto Serif CJK HK", "Droid Sans Fallback", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei"];
+    "Noto Sans CJK HK", "Noto Sans Mono CJK HK", "Noto Serif CJK HK", "Droid Sans Fallback",
+    // By their Chinese names too: a page's `local()` finds them only so.
+    "WenQuanYi Micro Hei", "WenQuanYi Micro Hei Mono", "文泉驛微米黑", "文泉驿微米黑", "文泉驛等寬微米黑", "文泉驿等宽微米黑",
+    "WenQuanYi Zen Hei", "WenQuanYi Zen Hei Mono", "WenQuanYi Zen Hei Sharp", "文泉驛正黑", "文泉驿正黑", "文泉驛等寬正黑", "文泉驿等宽正黑", "文泉驛點陣正黑", "文泉驿点阵正黑"];
   const linuxStock = stocked(1, "Linux x86_64").firefox!.config.fonts as string[];
   const lists = Array.from({ length: 12 }, (_, i) => firefoxLaunchConfig(stocked(i + 1, "Linux x86_64")).fonts as string[]);
   expect(new Set(lists.map((list) => list.join("|"))).size).toBeGreaterThan(3);

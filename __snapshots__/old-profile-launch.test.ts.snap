@@ -1852,7 +1852,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2180388072,
     "aliasmode:windowLabel": "Old 0",
-    "allowAddonNewtab": true,
     "clock:offset": -563,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -2005,7 +2004,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 4286864833,
     "aliasmode:windowLabel": "Old 1",
-    "allowAddonNewtab": true,
     "clock:offset": -9,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -2999,7 +2997,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2446687054,
     "aliasmode:windowLabel": "Old 2",
-    "allowAddonNewtab": true,
     "clock:offset": -84,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -3738,7 +3735,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2983539432,
     "aliasmode:windowLabel": "Old 3",
-    "allowAddonNewtab": true,
     "clock:offset": 542,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -3835,7 +3831,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 3601329143,
     "aliasmode:windowLabel": "Old 4",
-    "allowAddonNewtab": true,
     "clock:offset": -58,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -4835,7 +4830,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 2926349783,
     "aliasmode:windowLabel": "Old 5",
-    "allowAddonNewtab": true,
     "clock:offset": -7,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
@@ -5576,7 +5570,6 @@ exports[`old Firefox profiles launch with an identical config 1`] = `
     "AudioContext:sampleRate": 48000,
     "aliasmode:canvasSeed": 3533995758,
     "aliasmode:windowLabel": "Old 6",
-    "allowAddonNewtab": true,
     "clock:offset": -82,
     "mediaDevices:enabled": true,
     "mediaDevices:microphoneGroups": [
