@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { between, keystrokes } from "./keystrokes.mjs";
 import { platformHomeUrl } from "./launcher.ts";
 import { AUTOFILL_BACKGROUND, AUTOFILL_MANIFEST, autofillExtensionDir } from "./autofill-extension.ts";
 import { between, keystrokes } from "./human-input.mjs";

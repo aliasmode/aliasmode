@@ -1,5 +1,5 @@
 // Mouse and keyboard as a person's hand uses them: for the agent's and MCP tools (the patched Playwright
-// library calls the hand that they set on their browser context) and for autofill.
+// library calls the hand that they set on their browser context), for autofill and for the synchronizer.
 
 /** @typedef {{ method: "Input.dispatchKeyEvent" | "Input.insertText", params: Record<string, unknown>, delay: number }} KeyStep */
 

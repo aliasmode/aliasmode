@@ -9,7 +9,7 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { keystrokes } from "./keystrokes.mjs";
+import { keystrokes } from "./human-input.mjs";
 import { connectChromium } from "./playwright-worker.mjs";
 
 const FIND_MS = 3_000;
