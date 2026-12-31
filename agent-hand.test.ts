@@ -66,3 +66,25 @@ test("only a script that is run on purpose counts as a click of the user", async
     expect(calls(sent).map((call) => call.userGesture)).toEqual([true]);
   });
 });
+
+test("a picture leaves the page's text fields alone", async () => {
+  // Hiding the caret wrote a style on every field of the page, which its scripts can watch.
+  const { Screenshotter } = require("./node_modules/playwright-core/lib/server/screenshotter.js");
+  const hidden: boolean[] = [];
+  const stop = new Error("prepared");
+  const screenshotter = new Screenshotter({});
+  Object.assign(screenshotter, {
+    _originalViewportSize: async () => ({ width: 100, height: 100 }),
+    _preparePageForScreenshot: async (_progress: unknown, _frame: unknown, _style: unknown, hideCaret: boolean) => {
+      hidden.push(hideCaret);
+      throw stop;
+    },
+  });
+  screenshotter._page = { mainFrame: () => null };
+  const progress = { log() {} };
+  for (const options of [{}, { caret: "hide" }]) {
+    await expect(screenshotter.screenshotPage(progress, options)).rejects.toBe(stop);
+    await expect(screenshotter.screenshotElement(progress, { _frame: null }, options)).rejects.toBe(stop);
+  }
+  expect(hidden).toEqual([false, false, true, true]);
+});

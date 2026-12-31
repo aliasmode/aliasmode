@@ -539,3 +539,24 @@ diff --git a/lib/server/javascript.js b/lib/server/javascript.js
    } finally {
      toDispose.map((handlePromise) => handlePromise.then((handle) => handle.dispose()));
    }
+diff --git a/lib/server/screenshotter.js b/lib/server/screenshotter.js
+--- a/lib/server/screenshotter.js
++++ b/lib/server/screenshotter.js
+@@ -165,7 +165,7 @@ class Screenshotter {
+     return this._queue.postTask(async () => {
+       progress.log("taking page screenshot");
+       const viewportSize = await this._originalViewportSize(progress);
+-      await this._preparePageForScreenshot(progress, this._page.mainFrame(), options.style, options.caret !== "initial", options.animations === "disabled");
++      await this._preparePageForScreenshot(progress, this._page.mainFrame(), options.style, options.caret === "hide", options.animations === "disabled");
+       try {
+         if (options.fullPage) {
+           const fullPageSize = await this._fullPageSize(progress);
+@@ -187,7 +187,7 @@ class Screenshotter {
+     return this._queue.postTask(async () => {
+       progress.log("taking element screenshot");
+       const viewportSize = await this._originalViewportSize(progress);
+-      await this._preparePageForScreenshot(progress, handle._frame, options.style, options.caret !== "initial", options.animations === "disabled");
++      await this._preparePageForScreenshot(progress, handle._frame, options.style, options.caret === "hide", options.animations === "disabled");
+       try {
+         await handle._waitAndScrollIntoViewIfNeeded(
+           progress,
