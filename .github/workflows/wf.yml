@@ -1,0 +1,60 @@
+name: Pages with the sandbox (test only)
+on:
+  push: { branches: [tmp/sbx] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: p0, pages: "aacx,l1t3,snd,rates,pdfz,svgimg,svg2,dk1,dk2,circle,cover,glyph,grad,place,wplace,place2" }
+          - { name: p1, pages: "opfstypes,edges,ctlgeo,ctlpx,hyph,misc2,scr,ctl2,docs,langtext,sysc,uastyle,valid,scrollpic,chip,load" }
+          - { name: p2, pages: "wait2,alloc,card,dev,frames,par,rec,opfs,codx,emex,miscx,sreg,sfirst,press,shc,shg" }
+          - { name: p3, pages: "mv,pop,cost,dtd,grid,misc,paths,phase,phasemin,skew,clientjs,enc,fpcollect,fpscanner,surface,thumb" }
+          - { name: p4, pages: "tinyarc,xrt,await,bars,botsignal,brotector,line,pkf,st2,tiny,bis" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - name: Desktop
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q openbox xvfb zstd unzip > /dev/null 2>&1; sudo timedatectl set-timezone America/Chicago || true
+      - name: Serve the font packs of the next release
+        shell: bash
+        run: |
+          d="${RUNNER_TEMP//\\//}/packs-served"
+          again() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 15; done; return 1; }
+          again gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; again gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          for i in $(seq 40); do curl -sfI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip > /dev/null && break; sleep 1; done; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+          echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
+      - name: Browsers
+        shell: bash
+        run: |
+          set -e; T=/tmp/b; mkdir -p $T; V=163.0b7; curl -fsSL --retry 6 --retry-all-errors -o $T/cft.zip https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/linux64/chrome-linux64.zip; unzip -q $T/cft.zip -d $T/cft
+          curl -fsSL --retry 6 --retry-all-errors -o $T/ff.tar.xz https://ftp.mozilla.org/pub/firefox/releases/$V/linux-x86_64/en-US/firefox-$V.tar.xz; mkdir -p $T/stock; tar xJf $T/ff.tar.xz -C $T/stock
+          mkdir -p $T/f $T/c; gh release download "gates-candidate-firefox-163-32" -R aliasmode/aliasmode-firefox -p '*lin.x86_64*' -D $T/f; unzip -q $T/f/*.zip -d $T/f/x; o=
+          if [ "gates-candidate-chromium-160-linux-24" != - ]; then gh release download "gates-candidate-chromium-160-linux-24" -R aliasmode/aliasmode-chromium -p '*linux-x64*' -D $T/c; mkdir -p $T/c/x; (cd $T/c/x; for a in ../*; do case $a in *.zip) unzip -q $a;; *.tar.*|*.tzst) tar xf $a;; esac; done); o=$(find $T/c/x -type f -name chrome | head -1); fi
+          { echo "CHROME=$T/cft/chrome-linux64/chrome"; echo "FFSTOCK=$T/stock/firefox/firefox"; echo "FFOURS=$(find $T/f/x -type f -name aliasmode | head -1)"; echo "OURS=$o"; } >> "$GITHUB_ENV"
+      - name: Look
+        shell: bash
+        env: { PAGES: "${{ matrix.pages }}" }
+        run: |
+          export PACKS="${RUNNER_TEMP}/packs-served"; bash scripts/osp/sbx.sh "${RUNNER_TEMP}/out" "$PAGES" | cut -c1-120
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP}/out" "sbx-${{ matrix.name }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "sbx-${{ matrix.name }}", path: "sbx-${{ matrix.name }}.enc", if-no-files-found: warn }
