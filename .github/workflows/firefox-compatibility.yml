@@ -31,6 +31,7 @@ on:
       - synchronizer-worker.mjs
       - playwright-runtime.ts
       - playwright-worker.mjs
+      - human-input.mjs
       - agent/playwright-proxy.mjs
       - package.json
       - bun.lock
@@ -64,6 +65,7 @@ on:
       - synchronizer-worker.mjs
       - playwright-runtime.ts
       - playwright-worker.mjs
+      - human-input.mjs
       - agent/playwright-proxy.mjs
       - package.json
       - bun.lock
@@ -78,10 +80,10 @@ permissions:
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
 env:
   ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r3
-  ALIASMODE_FIREFOX_BUILD_RUN_ID: "52948244987"
+  ALIASMODE_FIREFOX_BUILD_RUN_ID: "53050150595"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
   ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
-  ALIASMODE_FIREFOX_BUILD_SHA: a33a5366cf28b17fac000a76af01b85fdf5cd366
+  ALIASMODE_FIREFOX_BUILD_SHA: f711aa64e682763bde269671e9019c312e2462d0
 
 jobs:
   windows:

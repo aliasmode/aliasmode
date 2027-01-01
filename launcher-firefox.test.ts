@@ -49,6 +49,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
   let receivedPrefs: unknown;
   let receivedFontconfig: string | undefined;
   let receivedTimezone: string | undefined;
+  let receivedShaderCache: string | undefined;
   let startupPreferences = "";
   let browserExecutable = "/fake/firefox.exe";
   let ownerExecutable = "node";
@@ -66,6 +67,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
   const options: LauncherOptions = {
     store, dataRoot: root, chromiumRuntimeRoot: join(root, "runtimes"), firefoxBinaryPath: "/fake/firefox.exe", unsafeDisableIdentityGates: true,
     enforceHostCompatibility: true, hostPlatform, hostArch, hostTimezone: "Antarctica/Troll", captureFingerprint: async () => null,
+    macUserDir: () => join(root, "0"),
     navigate: async (_endpoint, urls) => { navigated.push([...urls]); }, ensureCookies: async () => ({ injected: false }),
     addNativeSessionCookies: async () => ({ injected: false }),
     applySession: async () => {}, log: () => {},
@@ -86,6 +88,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
         receivedPrefs = args.prefs;
         receivedFontconfig = args.fontconfigFile;
         receivedTimezone = args.timezone;
+        receivedShaderCache = args.shaderCache;
         startupPreferences = readFileSync(join(args.userDataDir, "user.js"), "utf8");
         ownerAlive = true;
         expect(hooks?.signal?.aborted).toBe(false);
@@ -116,6 +119,7 @@ function fixture(hostPlatform: NodeJS.Platform = "win32", hostArch = "x64") {
     closedPorts: () => (receivedConfig as Record<string, unknown>)["aliasmode:closedLoopbackPorts"], prefs: () => receivedPrefs,
     fontconfigFile: () => receivedFontconfig,
     timezone: () => receivedTimezone,
+    shaderCache: () => receivedShaderCache,
     startupPreferences: () => startupPreferences, navigated, fontPacks,
     failFontPacks: (error?: Error) => { fontPackFailure = error; },
     setProcessPaths: (browser: string, owner: string) => {
@@ -873,7 +877,7 @@ test("Firefox refuses unsupported saved runtime identities without regenerating 
 test("Firefox cache cleanup preserves native storage and lock files", async () => {
   const f = fixture();
   const root = f.launcher.userDataDir(f.profile.id);
-  for (const dir of ["cache2", "startupCache", "shader-cache", "storage/default"]) {
+  for (const dir of ["cache2", "startupCache", "shader-cache", "driver-shader-cache", "storage/default"]) {
     mkdirSync(join(root, dir), { recursive: true });
     writeFileSync(join(root, dir, "state"), "test data");
   }
@@ -885,10 +889,10 @@ test("Firefox cache cleanup preserves native storage and lock files", async () =
   expect(existsSync(join(root, "cache2/state"))).toBe(true);
   expect(await f.launcher.stop(f.profile.id)).toBe(true);
   // The post-stop cache delete runs on after stop() returns. Firefox's own startupCache stays, and
-  // so does its site cache (cache2) under the 35 MB cap.
+  // so do its site cache (cache2) and the shaders of the graphics driver under the 35 MB cap.
   await (f.launcher as any).cacheClears.get(f.profile.id);
   expect(existsSync(join(root, "shader-cache"))).toBe(false);
-  for (const file of ["cache2/state", "startupCache/state", "storage/default/state", "cookies.sqlite", "prefs.js", "parent.lock", "sessionstore.jsonlz4"]) {
+  for (const file of ["cache2/state", "startupCache/state", "driver-shader-cache/state", "storage/default/state", "cookies.sqlite", "prefs.js", "parent.lock", "sessionstore.jsonlz4"]) {
     expect(existsSync(join(root, file))).toBe(true);
   }
 });
@@ -1147,6 +1151,16 @@ test("on Linux and macOS Firefox starts with its profile's zone as TZ, on Window
     f.store.upsertProfile({ ...f.profile, timezone: "Asia/Tokyo", timezoneManual: true });
     await f.launcher.start(f.profile.id);
     expect(f.timezone()).toBe(hostPlatform !== "win32" && existsSync("/usr/share/zoneinfo/Asia/Tokyo") ? "Asia/Tokyo" : undefined);
+  }
+});
+
+test("on a Mac, Firefox keeps the profile's compiled shaders in folders of its own", async () => {
+  for (const hostPlatform of ["darwin", "linux", "win32"] as const) {
+    const f = fixture(hostPlatform);
+    await f.launcher.start(f.profile.id);
+    expect(f.shaderCache()).toBe(hostPlatform === "darwin" ? "aliasmode-firefox-one" : undefined);
+    const made = ["0", "C", "T"].filter((folder) => existsSync(join(f.options.dataRoot!, folder, "aliasmode-firefox-one")));
+    expect(made).toEqual(hostPlatform === "darwin" ? ["0", "C", "T"] : []);
   }
 });
 

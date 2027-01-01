@@ -28,10 +28,11 @@ test("the threads and the memory of a seed are the engine's own", () => {
 
 const pc = { cores: 8, memory: 15.8, arch: "x64" };
 /** New profiles with the seeds 1, 2, 3 …, so every run and every computer makes the same ones. */
+// Their screen is no real one: the machines of profiles that other tests make in the same run stay known.
 function chromium(anchor: string) {
   let seed = 1;
   return (): Profile => ({
-    ...buildNewProfile({ engine: "chromium", chromiumRuntime: "aliasmode", platformOs: anchor.split("-")[0], screen: "1920x1080" }, () => false, () => seed++),
+    ...buildNewProfile({ engine: "chromium", chromiumRuntime: "aliasmode", platformOs: anchor.split("-")[0], screen: "1922x1082" }, () => false, () => seed++),
     identity: { gpu: { vendor: "x", anchor }, mediaCatalogue: 2, gpuCatalogue: 2 },
   });
 }
@@ -45,6 +46,26 @@ test("a new Chromium profile takes a machine that no other profile has, then the
   expect(machines()).toEqual([1, 1, 1, 1, 1, 1]);
   for (let i = 0; i < 6; i++) profiles.push(withOwnMachine(make, profiles, pc));
   expect(machines()).toEqual([2, 2, 2, 2, 2, 2]);
+});
+
+test("when every machine is taken, a usual screen is taken again before a rare one", () => {
+  const office = { cores: 8, memory: 15.8, arch: "x64", os: "windows", gpu: "nvidia" };
+  // Displays of 100% that people have: 1920x1080 27%, 3440x1440 1%.
+  const screens = ["1920x1080", "3440x1440"];
+  let next = 0;
+  const make = chromium(NVIDIA);
+  const profiles: Profile[] = [];
+  for (let i = 0; i < 80; i++) {
+    const [screenWidth, screenHeight] = screens[next++ % 2]!.split("x").map(Number) as [number, number];
+    profiles.push(withOwnMachine(() => {
+      const [width, height] = screens[next++ % 2]!.split("x").map(Number) as [number, number];
+      return { ...make(), platformOs: "windows", screenWidth: width, screenHeight: height };
+    }, profiles, office));
+  }
+  const rare = profiles.filter((profile) => profile.screenWidth === 3440).length;
+  // Each machine once, then in proportion to the screens.
+  expect(rare).toBeGreaterThan(0);
+  expect(rare).toBeLessThan(16);
 });
 
 test("a new Mac profile names a chip that was sold with the threads and the memory of this Mac", () => {

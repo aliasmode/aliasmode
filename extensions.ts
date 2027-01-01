@@ -155,12 +155,7 @@ export async function installExtension(
     await extractZipTo(archive.zip, dest);
     const loadDir = findManifestDir(dest);
     if (!loadDir) throw new Error("no manifest.json found in the uploaded extension");
-    if (archive.manifestKey) {
-      const manifestPath = join(loadDir, "manifest.json");
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
-      manifest.key = archive.manifestKey;
-      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-    }
+    writeManifestKey(loadDir, archive.manifestKey, bytes);
     return {
       loadDir,
       name: readManifestName(loadDir, fallbackName),
@@ -170,6 +165,26 @@ export async function installExtension(
     rmSync(dest, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Chromium makes the id of an extension without a key from its folder, so each computer had an id of its
+ * own, which pages read. A .crx brings its key; an upload without one gets a key made from the file, so the
+ * id is the same for everybody with this file.
+ */
+function writeManifestKey(loadDir: string, crxKey: string | undefined, bytes: Uint8Array): void {
+  const manifestPath = join(loadDir, "manifest.json");
+  let manifest: any;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+  } catch (error) {
+    // Chromium also reads a manifest with comments. Such an upload installs as it is.
+    if (crxKey) throw error;
+    return;
+  }
+  if (!crxKey && manifest.key) return;
+  manifest.key = crxKey ?? createHash("sha256").update(bytes).digest("base64");
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 }
 
 /** Download and install a public Chrome Web Store extension as unpacked files. */

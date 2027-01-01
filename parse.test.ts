@@ -494,10 +494,9 @@ test("pasted cookies accept JSON exports and Netscape cookies.txt", () => {
   expect(parseCookieText("x.com\tTRUE\t/\tTRUE\t1800000000000\tempty")).toEqual([
     { name: "empty", value: "", domain: ".x.com", path: "/", httpOnly: false, secure: true, expires: 1_800_000_000 },
   ]);
-  // At most 400 days: Firefox drops a cookie that lives longer.
+  // A longer life than the browser keeps stays as written: the browser's add shortens it (playwright-worker.mjs).
   const [far] = parseCookieText('[{"name":"far","value":"1","domain":"x.com","expires":4000000000}]');
-  expect(far!.expires).toBeLessThanOrEqual(Date.now() / 1000 + 400 * 86_400);
-  expect(far!.expires).toBeGreaterThan(Date.now() / 1000 + 399 * 86_400);
+  expect(far!.expires).toBe(4_000_000_000);
   // Cookies that break the name prefix rules are left out; Chromium would refuse the whole batch.
   expect(parseCookieText(JSON.stringify([
     { name: "__Secure-a", value: "1", domain: "x.com", secure: false },

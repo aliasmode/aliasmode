@@ -136,14 +136,20 @@ async function proxyAttempt(
     }, { log: (message) => logs.push(message) });
     const proxyUrl = `http://127.0.0.1:${relay.port}`;
     const proxiedFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-      options.fetchFn(input, { ...init, proxy: proxyUrl })) as typeof fetch;
+      options.fetchFn(input, { ...init, proxy: proxyUrl }).catch((error) => {
+        if (error?.name === "TimeoutError") logs.push("timed out");
+        throw error;
+      })) as typeof fetch;
     let serviceFailed = false;
     let authenticationFailed = false;
+    let relayLines = 0;
     const info = await fetchDirectEgress({
       endpoints: options.endpoints,
       timeoutMs: options.timeoutMs,
     }, proxiedFetch, (failure) => {
-      if (failure === "service_failed") serviceFailed = true;
+      // The relay also answers when the proxy fails, and logs why; without a log line it was the service.
+      if (failure === "service_failed" && logs.length === relayLines) serviceFailed = true;
+      relayLines = logs.length;
       if (failure === "proxy_authentication_failed") authenticationFailed = true;
     });
     return info

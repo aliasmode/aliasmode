@@ -1,11 +1,13 @@
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const VERSION = 1;
 export const MAX_BYTES = 16 * 1024 * 1024;
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
+const require = createRequire(import.meta.url);
 const ERROR_MESSAGES = {
   invalid_request: "Playwright worker request is invalid",
   operation_failed: "Playwright operation failed",
@@ -76,6 +78,9 @@ async function within(promise, timeoutMs, onTimeout) {
   } finally { if (timer) clearTimeout(timer); }
 }
 
+// A page with an open dialog answers nothing until the user does, so no operation may wait for it.
+export const pageAnswer = (promise, timeoutMs = 1_000) => within(promise, timeoutMs, () => {});
+
 async function closeWithin(close, timeoutMs = 5_000) {
   if (!close) return true;
   let timer;
@@ -96,6 +101,28 @@ const NEW_TAB_CHECK_MS = 5_000;
  * minutes and answers no page command, and connectOverCDP waits for an answer from each tab.
  */
 export async function replaceStuckNewTabs(endpoint, waitMs = 1_000) {
+  await askPageTargets(endpoint, waitMs, async (pages, send) => {
+    await Promise.all(pages.filter((target) => isInternalNewTabUrl(target.url)).map(async ({ targetId }) => {
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+      await send("Page.enable", {}, sessionId)
+        .catch(() => send("Page.navigate", { url: "chrome://new-tab-page-third-party/" }, sessionId));
+      await send("Target.detachFromTarget", { sessionId });
+    }));
+  });
+}
+
+/** The pages that answer no command, for example while one of their dialogs waits for the user. */
+async function blockedPages(endpoint, waitMs = 1_000) {
+  return askPageTargets(endpoint, waitMs, async (pages, send) => (await Promise.all(pages.map(async (target) => {
+    const { sessionId } = await send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
+    const answers = await send("Runtime.evaluate", { expression: "0" }, sessionId).then(() => true, () => false);
+    await send("Target.detachFromTarget", { sessionId });
+    return answers ? undefined : target;
+  }))).filter(Boolean));
+}
+
+/** Ask the browser about its pages over a raw connection, with a short time for each answer. */
+async function askPageTargets(endpoint, waitMs, ask) {
   const url = /^https?:/.test(endpoint)
     ? (await (await fetch(new URL("/json/version", endpoint), { signal: AbortSignal.timeout(waitMs) })).json()).webSocketDebuggerUrl
     : endpoint;
@@ -114,19 +141,33 @@ export async function replaceStuckNewTabs(endpoint, waitMs = 1_000) {
   try {
     await within(new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; }));
     const { targetInfos = [] } = await send("Target.getTargets");
-    await Promise.all(targetInfos.filter((target) => target.type === "page" && isInternalNewTabUrl(target.url)).map(async ({ targetId }) => {
-      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-      await send("Page.enable", {}, sessionId)
-        .catch(() => send("Page.navigate", { url: "chrome://new-tab-page-third-party/" }, sessionId));
-      await send("Target.detachFromTarget", { sessionId });
-    }));
+    return await ask(targetInfos.filter((target) => target.type === "page"), send);
   } finally {
     socket.close();
   }
 }
 
-/** connectOverCDP that a new tab page which does not load cannot block. */
-export async function connectChromium(chromium, endpoint, timeout) {
+// Playwright waits for every page while it connects, so it must not attach to a page that answers nothing.
+async function connectWithout(chromium, endpoint, timeout, pages) {
+  const { CRBrowser } = require(join(ROOT, "node_modules", "playwright-core", "lib", "server", "chromium", "crBrowser.js"));
+  const attach = CRBrowser.prototype._onAttachedToTarget;
+  const leftOut = new Set(pages.map((page) => page.targetId));
+  CRBrowser.prototype._onAttachedToTarget = function (event) {
+    if (!leftOut.has(event.targetInfo.targetId)) return attach.call(this, event);
+    this._session.createChildSession(event.sessionId).detach().catch(() => {});
+  };
+  try {
+    return await chromium.connectOverCDP(endpoint, { timeout });
+  } finally {
+    CRBrowser.prototype._onAttachedToTarget = attach;
+  }
+}
+
+/**
+ * connectOverCDP that a new tab page which does not load cannot block. With `blocked`, a page that answers
+ * nothing is left out and listed there.
+ */
+export async function connectChromium(chromium, endpoint, timeout, blocked) {
   const first = Math.min(timeout, NEW_TAB_CHECK_MS);
   try {
     return await chromium.connectOverCDP(endpoint, { timeout: first });
@@ -134,7 +175,11 @@ export async function connectChromium(chromium, endpoint, timeout) {
     if (first === timeout || !/Timeout/.test(error?.message)) throw error;
   }
   await replaceStuckNewTabs(endpoint).catch(() => {});
-  return chromium.connectOverCDP(endpoint, { timeout: timeout - first });
+  const pages = blocked ? await blockedPages(endpoint).catch(() => []) : [];
+  if (!pages.length) return chromium.connectOverCDP(endpoint, { timeout: timeout - first });
+  const browser = await connectWithout(chromium, endpoint, timeout - first, pages);
+  blocked.splice(0, blocked.length, ...pages.map((page) => page.url));
+  return browser;
 }
 
 /**
@@ -154,13 +199,15 @@ async function withBrowser(chromium, endpoint, timeout, operation, run) {
   let browser;
   let context;
   let waitingFor = "connect";
+  // A save leaves out a page that answers nothing and takes everything else.
+  const blocked = operation === "session-capture" ? [] : undefined;
   while (!context) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw sessionOperation
       ? sessionError(waitingFor, "timeout")
       : typed("timeout");
     try {
-      browser = await connectChromium(chromium, endpoint, remaining);
+      browser = await connectChromium(chromium, endpoint, remaining, blocked);
     } catch {
       await new Promise((resolve) => setTimeout(resolve, Math.min(100, Math.max(1, deadline - Date.now()))));
       continue;
@@ -180,7 +227,7 @@ async function withBrowser(chromium, endpoint, timeout, operation, run) {
   let operationError;
   let result;
   try {
-    result = await run(browser, context);
+    result = await run(browser, context, blocked);
   } catch (error) {
     operationError = error;
   }
@@ -804,11 +851,14 @@ export async function captureSession(browser, payload, options = {}) {
   const context = contextOf(browser);
   const pages = context.pages();
   const shown = await shownPageUrls(context, pages, !!options.nativeStorage);
+  // Pages that the connection left out: their address is known, their storage is not.
+  const blocked = options.blocked ?? [];
+  const urls = [...pages.map((page) => shown.get(page)), ...blocked];
   // No window is not an intentional empty tab list (a live blank page is). A browser can outlive
   // its last window: Firefox and Chromium both do on macOS.
-  const tabs = pages.length === 0
+  const tabs = urls.length === 0
     ? undefined
-    : pages.map((page) => canonicalUserPageUrl(shown.get(page))).filter(Boolean);
+    : urls.map(canonicalUserPageUrl).filter(Boolean);
   const seed = payload.captureSeed;
   if (seed !== undefined && (!seed || typeof seed !== "object" || Array.isArray(seed)
     || !Array.isArray(seed.origins)
@@ -819,9 +869,9 @@ export async function captureSession(browser, payload, options = {}) {
 
   const origins = new Set(seed?.origins ?? []);
   let telegramClient = seed?.telegramClient;
-  for (const page of pages) {
+  for (const shownUrl of urls) {
     try {
-      const pageUrl = canonicalUserPageUrl(shown.get(page));
+      const pageUrl = canonicalUserPageUrl(shownUrl);
       if (!pageUrl) continue;
       const url = new URL(pageUrl);
       const origin = canonicalWebOrigin(url.origin);
@@ -834,15 +884,21 @@ export async function captureSession(browser, payload, options = {}) {
     } catch {}
   }
 
+  const blockedOrigins = new Set(blocked.map((url) => URL.canParse(url) && new URL(url).origin));
   // One hidden page reads every closed origin. A failed start fails each later read at once.
   let reader;
+  let onHiddenPage = false;
   const readOrigin = async (origin) => {
+    onHiddenPage = false;
     const live = await captureLiveOrigin(context, origin, !!options.nativeStorage);
     // Without a live tab, an open-tab capture leaves the origin to the caller's saved copy.
     if (live || seed?.openTabsOnly) return live;
     // Closed-origin storage cannot change until that origin loads again, which clears its cache entry.
     let storage = options.storageCache?.get(origin);
     if (storage) return storage;
+    // A hidden page of the same site could share the blocked page's process and hang with it.
+    if (blockedOrigins.has(origin)) throw new Error("the page of this site answers nothing");
+    onHiddenPage = true;
     reader ??= createStorageReader(browser, context, !!options.nativeStorage);
     storage = await (await reader).read(origin);
     if (!hasOriginPage(context, origin)) options.storageCache?.set(origin, storage);
@@ -859,11 +915,13 @@ export async function captureSession(browser, payload, options = {}) {
       // A site that the browser refuses to open as a page (for example one that an extension
       // blocks), a storage or IndexedDB read that throws, or a tab that hangs must not stop the
       // capture: the caller keeps the storage that it saved for this origin before, and the cookies
-      // below are still read. After a hang no further read starts, so two reads never overlap.
+      // below are still read. A tab that hangs, for example on a dialog that waits for the user, costs
+      // only its own origin. After a hang on the hidden page no further read starts, so two reads
+      // never overlap there.
       let storage;
       try {
         if (stalled || Date.now() >= deadline) throw new Error("origin reads are out of time");
-        storage = await within(readOrigin(origin), Math.min(readTimeoutMs, deadline - Date.now()), () => { stalled = true; });
+        storage = await within(readOrigin(origin), Math.min(readTimeoutMs, deadline - Date.now()), () => { stalled = onHiddenPage; });
         if (storage) storage = capturedWebOriginStorage(origin, storage);
       } catch {
         unreadable.push(origin);
@@ -929,6 +987,8 @@ async function shownPageUrls(context, pages, isFirefox) {
 // In Firefox a new page from Playwright is a new window. A page can open a tab in its own window,
 // and "noopener" leaves that tab with no link to the page.
 async function openTabBeside(context, page) {
+  // A page with an open dialog would open the tab only after the user's answer, so it is not asked to.
+  if (!await pageAnswer(page.evaluate(() => 0), 5_000).then(() => true, () => false)) return undefined;
   const opened = context.waitForEvent("page", { timeout: 5_000 });
   try {
     await page.evaluate(() => { globalThis.open("about:blank", "_blank", "noopener"); });
@@ -1014,7 +1074,9 @@ async function navigatePages(context, urls, replacePages = false, tabsInOneWindo
 
 /**
  * Adds cookies. The browser refuses a whole list for one cookie that it does not accept, so only that one is
- * left out. It also keeps no cookie for more than 400 days, and Firefox drops one that asks for more.
+ * left out. It also keeps no cookie for more than 400 days, and Firefox drops one that asks for more. Each
+ * longer one gets a moment of its own just under that, as cookies that a site sets have: one second for all
+ * of them would show a page that they were put in together.
  */
 async function addCookies(context, cookies) {
   const latest = Date.now() / 1000 + 400 * 86_400;
@@ -1032,7 +1094,7 @@ async function addCookies(context, cookies) {
       await add(list.slice(half));
     }
   };
-  await add(cookies.map((cookie) => (cookie.expires > latest ? { ...cookie, expires: latest } : cookie)));
+  await add(cookies.map((cookie) => (cookie.expires > latest ? { ...cookie, expires: latest - Math.random() * 3_600 } : cookie)));
   if (refusal && !added) throw refusal;
 }
 
@@ -1359,8 +1421,8 @@ async function operate(chromium, operation, payload) {
   const endpoint = payload.endpoint;
   if (typeof endpoint !== "string" || !/^https?:\/\/|^wss?:\/\//.test(endpoint)) throw typed("invalid_request");
   const timeout = Math.max(1, Math.min(Number(payload.connectTimeoutMs) || 30_000, 120_000));
-  return withBrowser(chromium, endpoint, timeout, operation, async (browser, context) => {
-    if (operation === "session-capture") return captureSession(browser, payload);
+  return withBrowser(chromium, endpoint, timeout, operation, async (browser, context, blocked) => {
+    if (operation === "session-capture") return captureSession(browser, payload, { blocked });
     if (operation === "session-restore") return restoreSession(browser, context, payload);
     if (operation === "cookie-add") {
       await addCookies(context, payload.cookies);

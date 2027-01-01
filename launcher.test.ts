@@ -10,6 +10,7 @@ import { ProfileStore } from "./store.ts";
 import { AutofillBridge } from "./autofill-bridge.ts";
 import { CloudBrowserCoordinator } from "./cloud-browser.ts";
 import { PendingSyncQueue } from "./pending-sync.ts";
+import { noteServerDate } from "./clock.ts";
 import { profileGeolocation, type ExitLocation } from "./geoip.ts";
 import { autofillExtensionDir } from "./autofill-extension.ts";
 import {
@@ -2128,6 +2129,29 @@ test("start imports unexpired cookies for any site without a platform selection"
   }
 });
 
+test("a computer whose clock is five days ahead still imports a cookie that lives two more days", async () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  const right = Date.now() - 5 * 86_400_000;
+  store.upsertProfile({ ...profile, platform: "", cookies: [
+    { name: "SID", value: "session", domain: ".example.com", path: "/", expires: right / 1000 + 2 * 86_400 },
+    { name: "expired", value: "old", domain: ".example.net", path: "/", expires: right / 1000 - 3600 },
+  ] });
+  const injected: string[][] = [];
+  const launcher = newLauncher(store, fleet(), [], undefined, undefined, {
+    ensureCookies: async (_ws, cookies) => { injected.push(cookies.map(({ name }) => name)); return { injected: true }; },
+  });
+  noteServerDate(new Date(right).toUTCString(), Date.now(), Date.now());
+  try {
+    await launcher.start(profile.id);
+    expect(injected).toEqual([["SID"]]);
+  } finally {
+    noteServerDate(new Date().toUTCString(), Date.now(), Date.now());
+    await launcher.stop(profile.id);
+    store.close();
+  }
+});
+
 test("start skips expired imports without marking the profile seeded", async () => {
   const store = seeded();
   const profile = store.getProfile("k1d0cd11")!;
@@ -2234,7 +2258,7 @@ test("buildArgs accepts the fixed Automation runtime flag bundle", () => {
   store.close();
 });
 
-const chromiumDisabledFeatures = "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching";
+const chromiumDisabledFeatures = "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,OpenXR,AutofillServerCommunication";
 const windowsDisabledFeatures = `${chromiumDisabledFeatures},AutofillAiWalletPrivatePasses,AutofillAmbientAutofill`;
 
 test("buildArgs disables Autofill checks that trigger event 4625 by Windows host, not profile OS", () => {
@@ -4540,10 +4564,10 @@ test("clearCache removes cache dirs, preserves the session, and skips a live bro
   await launcher.stop("k1d0cd11");
   // The post-stop cache delete runs on after stop() returns.
   await (launcher as any).cacheClears.get("k1d0cd11");
-  // Site caches under the cap stay for the next open; Service Worker data goes.
+  // Service workers and site caches under the cap stay for the next open.
   expect(existsSync(cacheDir)).toBe(true);
-  expect(existsSync(scriptCache)).toBe(false);
-  expect(existsSync(cacheStorage)).toBe(false);
+  expect(existsSync(scriptCache)).toBe(true);
+  expect(existsSync(cacheStorage)).toBe(true);
   expect(existsSync(cookies)).toBe(true);
   expect(existsSync(localStorage)).toBe(true);
   rmSync(dataRoot, { recursive: true, force: true });
@@ -4574,6 +4598,42 @@ test("after a stop, site caches stay up to 35 MB, the compiled-script cache goin
   expect(await cycle(10, 20)).toEqual([true, true]);
   expect(await cycle(20, 20)).toEqual([false, true]);
   expect(await cycle(0, 40)).toEqual([true, false]);
+
+  // Over the limit, the Cache Storage of single sites goes first, the largest first.
+  const sites = "Default/Service Worker/CacheStorage";
+  sized(`${sites}/small`, 2);
+  sized(`${sites}/large`, 30);
+  sized("Default/Service Worker/ScriptCache", 1);
+  expect(await cycle(5, 10)).toEqual([true, true]);
+  expect(["small", "large"].map((name) => existsSync(join(base, ...sites.split("/"), name)))).toEqual([true, false]);
+  expect(existsSync(join(base, "Default", "Service Worker", "ScriptCache"))).toBe(true);
+  // The page cache alone is over the limit: it goes, and a small site keeps its caches.
+  expect(await cycle(0, 40)).toEqual([true, false]);
+  expect(existsSync(join(base, ...sites.split("/"), "small"))).toBe(true);
+  store.close();
+});
+
+test("on a Mac, a profile's compiled shaders have a folder of their own, which goes with its cache, its identity and the profile", async () => {
+  const store = seeded();
+  const f = fleet();
+  const root = mkdtempSync(join(tmpdir(), "cloak-mac-shaders-"));
+  const launcher = (hostPlatform: NodeJS.Platform) => new Launcher({
+    store, binaryPath: "/fake", dataRoot: join(root, "profiles"), spawn: f.spawn, fetch: f.fetchFn, findProfileDirHolderPids: async () => [],
+    hostPlatform, macUserDir: () => `${root}/0/`,
+  });
+  const mac = launcher("darwin");
+  const profile = { ...store.getProfile("k1d0cd11")!, chromiumRuntime: "aliasmode" as const };
+  const given = (host: Launcher) => host.buildArgs(profile, 9333, "/data", []).filter((arg) => arg.startsWith("--aliasmode-shader-cache"));
+  expect([given(mac), given(launcher("linux")), given(launcher("win32"))]).toEqual([["--aliasmode-shader-cache=aliasmode-k1d0cd11"], [], []]);
+
+  const folders = (id: string) => ["0", "C", "T"].map((folder) => join(root, folder, `aliasmode-${id}`));
+  const removals = [() => mac.clearCache("k1d0cd11"), () => mac.resetUserData("k1d0cd11"), () => mac.removeUserDataDir("k1d0cd11")];
+  for (const remove of removals) {
+    for (const folder of [...folders("k1d0cd11"), ...folders("another")]) mkdirSync(join(folder, "com.apple.metal"), { recursive: true });
+    await remove();
+    expect([folders("k1d0cd11"), folders("another")].map((all) => all.filter(existsSync).length)).toEqual([0, 3]);
+  }
+  rmSync(root, { recursive: true, force: true });
   store.close();
 });
 
@@ -5960,7 +6020,7 @@ test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac o
     const conf = envs[0]?.FONTCONFIG_FILE;
     // The folder that the engine reads the fonts of Windows or macOS from itself.
     const engineFonts = spawned[0]!.filter((arg) => /^--aliasmode-(windows|mac)-fonts=/.test(arg));
-    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, engineFonts, env: envs[0] };
+    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, engineFonts, env: envs[0], userDataDir: launcher.userDataDir(chromium155.id) };
   };
   const linux = await launch("linux", "aliasmode", "windows");
   expect(linux.packs).toEqual(["windows"]);
@@ -5969,13 +6029,16 @@ test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac o
   expect(linux.content).toContain(`<dir>${linux.fontsDir}</dir>`);
   expect(linux.content).toContain(`<include ignore_missing="yes">${process.env.FONTCONFIG_FILE || "/etc/fonts/fonts.conf"}</include>`);
   // Its fonts follow the profile's language, not that of this computer.
-  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no", FC_LANG: "en-US" });
+  // Its graphics driver keeps its shaders in the profile's own folder.
+  const driverCache = join(linux.userDataDir, "driver-shader-cache");
+  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no", FC_LANG: "en-US", MESA_SHADER_CACHE_DIR: driverCache, __GL_SHADER_DISK_CACHE_PATH: driverCache });
   expect(linux.engineFonts).toEqual([`--aliasmode-windows-fonts=${linux.fontsDir}`]);
   const macPersona = await launch("linux", "aliasmode", "macos");
   expect([macPersona.packs, macPersona.engineFonts]).toEqual([["macos"], [`--aliasmode-mac-fonts=${macPersona.fontsDir}`]]);
   // Windows and macOS have no fontconfig: only the engine reads the folder there.
   const onMac = await launch("darwin", "aliasmode", "windows");
   expect([onMac.packs, onMac.conf, onMac.engineFonts, onMac.env?.FC_LANG]).toEqual([["windows"], undefined, [`--aliasmode-windows-fonts=${onMac.fontsDir}`], undefined]);
+  expect(onMac.env).not.toHaveProperty("MESA_SHADER_CACHE_DIR");
   const onWindows = await launch("win32", "aliasmode", "macos");
   expect([onWindows.packs, onWindows.conf, onWindows.engineFonts]).toEqual([["macos"], undefined, [`--aliasmode-mac-fonts=${onWindows.fontsDir}`]]);
   // The host's own OS and CloakBrowser get no pack.

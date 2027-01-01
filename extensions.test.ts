@@ -214,6 +214,18 @@ test("an uploaded add-on needs a Mozilla signature and an ID in its manifest", a
   await expect(installFirefoxAddon(storedZip({ "manifest.json": "{}", "META-INF/mozilla.rsa": "sig" }), "x", root)).rejects.toThrow(/no ID/);
 });
 
+test("an uploaded extension without a key has the same id on every computer", async () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-upload-"));
+  const zip = (version: string, key?: string) => storedZip({ "manifest.json": JSON.stringify({ manifest_version: 3, name: "Own", version, ...(key ? { key } : {}) }) });
+  const keyOf = async (bytes: Uint8Array, folder: string) =>
+    JSON.parse(readFileSync(join((await installExtension(bytes, folder, "Own", root)).loadDir, "manifest.json"), "utf8")).key;
+  const first = await keyOf(zip("1"), "extfirst0000001");
+  expect(first).toBe(createHash("sha256").update(zip("1")).digest("base64"));
+  expect(await keyOf(zip("1"), "extsecond000001")).toBe(first);
+  expect(await keyOf(zip("2"), "extthird0000001")).not.toBe(first);
+  expect(await keyOf(zip("1", "b3du"), "extowner0000001")).toBe("b3du");
+});
+
 test("detects local uploads and userScripts manifests for Chromium Developer Mode", async () => {
   const root = mkdtempSync(join(tmpdir(), "aliasmode-devmode-"));
   const storeId = "aapbdbdomjkkjkaonfhkkikfgjllcleb";

@@ -164,6 +164,8 @@ export async function generateReleasedCatalog(tag) {
   try {
     for (const file of TAG_AGENT_FILES) writeFileSync(join(tmp, "agent", file), show(`agent/${file}`));
     writeFileSync(join(tmp, "playwright-worker.mjs"), show("playwright-worker.mjs"));
+    // Older tags have no human-input.mjs.
+    if (show("agent/playwright-proxy.mjs").includes("human-input.mjs")) writeFileSync(join(tmp, "human-input.mjs"), show("human-input.mjs"));
     const tools = await listHostTools(join(tmp, "agent", "mcp-host.mjs"), playwrightTools);
     return catalog({
       aliasModeVersion: pkg.version,
