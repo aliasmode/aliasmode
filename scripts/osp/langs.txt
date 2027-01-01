@@ -1,0 +1,1 @@
+en-US,en-GB,en-CA,en-AU,en-IN,de-DE,fr-FR,es-ES,es-MX,pt-BR,pt-PT,it-IT,nl-NL,pl-PL,ru-RU,uk-UA,tr-TR,sv-SE,da-DK,nb-NO,fi-FI,cs-CZ,hu-HU,ro-RO,el-GR,bg-BG,ja-JP,ko-KR,zh-CN,zh-TW,th-TH,vi-VN,id-ID,hi-IN,ar-EG,he-IL

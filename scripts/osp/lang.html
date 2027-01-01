@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>t</title><body><script>
+(() => { const o = {}, put = (k, f) => { try { const v = f(); o[k] = typeof v === "string" ? v : JSON.stringify(v); } catch (e) { o[k] = "!" + e.name; } };
+const el = (type, a = {}) => { const i = document.createElement("input"); i.type = type; for (const k in a) i.setAttribute(k, a[k]); document.body.append(i); return i; };
+put("nav", () => [navigator.language, navigator.languages]);
+put("intl", () => { const d = new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).resolvedOptions(), n = new Intl.NumberFormat().resolvedOptions(); return [d.locale, d.calendar, d.numberingSystem, d.hourCycle, n.locale, n.numberingSystem]; });
+const D = new Date(2020, 7, 5, 21, 4, 9);
+put("date", () => [D.toLocaleString(), D.toLocaleDateString(undefined, { dateStyle: "full" }), (1234567.891).toLocaleString(), String(D).replace(/^.*\(/, "(")]);
+put("week", () => { const l = new Intl.Locale(navigator.language); return [l.getWeekInfo && l.getWeekInfo(), l.getHourCycles && l.getHourCycles()]; });
+const V = { date: ["2020-08-05", "2019-01-02", "2021-03-04"], time: ["21:04", "09:05", "23:06"], "datetime-local": ["2020-08-05T21:04", "2019-01-02T09:05", "2021-03-04T23:06"], month: ["2020-08", "2019-01", "2021-03"], week: ["2020-W32", "2019-W02", "2021-W09"] };
+for (const t in V) { put(t + ".min", () => el(t, { min: V[t][0], value: V[t][1] }).validationMessage); put(t + ".max", () => el(t, { max: V[t][0], value: V[t][2] }).validationMessage);
+  put(t + ".step", () => el(t, { step: "7", min: V[t][1], value: V[t][0] }).validationMessage);
+  for (const f of ["Arial", "monospace"]) put(t + ".w." + f, () => { const i = el(t); i.style.cssText = "font:20px " + f + ";padding:0;border:0"; return i.getBoundingClientRect().width.toFixed(2); });
+  put(t + ".wd", () => { const b = el(t).getBoundingClientRect(); return b.width.toFixed(2) + "x" + b.height.toFixed(2); }); }
+put("num", () => [el("number", { min: "1.5", value: "1.25" }), el("number", { max: "1000.5", value: "2000.5" }), el("number", { step: "0.3", value: "1234.5" }), el("range", {})].map((i) => i.validationMessage));
+put("req", () => ["text", "checkbox", "radio", "file", "number", "date", "color"].map((t) => el(t, { required: "", name: "r" + t }).validationMessage));
+put("fmt", () => [el("email", { value: "a b" }), el("email", { value: "a@b..c" }), el("url", { value: "x" }), el("text", { pattern: "a", value: "b", title: "T" }), el("text", { pattern: "a", value: "b" })].map((i) => i.validationMessage));
+put("labels", () => ["submit", "reset", "file", "color", "range"].map((t) => { const b = el(t).getBoundingClientRect(); return b.width.toFixed(2) + "x" + b.height.toFixed(2); }));
+put("details", () => { const d = document.createElement("details"); d.style.cssText = "display:inline-block"; d.append("x"); document.body.append(d); return d.getBoundingClientRect().width.toFixed(2); });
+const native = D.toLocaleDateString(undefined, { dateStyle: "full" });
+for (const f of ["", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math"]) put("font." + (f || "unset"), () => ["mmMwWLliI0fiflO&1", native].map((x) => { const s = document.createElement("span"); s.style.cssText = "font-size:48px;white-space:nowrap;" + (f && "font-family:" + f); s.textContent = x; document.body.append(s); const r = s.getBoundingClientRect(); s.remove(); return r.width.toFixed(2) + "x" + r.height.toFixed(2); }));
+put("names", () => [new Intl.DisplayNames(undefined, { type: "region" }).of("US"), new Intl.ListFormat().format(["a", "b", "c"]), new Intl.RelativeTimeFormat().format(-2, "day"), new Intl.NumberFormat(undefined, { style: "currency", currency: "EUR" }).format(12.5)]);
+put("sort", () => ["ä", "a", "z", "ö", "ch", "h", "Å"].sort(new Intl.Collator().compare).join(""));
+document.title = "done"; window.R = o; })();
+</script>
