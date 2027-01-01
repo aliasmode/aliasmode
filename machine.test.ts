@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { buildNewProfile } from "./create.ts";
-import { drawnMachine, machineKey, withOwnMachine } from "./machine.ts";
+import tables from "./chromium-data/machines.json";
+import { defaultMachines, drawnMachine, machineKey, withOwnMachine } from "./machine.ts";
 import type { Profile } from "./types.ts";
 
 const INTEL = "windows-d3d11-intel-79dfeb5b4f99";
 const NVIDIA = "windows-d3d11-nvidia-0947761dfbe9";
 const APPLE = "macos-metal-apple-850a91233555";
+const QUALCOMM = "windows-d3d11-qualcomm-6388f9914f3f";
 
 test("the threads and the memory of a seed are the engine's own", () => {
   // From the engine's reference (aliasmode-chromium scripts/profile_resolver.py), which its tests hold equal to the browser.
@@ -22,7 +24,8 @@ test("the threads and the memory of a seed are the engine's own", () => {
     ["linux", undefined, 1, 4217987068, 16, 15.8, "x64", 16, undefined],
   ] as const) {
     const profile = { platformOs, fingerprintSeed, identity: { gpuCatalogue, ...(anchor ? { gpu: { vendor: "x", anchor } } : {}) } } as unknown as Profile;
-    expect(drawnMachine(profile, { cores, memory, arch }) as unknown).toEqual({ cores: drawnCores, memory: drawnMemory });
+    const drawn = drawnMachine(profile, { cores, memory, arch });
+    expect([drawn.cores, drawn.memory]).toEqual([drawnCores, drawnMemory]);
   }
 });
 
@@ -49,7 +52,7 @@ test("a new Chromium profile takes a machine that no other profile has, then the
 });
 
 test("when every machine is taken, a usual screen is taken again before a rare one", () => {
-  const office = { cores: 8, memory: 15.8, arch: "x64", os: "windows", gpu: "nvidia" };
+  const office = { cores: 8, memory: 15.8, arch: "x64", os: "windows", gpu: "nvidia", generation: "ampere" };
   // Displays of 100% that people have: 1920x1080 27%, 3440x1440 1%.
   const screens = ["1920x1080", "3440x1440"];
   let next = 0;
@@ -73,8 +76,49 @@ test("a new Mac profile names a chip that was sold with the threads and the memo
   const make = chromium(APPLE);
   for (let i = 0; i < 12; i++) {
     const profile = withOwnMachine(make, [], macBook);
-    expect(drawnMachine(profile, macBook)).toEqual({ cores: 8, memory: 8 });
+    expect(drawnMachine(profile, macBook)).toMatchObject({ cores: 8, memory: 8 });
   }
+});
+
+test("a new profile names a card of this computer's generation, as a page can calculate on the card and compare", () => {
+  const windows = { cores: 16, memory: 31.8, arch: "x64", os: "windows" };
+  const mac = { cores: 12, memory: 64, arch: "arm64", os: "macos" };
+  for (const [host, gpu, anchor, generations] of [
+    [windows, "nvidia", NVIDIA, ["pascal", "turing", "ampere", "lovelace", "blackwell"]],
+    [windows, "intel", INTEL, ["gen-9", "gen-12lp"]],
+    [{ ...windows, arch: "arm64" }, "qualcomm", QUALCOMM, ["adreno-7xx", "adreno-8xx"]],
+    [mac, "apple", APPLE, ["m1", "m2", "m3", "m4"]],
+  ] as const) {
+    const make = chromium(anchor);
+    const made = (generation: string | undefined) => {
+      const here = { ...host, gpu, generation };
+      const profiles: Profile[] = [];
+      for (let i = 0; i < 6; i++) profiles.push(withOwnMachine(make, profiles, here));
+      return profiles.map((profile) => profile.identity!.gpu!.anchor === "host" ? "its own" : drawnMachine(profile, here).generation);
+    };
+    for (const generation of generations) expect(made(generation)).toEqual(Array(6).fill(generation));
+    // The engine's list has no card of this one, such as an Intel Arc: the profile shows the computer's own.
+    expect(made(undefined)).toEqual(Array(6).fill("its own"));
+    // Every card that a profile can store has a generation: a new engine may bring new cards.
+    expect(tables.gpus.gpu_identity_v2[anchor].filter(([card]) => !generations.includes((card as unknown[])[2] as never))).toEqual([]);
+  }
+});
+
+test("a profile of another system, and one on a computer without a graphics card, keep the engine's cards", () => {
+  const make = chromium(NVIDIA);
+  for (const host of [{ ...pc, os: "macos", gpu: "apple", generation: "m1" }, { ...pc, os: "windows" }]) {
+    expect(withOwnMachine(make, [], host).identity?.gpu?.anchor).toBe(NVIDIA);
+  }
+});
+
+test("a profile that keeps its seed shows this computer's own card where the seed draws another generation", () => {
+  const profile = chromium(NVIDIA)();
+  const here = { ...pc, os: "windows", gpu: "nvidia" };
+  const drawn = drawnMachine(profile, here).generation!;
+  let made = 0;
+  const kept = (generation: string) => withOwnMachine(() => { made++; return profile; }, [], { ...here, generation }).identity?.gpu?.anchor;
+  expect([kept(drawn), kept(drawn === "ampere" ? "turing" : "ampere")]).toEqual([NVIDIA, "host"]);
+  expect(made).toBeLessThan(10);
 });
 
 test("a Windows profile on a Linux computer without a graphics card has 4 threads and 8 GB at most", () => {
