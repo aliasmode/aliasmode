@@ -13,29 +13,29 @@ export interface FirefoxRuntimeBuild {
 }
 
 export const FIREFOX_RUNTIME_VERSION = "163.0b7-beta.43";
-const FIREFOX_RUNTIME_RELEASE = "gates-candidate-firefox-163-32";
+const FIREFOX_RUNTIME_RELEASE = "gates-candidate-firefox-163-33";
 const FIREFOX_RELEASE_BASE = `https://github.com/aliasmode/aliasmode-firefox/releases/download/${FIREFOX_RUNTIME_RELEASE}`;
 
 export const FIREFOX_RUNTIME_BUILDS: readonly FirefoxRuntimeBuild[] = [
   {
     platform: "linux", arch: "x64", executablePath: "aliasmode",
-    archiveSha256: "2d225522b2d7316f580543daa73604dbaffcd813a540410c932d1aae1f1285f2",
+    archiveSha256: "20b3b91f87b5e96f3689bbb189a9e1a47f66a917523add1eac3b76c329f6ec89",
     executableSha256: "0e096d529d95735983427735e139b39950daae9356bf9befca316e75a5431fb3",
   },
   {
     platform: "darwin", arch: "arm64", executablePath: "AliasMode.app/Contents/MacOS/aliasmode",
-    archiveSha256: "781ca8427603ef23ee1707e00ccea32164d211199dc37a32fcd990066b6e83e5",
+    archiveSha256: "b2a3bfa608961ad3b1747df0528ef6d6bb3b79915c5ffe464cc966299322b5b2",
     executableSha256: "4dab4ec2d3838ba392c44e81d9dbac0bb61bad7ccc8c0cac8fa592854b758e66",
   },
   {
     platform: "darwin", arch: "x64", executablePath: "AliasMode.app/Contents/MacOS/aliasmode",
-    archiveSha256: "9bbf19d921596eedd91465916c88c1826c526ff08cde103377b66cb6d4c2fc3a",
+    archiveSha256: "ced3a2f4374ec5ff93f579a253a93ef8cb4b22ae08c635d8654a9353ebcce3e4",
     executableSha256: "daa24a0c340658a2d26ff8f9b3550dc7f37676605086eec24ca30b69a3999166",
   },
   {
     platform: "win32", arch: "x64", executablePath: "aliasmode.exe",
-    archiveSha256: "57ac41ac98c425949ca4151b21e256a49bfed62d114106bd19890ffc084eb0d8",
-    executableSha256: "937762db01c89fe5568f1a8ece8e9235ce14f51e1bda89f422bfe55182f2022d",
+    archiveSha256: "d13dd4f44559c13a1ca7324b0164236f689335f6f820acc6bd36f5d412d72aa6",
+    executableSha256: "3cdb902d3a7304ea77a2947cdf08a01a30a70687a0fc2e1afb897b1b13f6405d",
   },
 ];
 
