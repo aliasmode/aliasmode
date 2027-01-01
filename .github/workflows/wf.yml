@@ -1,0 +1,15 @@
+name: Test pages
+on: { push: { branches: ["tmp/sub"] } }
+jobs:
+  ver:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          python -m pip install -q fonttools
+          python scripts/osp/ver.py C:\Windows\Fonts\seguiemj.ttf
