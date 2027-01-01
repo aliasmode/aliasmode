@@ -145,7 +145,8 @@ export const needsOfficeMachine = (platformOs: string | undefined, hostOs: strin
  * vendor with neither: the engine then draws a GPU from the seed, as for every profile made before.
  * Only a profile that needs an office computer (needsOfficeMachine) gets the Intel family there.
  * A macOS profile made on an Intel Mac always gets the host-GPU switch, also when the GPU read
- * fails: without it the engine shows an Apple Silicon Mac.
+ * fails: without it the engine shows an Apple Silicon Mac. machine.ts then keeps to the generation of
+ * this computer's GPU, and sets the host-GPU switch where the family has none of it.
  */
 export function newProfileGpuIdentity(
   platformOs: string, hostOs: string, vendor: string | undefined, hostArch: string = process.arch, env: NodeJS.ProcessEnv = process.env,
