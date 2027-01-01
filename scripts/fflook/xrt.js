@@ -1,0 +1,4 @@
+(async () => { const r = { has: "xr" in navigator }, t = async (n, f) => { const a = performance.now(); let v; try { v = String(await f()); } catch (e) { v = e.name + ": " + e.message; } r[n] = v; r[n + "_ms"] = Math.round((performance.now() - a) * 10) / 10; };
+  await t("first", () => navigator.xr.isSessionSupported("immersive-vr")); await t("second", () => navigator.xr.isSessionSupported("immersive-vr")); await t("ar", () => navigator.xr.isSessionSupported("immersive-ar")); await t("inline", () => navigator.xr.isSessionSupported("inline"));
+  await t("request", () => navigator.xr.requestSession("immersive-vr")); await t("requestInline", () => navigator.xr.requestSession("inline")); await t("third", () => navigator.xr.isSessionSupported("immersive-vr"));
+  r.allowed = document.featurePolicy.allowsFeature("xr-spatial-tracking"); return r; })()
