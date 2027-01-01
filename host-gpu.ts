@@ -1,19 +1,43 @@
 /**
  * The GPU of this computer, which new profiles keep to (GPU-family rule): a profile that claims
- * another vendor's GPU draws its pages on this one, and a site can compare the two.
+ * another vendor's GPU, or one of another generation, draws its pages on this one, and a site can
+ * compare the two.
  */
 import { readdirSync, readFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { join } from "node:path";
 import { intelMacGraphicsVendor } from "./firefox-config.ts";
 
 export type GpuVendor = "nvidia" | "intel" | "amd" | "apple" | "qualcomm";
 
-/** `name` is the adapter's name on Windows, which Firefox takes a card's class from (firefoxCardName). */
-export interface HostGpu { vendor: GpuVendor; name?: string }
+/**
+ * `name` is the adapter's name on Windows, which Firefox takes a card's class from (firefoxCardName).
+ * `generation` is unset for a card whose generation the engine's list lacks.
+ */
+export interface HostGpu { vendor: GpuVendor; name?: string; generation?: string }
 
 // PCI vendor ids. Virtual and server display adapters (Hyper-V, VMware, VirtualBox, QEMU, ASPEED)
 // have none here: such a computer draws in software and has no GPU family.
 const PCI_VENDORS: Record<string, GpuVendor> = { "10de": "nvidia", "8086": "intel", "1002": "amd", "1022": "amd", "5143": "qualcomm" };
+
+/**
+ * The generations of the cards in the engine's list, by the PCI device id as in Chrome's own table
+ * (third_party/dawn/src/dawn/gpu_info.json), by Qualcomm's ACPI id, and by the name of an Apple chip.
+ * The last digits of a shader's sin() or exp2() differ between two generations, and a page can read them.
+ */
+const GENERATIONS: Array<[generation: string, vendor: GpuVendor, id: RegExp]> = [
+  ["pascal", "nvidia", /^1[5BCD]/], ["turing", "nvidia", /^(1E|1F|21)/], ["ampere", "nvidia", /^2[0245]/],
+  ["lovelace", "nvidia", /^2[678]/], ["blackwell", "nvidia", /^2[BCDF]/],
+  ["gen-9", "intel", /^(19|31|3E|59|5A|87|9B)/], ["gen-12lp", "intel", /^(46|49|4C|9A|A7)/],
+  ["adreno-7xx", "qualcomm", /^0[CD]/], ["adreno-8xx", "qualcomm", /^0F/],
+  ["m1", "apple", /^Apple M1\b/], ["m2", "apple", /^Apple M2\b/], ["m3", "apple", /^Apple M3\b/], ["m4", "apple", /^Apple M4\b/],
+];
+
+/** A card with its generation; without one where the engine's list lacks it. */
+export function cardOf(vendor: GpuVendor, id: string): HostGpu {
+  const generation = GENERATIONS.find(([, of, ids]) => of === vendor && ids.test(id))?.[0];
+  return { vendor, ...(generation ? { generation } : {}) };
+}
 
 /** One display adapter from `Win32_VideoController`. */
 interface WindowsAdapter { PNPDeviceID?: unknown; Name?: unknown; CurrentHorizontalResolution?: unknown }
@@ -26,14 +50,16 @@ export function windowsGpu(json: string): HostGpu | undefined {
   let parsed: unknown;
   try { parsed = JSON.parse(json); } catch { return undefined; }
   const adapters = (Array.isArray(parsed) ? parsed : [parsed]) as WindowsAdapter[];
+  const idOf = (adapter: WindowsAdapter) => String(adapter?.PNPDeviceID ?? "").toUpperCase();
   const vendorOf = (adapter: WindowsAdapter): GpuVendor | undefined => {
-    const id = String(adapter?.PNPDeviceID ?? "").toUpperCase();
-    if (/^ACPI\\QCOM/.test(id)) return "qualcomm";
-    return PCI_VENDORS[/^PCI\\VEN_([0-9A-F]{4})/.exec(id)?.[1]?.toLowerCase() ?? ""];
+    if (/^ACPI\\QCOM/.test(idOf(adapter))) return "qualcomm";
+    return PCI_VENDORS[/^PCI\\VEN_([0-9A-F]{4})/.exec(idOf(adapter))?.[1]?.toLowerCase() ?? ""];
   };
   const known = adapters.filter((adapter) => vendorOf(adapter));
   const drawing = known.find((adapter) => Number(adapter.CurrentHorizontalResolution) > 0) ?? known[0];
-  return drawing && { vendor: vendorOf(drawing)!, ...(typeof drawing.Name === "string" && drawing.Name ? { name: drawing.Name } : {}) };
+  if (!drawing) return undefined;
+  const device = /^(?:PCI\\VEN_....&DEV_|ACPI\\QCOM)(....)/.exec(idOf(drawing))?.[1] ?? "";
+  return { ...cardOf(vendorOf(drawing)!, device), ...(typeof drawing.Name === "string" && drawing.Name ? { name: drawing.Name } : {}) };
 }
 
 /** The vendor of the boot display GPU, or of the first GPU, under /sys/class/drm. */
@@ -70,10 +96,11 @@ export async function detectHostGpu(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
   run: (command: string[]) => Promise<string> = spawnText,
+  processor: string = cpus()[0]?.model ?? "",
 ): Promise<HostGpu | undefined> {
   const gpu = (vendor: GpuVendor | undefined) => vendor && { vendor };
   if (platform === "darwin") {
-    if (arch === "arm64") return gpu("apple");
+    if (arch === "arm64") return cardOf("apple", processor);
     return gpu(intelMacGraphicsVendor(await run(["/usr/sbin/system_profiler", "SPDisplaysDataType", "-json"])));
   }
   if (platform === "linux") return gpu(linuxGpuVendor());

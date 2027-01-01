@@ -4,15 +4,18 @@
  * computer with the same three can get one id. A new profile therefore takes a machine that no other
  * profile here has. (Its id of Firefox follows the address, so each proxy gives a Firefox profile its own.)
  *
- * The engine draws the threads and the memory from the profile's seed, so they are drawn here by its rule
- * (base/apostate/compose.cc) from its tables (scripts/chromium-machines.ts).
+ * Its graphics card is one of this computer's generation: strong checkers calculate on the card and know
+ * the last digits that each generation gives.
+ *
+ * The engine draws the card, the threads and the memory from the profile's seed, so they are drawn here by
+ * its rule (base/apostate/compose.cc) from its tables (scripts/chromium-machines.ts).
  */
 
 import { createHash } from "node:crypto";
 import { availableParallelism, totalmem } from "node:os";
 import tables from "./chromium-data/machines.json";
 import { screenShare, withDefaultBrowser } from "./create.ts";
-import { hostPlatformOs, needsOfficeMachine, platformFromUA } from "./fingerprint.ts";
+import { CHROMIUM_HOST_GPU_ANCHOR, hostPlatformOs, needsOfficeMachine, platformFromUA } from "./fingerprint.ts";
 import { hostGpu } from "./host-gpu.ts";
 import type { Profile } from "./types.ts";
 
@@ -28,10 +31,13 @@ export interface HostMachine {
   os?: string;
   /** The vendor of its graphics card; none without a card. */
   gpu?: string;
+  /** The generation of the card; none where the engine's list lacks it. */
+  generation?: string;
 }
 
 const thisComputer = (): HostMachine => ({
-  cores: availableParallelism(), memory: totalmem() / 1024 ** 3, arch: process.arch, os: hostPlatformOs(), gpu: hostGpu()?.vendor,
+  cores: availableParallelism(), memory: totalmem() / 1024 ** 3, arch: process.arch, os: hostPlatformOs(),
+  gpu: hostGpu()?.vendor, generation: hostGpu()?.generation,
 });
 
 /** The nearest power of two, as navigator.deviceMemory rounds. */
@@ -48,12 +54,15 @@ function draw<T>(root: Buffer, table: string, options: Weighted<T>): T | undefin
   return options.find(([, weight]) => (left -= weight) < 0)?.[0];
 }
 
-/** The threads and the memory (GiB) the engine draws for a profile on this computer; undefined where it shows the computer's own. */
-export function drawnMachine(profile: Profile, host = thisComputer()): { cores?: number; memory?: number } {
+/**
+ * The threads and the memory (GiB) the engine draws for a profile on this computer, undefined where it shows
+ * the computer's own, and the generation (host-gpu.ts) of the GPU it draws.
+ */
+export function drawnMachine(profile: Profile, host = thisComputer()): { cores?: number; memory?: number; generation?: string } {
   const os = profile.platformOs || platformFromUA(profile.ua) || hostPlatformOs();
   const second = profile.identity?.gpuCatalogue === 2;
   const table = second ? "gpu_identity_v2" : "gpu_identity";
-  const gpus = tables.gpus[table] as unknown as Record<string, Weighted<[cores: number, memory: number]>>;
+  const gpus = tables.gpus[table] as unknown as Record<string, Weighted<[cores: number, memory: number, generation?: string]>>;
   const arch = host.arch === "arm64" ? "arm" : "x86";
   const families = (tables.families as Family[]).filter((family) =>
     family.os === os && (family.arch ?? arch) === arch && [undefined, second ? 2 : 1].includes(family.table));
@@ -68,6 +77,7 @@ export function drawnMachine(profile: Profile, host = thisComputer()): { cores?:
     cores: draw(root, "cpu", fits(tables.cores[gpu[0]]!, host.cores)),
     // With the second table a computer that reports 31.8 GB counts as the 32 GB it was sold with.
     memory: draw(root, "memory", fits(tables.memory[gpu[1]]!, second ? Math.max(host.memory, nearestPowerOfTwo(host.memory)) : host.memory)),
+    generation: gpu[2],
   };
 }
 
@@ -86,7 +96,8 @@ const made = new Map<string, string>();
 /**
  * A new profile from `make` with a machine that no other profile has, or else out of 32 tries the one that the
  * fewest have for the share of people with its screen, so a rare screen is not used as often as a usual one. Its GPU is one that was sold with as few threads and as little memory as this computer has:
- * with any other the engine shows this computer's own, for example an Apple M4 Max with 8 threads. Where the
+ * with any other the engine shows this computer's own, for example an Apple M4 Max with 8 threads. It is also
+ * of this computer's generation, or else this computer's own GPU. Where the
  * profile needs an office computer (fingerprint.ts), it has 4 threads and 8 GB at most. `others`
  * are the profiles stored on this computer. For a new identity they hold the profile itself, so it leaves
  * its old machine too.
@@ -105,17 +116,30 @@ function chooseMachine(make: () => Profile, machines: Map<string, string>, host:
   let best = make();
   if (!best.chromiumRuntime) return best;
   const office = needsOfficeMachine(best.platformOs, host.os, host.gpu);
+  // The engine draws a GPU of this computer's vendor.
+  const sameVendor = !!host.gpu && !!best.identity?.gpu?.anchor?.startsWith(`${host.os}-`);
+  const otherGeneration = 1e10;
   const cost = (profile: Profile) => {
-    const { cores, memory } = drawnMachine(profile, host);
+    const { cores, memory, generation } = drawnMachine(profile, host);
+    if (sameVendor && generation !== host.generation) return otherGeneration;
     const machine = machineKey(profile, host);
     const same = [...machines.values()].filter((other) => other === machine).length;
     return (cores && memory ? 0 : 1e9) + (office && (cores! > 4 || memory! > 8) ? 1e6 : 0) + same / screenShare(profile);
   };
   let lowest = cost(best);
-  for (let tries = 1; lowest > 0 && tries < 32; tries++) {
+  // A GPU of another generation is no try. The rarest generation is one in fifteen of the engine's list.
+  for (let tries = 1, left = sameVendor && !host.generation ? 0 : 32 * 20; lowest > 0 && tries < 32 && left > 0; left--) {
     const profile = make();
+    if (profile.fingerprintSeed === best.fingerprintSeed) break; // An imported profile that keeps its seed.
     const next = cost(profile);
+    if (next < otherGeneration) tries++;
     if (next < lowest) [best, lowest] = [profile, next];
+  }
+  if (lowest === otherGeneration) {
+    return chooseMachine(() => {
+      const profile = make();
+      return { ...profile, identity: { ...profile.identity, gpu: { vendor: host.gpu!, anchor: CHROMIUM_HOST_GPU_ANCHOR } } };
+    }, machines, host);
   }
   made.set(best.id, machineKey(best, host));
   return best;

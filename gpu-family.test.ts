@@ -18,12 +18,14 @@ test("Windows takes the GPU that drives a display, and skips virtual adapters", 
   const nvidia = { PNPDeviceID: "PCI\\VEN_10DE&DEV_2482&SUBSYS_00000000&REV_A1\\4&1", Name: "NVIDIA GeForce RTX 3070 Ti", CurrentHorizontalResolution: 2560 };
   const intel = { PNPDeviceID: "PCI\\VEN_8086&DEV_9A49&SUBSYS_0A1C1028&REV_01\\3&1", Name: "Intel(R) Iris(R) Xe Graphics", CurrentHorizontalResolution: null };
   const hyperV = { PNPDeviceID: "VMBUS\\{DA0A7802-E377-4AAC-8E77-0558EB1073F8}\\{5620E0C7}", CurrentHorizontalResolution: 1024 };
-  expect(windowsGpu(JSON.stringify([intel, nvidia]))).toEqual({ vendor: "nvidia", name: "NVIDIA GeForce RTX 3070 Ti" });
+  expect(windowsGpu(JSON.stringify([intel, nvidia]))).toEqual({ vendor: "nvidia", name: "NVIDIA GeForce RTX 3070 Ti", generation: "ampere" });
   // A laptop: the integrated GPU drives the screen, and the browser draws on it.
   expect(windowsGpu(JSON.stringify([{ ...intel, CurrentHorizontalResolution: 1920 }, { ...nvidia, CurrentHorizontalResolution: null }])))
-    .toEqual({ vendor: "intel", name: "Intel(R) Iris(R) Xe Graphics" });
+    .toEqual({ vendor: "intel", name: "Intel(R) Iris(R) Xe Graphics", generation: "gen-12lp" });
   expect(windowsGpu(JSON.stringify({ PNPDeviceID: "PCI\\VEN_1002&DEV_73BF&SUBSYS_0E3A1002", CurrentHorizontalResolution: 1920 }))).toEqual({ vendor: "amd" });
-  expect(windowsGpu(JSON.stringify({ PNPDeviceID: "ACPI\\QCOM0C36\\2&DABA3FF&0" }))).toEqual({ vendor: "qualcomm" });
+  expect(windowsGpu(JSON.stringify({ PNPDeviceID: "ACPI\\QCOM0C36\\2&DABA3FF&0" }))).toEqual({ vendor: "qualcomm", generation: "adreno-7xx" });
+  // A GeForce GTX 980: the engine's list has no card of its generation.
+  expect(windowsGpu(JSON.stringify({ PNPDeviceID: "PCI\\VEN_10DE&DEV_13C0&SUBSYS_29783842" }))).toEqual({ vendor: "nvidia" });
   expect(windowsGpu(JSON.stringify([hyperV, { PNPDeviceID: "PCI\\VEN_1414&DEV_008E" }]))).toBeUndefined();
   expect(windowsGpu("")).toBeUndefined();
 });
@@ -47,7 +49,8 @@ test("Linux takes the boot display GPU from /sys/class/drm", () => {
 
 test("Apple Silicon is Apple, and an Intel Mac reads its vendor from system_profiler", async () => {
   const never = async () => { throw new Error("no command expected"); };
-  expect(await detectHostGpu("darwin", "arm64", never)).toEqual({ vendor: "apple" });
+  expect(await detectHostGpu("darwin", "arm64", never, "Apple M2 Pro")).toEqual({ vendor: "apple", generation: "m2" });
+  expect(await detectHostGpu("darwin", "arm64", never, "Apple M5")).toEqual({ vendor: "apple" });
   const report = JSON.stringify({ SPDisplaysDataType: [{ sppci_model: "Intel UHD Graphics 630", spdisplays_vendor: "Intel" }, { sppci_model: "AMD Radeon Pro 5500M" }] });
   expect(await detectHostGpu("darwin", "x64", async () => report)).toEqual({ vendor: "intel" });
   expect(await detectHostGpu("darwin", "x64", async () => "")).toBeUndefined();
