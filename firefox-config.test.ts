@@ -356,14 +356,14 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
       "ui.mouse.right_click.select_under_cursor", "layout.word_select.eat_space_to_next_word",
       // The middle button pastes on Linux. How far the mouse goes before a drag, and the line below a spelling error.
       "middlemouse.paste", "ui.dragThresholdX", "ui.SpellCheckerUnderlineStyle", "ui.SpellCheckerUnderlineRelativeSize",
-      // With Shift, macOS turns a notch of the wheel sideways itself; 4 leaves that to Firefox.
-      "mousewheel.with_shift.action"].map((key) => prefs[key]);
+      // With Shift, macOS turns a notch of the wheel sideways itself; 4 leaves that to Firefox. Only on Linux a click beside the handle of a scroll bar jumps there.
+      "mousewheel.with_shift.action", "ui.scrollToClick"].map((key) => prefs[key]);
   };
-  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined, false, true, false, 3, 5, 100, 4]);
-  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2, true, false, false, 4, 1, 200, 1]);
-  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1, false, false, true, 8, 5, 100, 4]);
-  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1, false, undefined, true, 8, 5, 100, 4]);
-  expect(built(apple, "darwin")).toEqual(Array(16).fill(undefined));
+  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined, false, true, false, 3, 5, 100, 4, 0]);
+  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2, true, false, false, 4, 1, 200, 1, 0]);
+  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1, false, false, true, 8, 5, 100, 4, 1]);
+  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1, false, undefined, true, 8, 5, 100, 4, 1]);
+  expect(built(apple, "darwin")).toEqual(Array(17).fill(undefined));
   expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
   expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
   // Another processor type: 1 Intel, 2 AMD, 3 ARM.

@@ -949,7 +949,6 @@ const WINDOWS_BEHAVIOR = {
   "layout.word_select.eat_space_to_next_word": true,
   "ui.context_menus.after_mouseup": true,
   "widget.non-native-theme.scrollbar.style": 5,
-  "ui.scrollToClick": 0, "slider.snapMultiplier": 6, "layout.scrollbars.click_and_hold_track.continue_to_end": false,
 };
 
 /**
@@ -958,7 +957,7 @@ const WINDOWS_BEHAVIOR = {
  * importExternalTexture, the keys of accesskey, whether a click focuses a button, touch events (never
  * on a Mac), HDR video, automatic scrolling, the full-screen fade, what a double-click and a right click select,
  * and whether the middle button pastes. Further the ones its code has per system (widget/<system>/nsLookAndFeel): how far the
- * mouse goes before a drag starts, and the line below a spelling error.
+ * mouse goes before a drag starts, the line below a spelling error, and where a click or a drag on a scroll bar goes.
  * Firefox's controls take the system's accent colour everywhere but on Windows.
  */
 function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
@@ -967,6 +966,7 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
     "layout.css.osx-font-smoothing.enabled": mac, "dom.webnotifications.requireinteraction.enabled": !mac,
     "dom.webgpu.external-texture.enabled": os !== "linux", "ui.key.contentAccess": mac ? 6 : 5,
     "accessibility.mouse_focuses_formcontrol": mac ? 2 : 1, ...(mac ? { "dom.w3c_touch_events.enabled": 0 } : { "gfx.color_management.hdr": false }),
+    "ui.scrollToClick": os === "linux" ? 1 : 0, "layout.scrollbars.click_and_hold_track.continue_to_end": os === "linux", "slider.snapMultiplier": os === "windows" ? 6 : 0,
     "general.autoScroll": os !== "linux", "full-screen-api.transition-duration.enter": fade, "full-screen-api.transition-duration.leave": fade,
     "ui.mouse.right_click.select_under_cursor": mac, "middlemouse.paste": os === "linux", "middlemouse.scrollbarPosition": os === "linux",
     "ui.dragThresholdX": drag, "ui.dragThresholdY": drag, "ui.SpellCheckerUnderlineStyle": mac ? 1 : 5, "ui.SpellCheckerUnderlineRelativeSize": mac ? 200 : 100,
