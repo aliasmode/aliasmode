@@ -1,0 +1,22 @@
+name: Small program
+on:
+  push:
+    branches: [tmp/opx]
+permissions:
+  contents: read
+jobs:
+  ask:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          cd scripts/osp
+          cc hy.c -framework CoreFoundation -o hy
+          sw_vers -productVersion
+          echo "LIST $(./hy aa ab af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de de-1901 de-1996 de-CH de-CH-1901 de-AT de-LI dv dz ee el el-polyton en en-US en-GB en-AU en-CA en-IN en-IE en-NZ en-ZA eo es es-MX es-419 et eu fa ff fi fil fj fo fr fr-CA fr-CH fur fy ga gd gl gn grc gu gv ha haw he hi hr hsb ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kk kl km kmr kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mn-Cyrl mr ms mt my na nb nd ne ng nl nl-BE nn no nr nv ny oc oj om or os pa pi pl pms ps pt pt-BR pt-PT qu rm rn ro ru rw sa sc sd se sg sh sh-Cyrl sh-Latn si sk sl sm sn so sq sr sr-Cyrl sr-Latn ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk und und-Ethi ur uz ve vi vo wa wo xh yi yo za zh zu byn gez wal)"
