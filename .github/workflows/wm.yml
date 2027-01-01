@@ -1,0 +1,47 @@
+name: Windows on a Wayland desktop (test only)
+on:
+  push: { branches: [tmp/wm] }
+permissions: { contents: read }
+jobs:
+  wm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { desktop: gnome, scales: "1 1.25 2" }
+          - { desktop: kde, scales: "1 1.25 2" }
+    runs-on: ubuntu-24.04
+    container: { image: "fedora:43", options: "--privileged --shm-size=2g" }
+    timeout-minutes: 95
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Desktop
+        run: |
+          for i in 1 2 3; do timeout 240 dnf -y -q install --setopt=install_weak_deps=False --setopt=max_parallel_downloads=10 --setopt=timeout=15 git unzip xz bzip2 zstd procps-ng which findutils dbus-daemon mesa-dri-drivers mesa-libEGL mesa-libGL mesa-libgbm glib2 gsettings-desktop-schemas dejavu-sans-fonts liberation-sans-fonts fontconfig gtk3 nss nspr alsa-lib atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXrandr libXt pango cairo dbus-glib libXtst libXcursor gh tar ${{ matrix.desktop == 'gnome' && 'mutter python3-gobject' || 'kwin qt6-qttools kglobalacceld libkscreen' }} > /tmp/dnf.log 2>&1 && break; tail -2 /tmp/dnf.log; done
+          rpm -q mutter kwin mesa-dri-drivers gtk3 2>/dev/null | cat
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - run: bun install --frozen-lockfile
+      - name: Browsers
+        shell: bash
+        run: |
+          set -e; T=/tmp/b; mkdir -p $T; V=163.0b7; curl -fsSL --retry 6 --retry-all-errors -o $T/cft.zip https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/linux64/chrome-linux64.zip; unzip -q $T/cft.zip -d $T/cft
+          curl -fsSL --retry 6 --retry-all-errors -o $T/ff.tar.xz https://ftp.mozilla.org/pub/firefox/releases/$V/linux-x86_64/en-US/firefox-$V.tar.xz; mkdir -p $T/stock; tar xJf $T/ff.tar.xz -C $T/stock
+          mkdir -p $T/f $T/c; gh release download "gates-candidate-firefox-163-31" -R aliasmode/aliasmode-firefox -p '*lin.x86_64*' -D $T/f; unzip -q $T/f/*.zip -d $T/f/x; o=
+          if [ "gates-candidate-chromium-160-linux-22" != - ]; then gh release download "gates-candidate-chromium-160-linux-22" -R aliasmode/aliasmode-chromium -p '*linux-x64*' -D $T/c; mkdir -p $T/c/x; (cd $T/c/x; for a in ../*; do case $a in *.zip) unzip -q $a;; *.tar.*|*.tzst) tar xf $a;; esac; done); o=$(find $T/c/x -type f -name chrome | head -1); fi
+          { echo "CHROME=$T/cft/chrome-linux64/chrome"; echo "FFSTOCK=$T/stock/firefox/firefox"; echo "FFOURS=$(find $T/f/x -type f -name aliasmode | head -1)"; echo "OURS=$o"; } >> "$GITHUB_ENV"
+      - name: Look
+        shell: bash
+        run: |
+          mkdir -p /tmp/out; for s in ${{ matrix.scales }}; do dbus-run-session -- bash scripts/osp/wm.sh ${{ matrix.desktop }} /tmp/out $s; done > /tmp/out/all.txt 2>&1 || true; grep -c outer /tmp/out/all.txt
+          dbus-run-session -- bash scripts/osp/wm2.sh ${{ matrix.desktop }} /tmp/out > /tmp/out/two.txt 2>&1 || true; grep -c outer /tmp/out/two.txt || true
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal /tmp/out "wm-${{ matrix.desktop }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "wm-${{ matrix.desktop }}", path: "wm-${{ matrix.desktop }}.enc", if-no-files-found: warn }
