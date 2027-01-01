@@ -341,7 +341,7 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
   const apple = profile(5, { "navigator.platform": "MacIntel", "webGl:vendor": "Apple", "webGl:renderer": "Apple M1, or similar" });
   const linux = profile(5, { "navigator.platform": "Linux x86_64" });
   const windowsOnly = {
-    "javascript.options.use_ucrt_math": true, "general.autoScroll": true, "middlemouse.paste": false,
+    "javascript.options.use_ucrt_math": true, "general.autoScroll": true,
     "layout.word_select.eat_space_to_next_word": true, "ui.useOverlayScrollbars": 1, "widget.non-native-theme.scrollbar.style": 5,
     "ui.context_menus.after_mouseup": true,
   };
@@ -353,13 +353,15 @@ test("a profile of another OS computes and behaves as that OS; one of this compu
       "ui.key.contentAccess", "accessibility.mouse_focuses_formcontrol", "dom.w3c_touch_events.enabled", "full-screen-api.transition-duration.enter",
       "javascript.options.use_fdlibm_for_sin_cos_tan", "javascript.options.pow_library",
       // A right click selects the word under it on a Mac, a double click the space after the word on Windows.
-      "ui.mouse.right_click.select_under_cursor", "layout.word_select.eat_space_to_next_word"].map((key) => prefs[key]);
+      "ui.mouse.right_click.select_under_cursor", "layout.word_select.eat_space_to_next_word",
+      // The middle button pastes on Linux. How far the mouse goes before a drag, and the line below a spelling error.
+      "middlemouse.paste", "ui.dragThresholdX", "ui.SpellCheckerUnderlineStyle", "ui.SpellCheckerUnderlineRelativeSize"].map((key) => prefs[key]);
   };
-  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined, false, true]);
-  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2, true, false]);
-  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1, false, false]);
-  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1, false, undefined]);
-  expect(built(apple, "darwin")).toEqual(Array(11).fill(undefined));
+  expect(built(windows, "darwin")).toEqual([false, true, true, 5, 1, undefined, "200 200", undefined, undefined, false, true, false, 3, 5, 100]);
+  expect(built(apple, "win32")).toEqual([true, false, true, 6, 2, 0, "200 200", true, 2, true, false, false, 4, 1, 200]);
+  expect(built(linux, "win32")).toEqual([false, true, false, 5, 1, undefined, "0 0", true, 1, false, false, true, 8, 5, 100]);
+  expect(built(linux, "darwin")).toEqual([false, true, false, 5, 1, undefined, "0 0", undefined, 1, false, undefined, true, 8, 5, 100]);
+  expect(built(apple, "darwin")).toEqual(Array(15).fill(undefined));
   expect(firefoxStartupPrefs(windows, "linux", "x64")).toMatchObject({ ...windowsOnly, [wheel]: true });
   expect(firefoxStartupPrefs(windows, "linux", "x64")).not.toHaveProperty(["general.cpu_identity"]);
   // Another processor type: 1 Intel, 2 AMD, 3 ARM.
