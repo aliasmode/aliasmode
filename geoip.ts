@@ -5,12 +5,13 @@ import { startProxyRelay, type ProxyRelay } from "./proxy-relay.ts";
 import type { ProxySpec } from "./types.ts";
 import { canonicalTimezone, localeForCountry, localeForTimezone } from "./profile-locale.ts";
 import { canonicalIp } from "./ip.ts";
+import { noteServerDate } from "./clock.ts";
 import { deterministicSeed, seedFraction } from "./fingerprint.ts";
 import { TIMEZONE_CITIES } from "./timezone-cities.ts";
 
-export type FetchLike = (url: string, init: RequestInit) => Promise<{ json(): Promise<any> }>;
+export type FetchLike = (url: string, init: RequestInit) => Promise<{ headers?: Headers; json(): Promise<any> }>;
 
-function readExactly(socket: Socket, length: number, timeoutMs: number): Promise<Buffer> {
+function readExactly(socket: Socket, length: number, timeoutMs?: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let received = 0;
@@ -50,7 +51,7 @@ function readExactly(socket: Socket, length: number, timeoutMs: number): Promise
         resolve(Buffer.concat(chunks, length));
       }
     };
-    const timer = setTimeout(() => {
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
       cleanup();
       reject(new Error("SOCKS5 proxy response timed out"));
     }, timeoutMs);
@@ -62,18 +63,17 @@ function readExactly(socket: Socket, length: number, timeoutMs: number): Promise
   });
 }
 
-/** Open an RFC 1928/1929 TCP tunnel, keeping DNS resolution at the proxy. */
+/** Open an RFC 1928/1929 TCP tunnel, keeping DNS resolution at the proxy. `timeoutMs` is for the
+ *  proxy and its login; the host itself may take as long as the caller keeps the socket open. */
 export async function openSocks5Tunnel(
   proxy: ProxySpec,
   host: string,
   port: number,
   timeoutMs: number,
-  onSocket?: (socket: Socket) => void,
   /** Gives an already connected socket to the proxy (the relay's route through proxy software). */
   dial?: () => Promise<Socket>,
 ): Promise<Socket> {
   const socket = dial ? await dial() : netConnect({ host: proxy.host, port: Number(proxy.port) });
-  onSocket?.(socket);
   socket.setNoDelay(true);
   try {
     if (!dial) await new Promise<void>((resolve, reject) => {
@@ -110,13 +110,13 @@ export async function openSocks5Tunnel(
       domain,
       Buffer.from([(port >> 8) & 0xff, port & 0xff]),
     ]));
-    const reply = await readExactly(socket, 4, timeoutMs);
+    const reply = await readExactly(socket, 4);
     if (reply[0] !== 5 || reply[1] !== 0) throw new Error(`SOCKS5 CONNECT failed with status ${reply[1]}`);
     const addressLength = reply[3] === 1 ? 4 : reply[3] === 4 ? 16 : reply[3] === 3
-      ? (await readExactly(socket, 1, timeoutMs))[0]!
+      ? (await readExactly(socket, 1))[0]!
       : -1;
     if (addressLength < 0) throw new Error(`SOCKS5 CONNECT returned unknown address type ${reply[3]}`);
-    await readExactly(socket, addressLength + 2, timeoutMs);
+    await readExactly(socket, addressLength + 2);
     return socket;
   } catch (error) {
     socket.destroy();
@@ -155,7 +155,11 @@ export async function lookupExitLocation(
     } as RequestInit;
     const ask = async (url: string, signal: AbortSignal, read: (row: Record<string, unknown>) => ExitLocation | null) => {
       try {
-        const raw: unknown = await (await fetchFn(url, { ...init, signal })).json();
+        const startedAt = Date.now();
+        const response = await fetchFn(url, { ...init, signal });
+        const answeredAt = Date.now();
+        const raw: unknown = await response.json();
+        noteServerDate(response.headers?.get("date"), startedAt, answeredAt);
         return raw && typeof raw === "object" && !Array.isArray(raw) ? read(raw as Record<string, unknown>) : null;
       } catch {
         return null;

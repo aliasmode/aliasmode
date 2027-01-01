@@ -268,6 +268,22 @@ test("runs only selected profiles sequentially and closes only job-opened browse
   expect(h.supervisor.status()?.profiles.map((p) => p.status)).toEqual(["succeeded", "succeeded"]);
 });
 
+test("a run opens each profile at its start time, and stopping ends the wait", async () => {
+  const called: Array<[string, number]> = [];
+  const h = harness(async ({ input: data }) => { called.push([data.profile.id, Date.now()]); });
+  const script = await h.library.save(input);
+  const now = Date.now();
+  h.supervisor.start({ scriptId: script.id, profileIds: ["a", "b", "c"], inputs: {}, useCredentials: false, startAt: { a: now + 250, b: now + 100, c: now + 60_000 } });
+  while (called.length < 2) await Bun.sleep(5);
+  expect(called.map(([id]) => id)).toEqual(["b", "a"]);
+  expect(called[0]![1]).toBeGreaterThanOrEqual(now + 100);
+  expect(called[1]![1]).toBeGreaterThanOrEqual(now + 250);
+  expect(h.events).not.toContain("open:c");
+  await h.supervisor.stop();
+  expect(h.events).not.toContain("open:c");
+  expect(h.supervisor.status()?.profiles.map((p) => p.status)).toEqual(["succeeded", "succeeded", "cancelled"]);
+});
+
 async function until(check: () => boolean) {
   const deadline = Date.now() + 1000;
   while (!check() && Date.now() < deadline) await Bun.sleep(1);

@@ -50,9 +50,9 @@ diff --git a/lib/mcp/browser/tools/evaluate.js b/lib/mcp/browser/tools/evaluate.
 +    return await (locator ?? page)._evaluateFunction(own[1]);
 +  const { toImpl } = page._connection;
 +  if (!locator)
-+    return await toImpl(page.mainFrame()).evaluateExpression(source, { isFunction: true, world: "utility" });
++    return await toImpl(page.mainFrame()).evaluateExpression(source, { isFunction: true, world: "utility", userGesture: true });
 +  const element = toImpl(await locator.elementHandle());
-+  return await (await element._adoptTo(await element._frame._utilityContext())).evaluateExpression(source, { isFunction: true });
++  return await (await element._adoptTo(await element._frame._utilityContext())).evaluateExpression(source, { isFunction: true, userGesture: true });
 +}
  var evaluate_default = [
    evaluate

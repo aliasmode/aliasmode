@@ -3666,7 +3666,8 @@ function App() {
       setPickedSavedProxy("");
       setProxyPasteErr(null);
     }
-    setForm((f) => ({ ...f, [k]: v }));
+    // In Chromium a Linux profile draws the emoji of Windows or macOS.
+    setForm((f) => ({ ...f, [k]: v, ...(k === "platformOs" && v === "linux" && appMode?.hostOs !== "linux" ? { engine: "firefox" } : {}) }));
   };
   const loadSavedProxies = async () => {
     try {

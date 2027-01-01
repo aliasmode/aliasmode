@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { AgentControlSession, AGENT_CONTROL_PROTOCOL, type AgentControlDeps } from "./agent-control.ts";
 import { callFirefoxOwner, type FirefoxOwner } from "./firefox-runtime.ts";
 import type { CloudConnectionRuntime } from "./cloud-connection.ts";
@@ -161,7 +162,7 @@ export interface ScriptRun {
   profiles: Array<{ id: string; name: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; error?: string; warning?: string }>;
 }
 
-interface RunRequest { scriptId: string; profileIds: string[]; inputs: Record<string, unknown>; useCredentials: boolean; headless?: boolean; concurrency?: number }
+interface RunRequest { scriptId: string; profileIds: string[]; inputs: Record<string, unknown>; useCredentials: boolean; headless?: boolean; concurrency?: number; /** Per profile, the time it starts at (ms since 1970). */ startAt?: Record<string, number> }
 interface RunnerInput {
   endpoint: string;
   engine?: "firefox";
@@ -657,7 +658,8 @@ export class ScriptSupervisor {
           await session.disconnect();
         }
       };
-      const pending = [...run.view.profiles];
+      const startAt = (id: string) => request.startAt?.[id] ?? 0;
+      const pending = [...run.view.profiles].sort((a, b) => startAt(a.id) - startAt(b.id));
       const takeNextProfile = async (): Promise<ScriptRun["profiles"][number] | null> => {
         while (pending.length > 0) {
           if (signal.aborted) {
@@ -681,6 +683,9 @@ export class ScriptSupervisor {
           const item = await takeNextProfile();
           if (!item) return;
           try {
+            const wait = startAt(item.id) - Date.now();
+            // A cancelled run ends the wait, and runProfile then marks the profile.
+            if (wait > 0) await sleep(wait, undefined, { signal }).catch(() => {});
             await runProfile(item);
           } finally {
             this.busyProfiles.delete(item.id);

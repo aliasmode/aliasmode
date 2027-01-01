@@ -93,6 +93,27 @@ test("a daily job picks the next local time and failed profiles are recorded", a
   expect(() => h.scheduler.save({ ...h.job, dailyAt: "09:00" })).toThrow();
 });
 
+test("a daily job gives each profile a moment of its own inside its minute, another one the next day", async () => {
+  const h = harness();
+  h.scheduler.save({ ...h.job, profileIds: ["a", "b", "c"], everyHours: undefined, dailyAt: "09:30" });
+  const moments = async (day: number, hour: number, minute: number, second = 0) => {
+    h.clock.now = new Date(2026, 0, day, hour, minute, second).getTime();
+    await h.scheduler.tick();
+    const slot = new Date(2026, 0, day, 9, 30).getTime();
+    return Object.values(h.state.started.at(-1).startAt as Record<string, number>).map((at) => at - Math.max(slot, h.clock.now));
+  };
+  // The last tick before the minute takes the job, and no profile starts before 09:30.
+  const first = await moments(1, 9, 29, 40);
+  expect(first.every((ms) => ms >= 0 && ms < 60_000)).toBe(true);
+  expect(new Set(first).size).toBe(3);
+  await h.scheduler.tick();
+  expect(h.state.started).toHaveLength(1);
+  expect(h.scheduler.list().jobs[0]!.nextRun).toBe(new Date(2026, 0, 2, 9, 30).getTime());
+  expect(await moments(2, 9, 30)).not.toEqual(first);
+  // A missed slot spreads its profiles from the time it runs.
+  expect((await moments(3, 12, 0)).every((ms) => ms >= 0 && ms < 60_000)).toBe(true);
+});
+
 test("schedules are kept per scope and skipped while no account is available", async () => {
   const h = harness();
   h.scheduler.save(h.job);

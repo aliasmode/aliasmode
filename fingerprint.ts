@@ -17,6 +17,7 @@ import { availableParallelism, release as systemRelease } from "node:os";
 import type { Profile, ProfileEngine, ProfileHardware, ProfileIdentity } from "./types.ts";
 import { proxyUrl } from "./proxy.ts";
 import { ALIASMODE_CHROMIUM_VERSION } from "./aliasmode-chromium.ts";
+import { clockError } from "./clock.ts";
 
 /** FNV-1a 32-bit hash → positive integer. Stable across runs and platforms. */
 export function deterministicSeed(profileId: string): number {
@@ -45,6 +46,17 @@ const CORE_COUNTS = [8, 8, 8, 12, 12, 12, 16, 16, 20, 24] as const;
 export function generateProfileHardware(seed: number): ProfileHardware {
   // The extra constant keeps this draw apart from other values drawn from the same seed.
   return { cores: CORE_COUNTS[Math.floor(seedFraction(seed ^ 0x9e3779b9) * CORE_COUNTS.length)]! };
+}
+
+/**
+ * How many milliseconds a profile's clock is ahead of this computer's: a small error of the profile's own from its
+ * seed, and the computer's error taken out. Windows sets its clock rarely, macOS and Linux keep it closer.
+ */
+export function profileClockOffset(seed: number, platformOs: string): number {
+  const draw = (key: string) => seedFraction(deterministicSeed(`${seed}:clock:${key}`));
+  const limit = platformOs === "windows" ? 800 : 120;
+  // The sum of two draws: small errors are more common than large ones.
+  return Math.round(limit * (draw("a") + draw("b"))) - limit - clockError();
 }
 
 /** Validate stored hardware. CloakBrowser profiles always carry it; Chromium 155 from its first open; Firefox only when the user sets it. */
@@ -434,6 +446,8 @@ export function deriveFingerprintFlags(
   // Match the browser clock to the proxy's geolocation (resolved at import).
   if (profile.timezone) flags.push(`--fingerprint-timezone=${profile.timezone}`);
   if (profile.locale) flags.push(`--fingerprint-locale=${profile.locale}`);
+  // Without it all profiles show the error of this computer's clock. An engine without the switch ignores it.
+  if (profile.chromiumRuntime) flags.push(`--fingerprint-clock-offset=${profileClockOffset(profile.fingerprintSeed, platform || hostOs)}`);
   // CloakBrowser's default ~500 MB storage quota is the classic incognito
   // signal, so Google treats the profile as private. Report a real-disk size.
   // The Chromium 155 runtime derives a real-disk quota from its own profile.

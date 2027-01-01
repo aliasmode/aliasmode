@@ -41,6 +41,8 @@ export interface StartFirefoxOwnerInput {
   fontconfigFile?: string;
   /** The browser's TZ on Linux and macOS: the profile's zone (launcher.ts browserTimezone). */
   timezone?: string;
+  /** On a Mac, the name of the profile's folders for compiled shaders (launcher.ts macShaderCacheName). They must exist. */
+  shaderCache?: string;
   proxy?: { server: string; username?: string; password?: string; bypass?: string };
   headless?: boolean;
   args?: string[];

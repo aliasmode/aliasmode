@@ -88,18 +88,25 @@ function randomId(): string {
 
 const displaysOf = (os: string) => DISPLAYS[os as keyof typeof DISPLAYS] ?? DISPLAYS.windows;
 
+/** The displays listed for a system at the listed scale that is nearest to `scale`. */
+function displaysAt(os: string, scale: number): Array<[width: number, height: number, share: number]> {
+  const byScale = displaysOf(os);
+  const nearest = Object.keys(byScale).map(Number).reduce((best, it) => Math.abs(it - scale) < Math.abs(best - scale) ? it : best);
+  return byScale[nearest]!;
+}
+
 /**
- * A display that people of this system use at `scale`, in its own pixels, not smaller than `floor`. On a
- * smaller screen a maximized window would have to shrink to fit it. When none is as large: `floor` itself
+ * A display that people of this system use at `scale`, in its own pixels, not smaller than `floor`; for another
+ * system from 90% of it. On a much smaller screen a maximized window would have to shrink to fit it, and a
+ * MacBook would leave a Windows profile 1920x1080 only. When none is as large: `floor` itself
  * for a profile of this computer's `own` system, else one of the highest, for no Windows computer has the
  * screen of a MacBook. A more usual display comes more often, by the square root of its share, so the
  * profiles of one computer still differ.
  */
 export function defaultScreen(os: string, scale: number, floor: Size | null, own: boolean, random = Math.random): Size {
-  const byScale = displaysOf(os);
-  const nearest = Object.keys(byScale).map(Number).reduce((best, it) => Math.abs(it - scale) < Math.abs(best - scale) ? it : best);
-  const all = byScale[nearest]!.map(([width, height, share]) => ({ size: { width, height }, weight: Math.sqrt(share) }));
-  const fits = all.filter(({ size }) => !floor || (size.width >= floor.width && size.height >= floor.height));
+  const all = displaysAt(os, scale).map(([width, height, share]) => ({ size: { width, height }, weight: Math.sqrt(share) }));
+  const least = own ? 1 : 0.9;
+  const fits = all.filter(({ size }) => !floor || (size.width >= floor.width * least && size.height >= floor.height * least));
   if (!fits.length && own) return floor!;
   const highest = Math.max(...all.map(({ size }) => size.height));
   const usual = fits.length ? fits : all.filter(({ size }) => size.height === highest);
@@ -123,14 +130,32 @@ export function newProfileScreen(
   random = Math.random,
 ): Size {
   const own = os === host;
+  const { drawn, scale, stored } = screenScales(os, chromiumRuntime, host, display, hostScale);
+  const floor = display && { width: display.width / drawn * scale, height: display.height / drawn * scale };
+  const { width, height } = own && engine === "firefox" && floor ? floor : defaultScreen(os, scale, floor, own, random);
+  return { width: stored(width), height: stored(height) };
+}
+
+/** The scales of a new profile's screen on this computer, and how one side of a display is stored. */
+function screenScales(os: string, chromiumRuntime: string | undefined, host: string, display: Size | null | undefined, hostScale: number) {
   // This many pixels of the display make one pixel of a page.
   const drawn = host === "windows" ? pixelRatioOf(os, hostScale, display?.height ?? 0) : hostScale;
   // On a Mac or Linux computer the engine gives a Chromium profile of another system a pixel ratio of its own.
-  const scale = chromiumRuntime && !own && host !== "windows" ? 1 : drawn;
-  const floor = display && { width: display.width / drawn * scale, height: display.height / drawn * scale };
-  const { width, height } = own && engine === "firefox" && floor ? floor : defaultScreen(os, scale, floor, own, random);
+  const scale = chromiumRuntime && os !== host && host !== "windows" ? 1 : drawn;
   const stored = (pixels: number) => Math.round(chromiumRuntime && host === "windows" ? pixels : pixels / scale);
-  return { width: stored(width), height: stored(height) };
+  return { drawn, scale, stored };
+}
+
+/** The share of the listed display that a profile's stored screen is; 1 for a screen that is not listed. */
+export function screenShare(
+  profile: Pick<Profile, "platformOs" | "chromiumRuntime" | "screenWidth" | "screenHeight">,
+  host: string = hostPlatformOs(),
+  display = hostDisplaySize(),
+  hostScale = hostDisplayScale(),
+): number {
+  const os = profile.platformOs || host;
+  const { scale, stored } = screenScales(os, profile.chromiumRuntime, host, display, hostScale);
+  return displaysAt(os, scale).find(([width, height]) => stored(width) === profile.screenWidth && stored(height) === profile.screenHeight)?.[2] ?? 1;
 }
 
 /**
@@ -158,9 +183,10 @@ function displayBehind(os: string, screenWidth: number, screenHeight: number): P
 /**
  * The engine of a new profile that names none: AliasMode Chromium on Windows and AliasMode
  * Firefox on macOS and Linux. CloakBrowser profiles on one computer can be linked to each other.
+ * A Linux profile is Firefox everywhere: in Chromium it draws the emoji of the computer's own system.
  */
-export function defaultProfileEngine(platform: NodeJS.Platform = process.platform): ProfileEngine {
-  return platform === "darwin" || platform === "linux" ? "firefox" : "chromium";
+export function defaultProfileEngine(platform: NodeJS.Platform = process.platform, platformOs?: string | null): ProfileEngine {
+  return platform === "darwin" || platform === "linux" || platformOs === "linux" ? "firefox" : "chromium";
 }
 
 /** A unique profile id, collision-checked against `exists`. */
@@ -213,13 +239,13 @@ export function buildNewProfile(
   const proxy: ProxySpec | null = normalizeProxySpec(input.proxy);
 
   // A named Chromium runtime implies Chromium. A CloakBrowser profile stores no runtime.
-  const engine = input.engine ?? (input.chromiumRuntime ? "chromium" : defaultProfileEngine());
+  const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
+  const engine = input.engine ?? (input.chromiumRuntime ? "chromium" : defaultProfileEngine(undefined, platformOs));
   if (engine !== "chromium" && engine !== "firefox") throw new Error("unsupported profile engine");
   const chromiumRuntime = input.chromiumRuntime
     ? normalizeChromiumRuntime(input.chromiumRuntime, engine)
     : engine === "chromium" ? defaultChromiumRuntime() : undefined;
   const screen = (input.screen || "").trim();
-  const platformOs = parsePlatformOs(input.platformOs) ?? hostPlatformOs();
   const selected = screen ? parseStrictResolution(screen) : newProfileScreen(platformOs, engine, chromiumRuntime);
   const firefox = engine === "firefox"
     ? createFirefoxProfileConfig(selected.width, selected.height, platformOs, seed, gpuVendor, hostGpu()?.name)
@@ -317,7 +343,7 @@ export function freshIdentity(
  * timezone. Chrome extensions need Chromium.
  */
 export function withDefaultBrowser(profile: Profile, gpuVendor = newProfileGpuVendor()): Profile {
-  const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine());
+  const engine = profile.engine ?? (profile.extensions?.some((id) => !isFirefoxAddonId(id)) ? "chromium" : defaultProfileEngine(undefined, parsePlatformOs(profile.platformOs) ?? platformFromUA(profile.ua)));
   if (engine === "chromium") {
     const chromiumRuntime = defaultChromiumRuntime();
     if (!chromiumRuntime) return { ...profile, engine };

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:f
 import { join } from "node:path";
 import { platformHomeUrl } from "./launcher.ts";
 import { AUTOFILL_BACKGROUND, AUTOFILL_MANIFEST, autofillExtensionDir } from "./autofill-extension.ts";
+import { between, keystrokes } from "./human-input.mjs";
 import type { ProfileStore } from "./store.ts";
 import { generateTotp } from "./totp.ts";
 import type { LaunchInfo } from "./types.ts";
@@ -40,47 +41,7 @@ export function matchesAutofillSite(platform: string | undefined, pageUrl: strin
 /** Chrome match patterns for the same hosts. `*.host` also matches the host itself. */
 export const autofillSitePatterns = (platform: string | undefined) => siteHosts(platform).map((host) => `*://*.${host}/*`);
 
-type KeyStep = { method: "Input.dispatchKeyEvent" | "Input.insertText"; params: Record<string, unknown>; delay: number };
-const SHIFTED = '~!@#$%^&*()_+{}|:"<>?';
-const UNSHIFTED = "`1234567890-=[]\\;',./";
-const PUNCTUATION: Record<string, [string, number]> = {
-  "`": ["Backquote", 192], "-": ["Minus", 189], "=": ["Equal", 187], "[": ["BracketLeft", 219], "]": ["BracketRight", 221],
-  "\\": ["Backslash", 220], ";": ["Semicolon", 186], "'": ["Quote", 222], ",": ["Comma", 188], ".": ["Period", 190],
-  "/": ["Slash", 191], " ": ["Space", 32],
-};
-const SHIFT = { key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16, location: 1 };
-const between = (random: () => number, low: number, high: number) => Math.round(low + random() * (high - low));
-
-/** US-layout key for a character, or undefined when only text insertion can produce it. */
-function usKey(char: string): { code: string; keyCode: number; shift: boolean } | undefined {
-  const shifted = SHIFTED.indexOf(char);
-  const base = shifted >= 0 ? UNSHIFTED[shifted]! : /^[A-Z]$/.test(char) ? char.toLowerCase() : char;
-  const shift = base !== char;
-  if (/^[a-z]$/.test(base)) return { code: `Key${base.toUpperCase()}`, keyCode: base.toUpperCase().charCodeAt(0), shift };
-  if (/^[0-9]$/.test(base)) return { code: `Digit${base}`, keyCode: base.charCodeAt(0), shift };
-  const punctuation = PUNCTUATION[base];
-  return punctuation && { code: punctuation[0], keyCode: punctuation[1], shift };
-}
-
-/** Trusted key presses with human per-key timing. `delay` is the pause after each step. */
-export function keystrokes(text: string, random = Math.random): KeyStep[] {
-  const steps: KeyStep[] = [];
-  for (const char of text) {
-    const key = usKey(char);
-    if (!key) {
-      steps.push({ method: "Input.insertText", params: { text: char }, delay: between(random, 90, 220) });
-      continue;
-    }
-    const modifiers = key.shift ? 8 : 0;
-    const press = { key: char, code: key.code, windowsVirtualKeyCode: key.keyCode, nativeVirtualKeyCode: key.keyCode, modifiers };
-    const event = "Input.dispatchKeyEvent" as const;
-    if (key.shift) steps.push({ method: event, params: { type: "rawKeyDown", ...SHIFT, modifiers }, delay: between(random, 30, 90) });
-    steps.push({ method: event, params: { type: "keyDown", ...press, text: char }, delay: between(random, 45, 110) });
-    steps.push({ method: event, params: { type: "keyUp", ...press }, delay: key.shift ? between(random, 20, 60) : between(random, 70, 190) });
-    if (key.shift) steps.push({ method: event, params: { type: "keyUp", ...SHIFT, modifiers: 0 }, delay: between(random, 70, 170) });
-  }
-  return steps;
-}
+export { keystrokes };
 
 export class AutofillTypingError extends Error {}
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptError, type ScriptRun } from "./scripts.ts";
@@ -47,7 +47,7 @@ export interface ScheduleState {
 
 /** The part of ScriptSupervisor the scheduler drives. */
 export interface ScheduleRunner {
-  start(request: { scriptId: string; profileIds: string[]; inputs: Record<string, unknown>; useCredentials: boolean; headless?: boolean; concurrency?: number }): ScriptRun;
+  start(request: { scriptId: string; profileIds: string[]; inputs: Record<string, unknown>; useCredentials: boolean; headless?: boolean; concurrency?: number; startAt?: Record<string, number> }): ScriptRun;
   settled(id?: string): Promise<void>;
   status(id?: string): ScriptRun | null;
   getRun?(id: string): ScriptRun | null;
@@ -86,6 +86,15 @@ function nextAfter(job: Pick<ScheduleJob, "everyHours" | "dailyAt">, now: number
   next.setHours(hours!, minutes!, 0, 0);
   if (next.getTime() <= now) next.setDate(next.getDate() + 1);
   return next.getTime();
+}
+
+/**
+ * "Daily at 19:57" means that minute, not its first second: each profile starts at a moment of its own in
+ * it, another one each day, so no two accounts visit together every day.
+ */
+function momentsInMinute(profileIds: string[], slot: number): Record<string, number> {
+  const date = new Date(slot).toDateString();
+  return Object.fromEntries(profileIds.map((id) => [id, slot + createHash("sha256").update(`${id}|${date}`).digest().readUInt32BE() % 60_000]));
 }
 
 function jobInput(value: unknown): Pick<ScheduleJob, "name" | "scriptId" | "profileIds" | "inputs" | "useCredentials" | "headless" | "concurrency" | "everyHours" | "dailyAt" | "enabled"> {
@@ -138,6 +147,7 @@ export class Scheduler {
   private timer?: NodeJS.Timeout;
   private closed = false;
   private dispatching = false;
+  private readonly tickMs: number;
   private rescanRequested = false;
   private readonly inflight = new Map<string, InflightJob>();
   private opens: OpenItem[] = [];
@@ -147,12 +157,13 @@ export class Scheduler {
     this.maxConcurrentJobs = typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 1
       ? limit
       : DEFAULT_MAX_CONCURRENT_JOBS;
+    this.tickMs = options.tickMs ?? 30_000;
   }
 
   private now(): number { return (this.options.now ?? Date.now)(); }
 
   start(): void {
-    this.timer ??= setInterval(() => { void this.tick(); }, this.options.tickMs ?? 30_000);
+    this.timer ??= setInterval(() => { void this.tick(); }, this.tickMs);
     this.timer.unref?.();
   }
 
@@ -262,9 +273,11 @@ export class Scheduler {
           break;
         }
         const now = this.now();
+        // A daily job is taken up to one tick early, so that the first moments of its minute are still ahead.
+        const early = (job: ScheduleJob) => job.dailyAt === undefined ? 0 : this.tickMs;
         const dueItems = ([
           ...this.opens.map((item) => ({ at: item.at, open: item })),
-          ...state.jobs.filter((job) => job.enabled && job.nextRun <= now).map((job) => ({ at: job.nextRun, job })),
+          ...state.jobs.filter((job) => job.enabled && job.nextRun <= now + early(job)).map((job) => ({ at: job.nextRun, job })),
         ] as { at: number; job?: ScheduleJob; open?: OpenItem }[]).sort((a, b) => a.at - b.at);
 
         for (const due of dueItems) {
@@ -295,6 +308,8 @@ export class Scheduler {
                 useCredentials: due.job.useCredentials,
                 ...(due.job.headless ? { headless: true } : {}),
                 ...(due.job.concurrency !== undefined ? { concurrency: due.job.concurrency } : {}),
+                // A missed slot has its moments from now on.
+                ...(due.job.dailyAt !== undefined ? { startAt: momentsInMinute(due.job.profileIds, Math.max(now, due.job.nextRun)) } : {}),
               }
             : { scriptId: due.open!.scriptId, profileIds: [due.open!.profileId], inputs: {}, useCredentials: false };
 
@@ -305,14 +320,14 @@ export class Scheduler {
             // A busy or paused runner retries on the next tick; anything else is a failed slot.
             if (error instanceof ScriptError && error.status === 409) break;
             this.opens = this.opens.filter((item) => item !== due.open);
-            if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, now) }));
+            if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, Math.max(now, due.job!.nextRun)) }));
             this.record(scope, due.job, { jobId: id, at: now, status: "failed", profiles: [], runId: "", error: error instanceof Error ? error.message : String(error) });
             continue;
           }
 
           this.opens = this.opens.filter((item) => item !== due.open);
           // A missed run runs once; the next slot counts from now, so no backlog builds up.
-          if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, now) }));
+          if (due.job) this.update(scope, due.job.id, (job) => ({ ...job, nextRun: nextAfter(job, Math.max(now, due.job!.nextRun)) }));
 
           const entry: InflightJob = {
             id,
