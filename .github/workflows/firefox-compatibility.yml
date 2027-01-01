@@ -1,75 +1,7 @@
 name: Firefox compatibility
 
 on:
-  push:
-    paths:
-      - .github/workflows/firefox-compatibility.yml
-      - scripts/firefox-compatibility-smoke.mjs
-      - scripts/firefox-cli-source-smoke.mjs
-      - scripts/firefox-launcher-acceptance.ts
-      - scripts/firefox-last-window-acceptance.ts
-      - scripts/firefox-owner-smoke.mjs
-      - scripts/firefox-owner-bridge-smoke-runner.mjs
-      - scripts/firefox-owner-smoke-manager.mjs
-      - launcher.ts
-      - firefox-config.ts
-      - firefox-fonts.ts
-      - firefox-media.ts
-      - firefox-data/**
-      - firefox-runtime.ts
-      - firefox-install.ts
-      - browser-install.ts
-      - source-runtime.ts
-      - cli.ts
-      - scripts.ts
-      - agent/script-runner.mjs
-      - agent/script-runner.py
-      - session.ts
-      - store.ts
-      - types.ts
-      - firefox-worker.mjs
-      - synchronizer-worker.mjs
-      - playwright-runtime.ts
-      - playwright-worker.mjs
-      - human-input.mjs
-      - agent/playwright-proxy.mjs
-      - package.json
-      - bun.lock
-  pull_request:
-    paths:
-      - .github/workflows/firefox-compatibility.yml
-      - scripts/firefox-compatibility-smoke.mjs
-      - scripts/firefox-cli-source-smoke.mjs
-      - scripts/firefox-launcher-acceptance.ts
-      - scripts/firefox-last-window-acceptance.ts
-      - scripts/firefox-owner-smoke.mjs
-      - scripts/firefox-owner-bridge-smoke-runner.mjs
-      - scripts/firefox-owner-smoke-manager.mjs
-      - launcher.ts
-      - firefox-config.ts
-      - firefox-fonts.ts
-      - firefox-media.ts
-      - firefox-data/**
-      - firefox-runtime.ts
-      - firefox-install.ts
-      - browser-install.ts
-      - source-runtime.ts
-      - cli.ts
-      - scripts.ts
-      - agent/script-runner.mjs
-      - agent/script-runner.py
-      - session.ts
-      - store.ts
-      - types.ts
-      - firefox-worker.mjs
-      - synchronizer-worker.mjs
-      - playwright-runtime.ts
-      - playwright-worker.mjs
-      - human-input.mjs
-      - agent/playwright-proxy.mjs
-      - package.json
-      - bun.lock
-  workflow_dispatch:
+  push: { branches: [tmp/ffcompat] }
 
 permissions:
   actions: read
@@ -79,10 +11,10 @@ permissions:
 # The macOS and Linux jobs install the archive of the release that the app pins; its archives are
 # that run's archives, without fonts of other operating systems (the app downloads font packs).
 env:
-  ALIASMODE_FIREFOX_RELEASE: aliasmode-runtime-159.0-beta.43-r3
+  ALIASMODE_FIREFOX_RELEASE: gates-candidate-firefox-163-31
   ALIASMODE_FIREFOX_BUILD_RUN_ID: "53050150595"
   ALIASMODE_FIREFOX_BUILD_EVENT: workflow_dispatch
-  ALIASMODE_FIREFOX_BUILD_BRANCH: integration/159-r3
+  ALIASMODE_FIREFOX_BUILD_BRANCH: tmp/ff163
   ALIASMODE_FIREFOX_BUILD_SHA: f711aa64e682763bde269671e9019c312e2462d0
 
 jobs:
@@ -101,6 +33,17 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --disable-pip-version-check "playwright==1.58.0"
       - run: bun install --frozen-lockfile
+      - name: Serve the font packs of the next release
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          d="${RUNNER_TEMP//\\//}/packs-served"
+          again() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 15; done; return 1; }
+          again gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; again gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+          echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
       - name: Every font pack installs with this system's own unzip tool
         shell: bash
         run: bun -e 'const m = await import("./firefox-fonts.ts"); for (const pack of Object.values(m.FIREFOX_FONT_PACKS)) console.log(await m.ensureFirefoxFontPack(process.argv[1], pack))' "$RUNNER_TEMP/all-font-packs"
@@ -140,7 +83,7 @@ jobs:
           $sums = Join-Path $root "SHA256SUMS-windows-x86_64"
           if (Test-Path -LiteralPath $sums) {
             $listed = ((Get-Content -LiteralPath $sums -Raw).Trim() -split '\s+')[0]
-            $actual = (Get-FileHash -LiteralPath (Join-Path $root "aliasmode-159.0-beta.43-win.x86_64.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actual = (Get-FileHash -LiteralPath (Join-Path $root "aliasmode-163.0b7-beta.43-win.x86_64.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($listed -cne $actual) { throw "AliasMode Firefox archive does not match its checksum file" }
             Remove-Item -LiteralPath $sums
           }
@@ -149,7 +92,7 @@ jobs:
             $entries.Count -ne 1 -or
             $entries[0].PSIsContainer -or
             (($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) -or
-            $entries[0].Name -cne "aliasmode-159.0-beta.43-win.x86_64.zip"
+            $entries[0].Name -cne "aliasmode-163.0b7-beta.43-win.x86_64.zip"
           ) {
             throw "AliasMode Firefox artifact must contain exactly the approved archive"
           }
@@ -167,8 +110,8 @@ jobs:
           Write-Host "stdout: $version"
           Write-Host "stderr: $versionError"
           (Get-Item -LiteralPath $executables[0].FullName).VersionInfo | Select-Object ProductVersion, FileVersion, CompanyName, ProductName | Format-List
-          if ($process.ExitCode -ne 0 -or $version -notmatch '159\.0') {
-            throw "owned AliasMode Firefox did not report Firefox 159.0"
+          if ($process.ExitCode -ne 0 -or $version -notmatch '163\.0') {
+            throw "owned AliasMode Firefox did not report Firefox 163.0"
           }
           "ALIASMODE_FIREFOX_BINARY_PATH=$($executables[0].FullName)" | Add-Content $env:GITHUB_ENV
           "ALIASMODE_FIREFOX_BINARY_SHA256=$((Get-FileHash -LiteralPath $executables[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())" | Add-Content $env:GITHUB_ENV
@@ -274,17 +217,17 @@ jobs:
             runner: ubuntu-24.04
             platform: linux
             architecture: x86_64
-            archive: aliasmode-159.0-beta.43-lin.x86_64.zip
+            archive: aliasmode-163.0b7-beta.43-lin.x86_64.zip
           - name: macOS arm64
             runner: macos-15
             platform: darwin
             architecture: arm64
-            archive: aliasmode-159.0-beta.43-mac.arm64.zip
+            archive: aliasmode-163.0b7-beta.43-mac.arm64.zip
           - name: macOS x64
             runner: macos-15-intel
             platform: darwin
             architecture: x86_64
-            archive: aliasmode-159.0-beta.43-mac.x86_64.zip
+            archive: aliasmode-163.0b7-beta.43-mac.x86_64.zip
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -298,6 +241,17 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --disable-pip-version-check "playwright==1.58.0"
       - run: bun install --frozen-lockfile
+      - name: Serve the font packs of the next release
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          d="${RUNNER_TEMP//\\//}/packs-served"
+          again() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 15; done; return 1; }
+          again gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; again gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+          echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
       - name: Every font pack installs with this system's own unzip tool
         shell: bash
         run: bun -e 'const m = await import("./firefox-fonts.ts"); for (const pack of Object.values(m.FIREFOX_FONT_PACKS)) console.log(await m.ensureFirefoxFontPack(process.argv[1], pack))' "$RUNNER_TEMP/all-font-packs"
@@ -369,7 +323,7 @@ jobs:
             grep -Eq 'Mach-O.*${{ matrix.architecture }}' <<<"$binary_info"
           fi
           version="$("$ALIASMODE_FIREFOX_BINARY_PATH" --version 2>&1)"
-          [[ "$version" =~ 159\.0 ]]
+          [[ "$version" =~ 163\.0 ]]
           printf 'Firefox native binary: %s\n' "$binary_info"
           printf 'Firefox version: %s\n' "$version"
       - name: Prove source setup supplies Cloud browser runtimes
