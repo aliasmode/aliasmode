@@ -979,7 +979,7 @@ function builtForPrefs(os: PersonaOs): Record<string, JsonValue> {
 /**
  * Stock defaults of a profile's OS that a computer of another OS would replace with its own:
  * generic and emoji fonts, the tabs in the title bar, the monospace size and Thai minimum size, overlay scrollbars that take no
- * room in the page, the doubled wheel step (not on macOS), what Firefox is built
+ * room in the page, the doubled wheel step (not on macOS) and the wheel with Shift (macOS turns it sideways itself), what Firefox is built
  * with for that system, and Windows' behaviour. On Windows, Math.sin, cos and tan of the other systems
  * come from Firefox's own code (fdlibm), as there, and a double click leaves the space after the word.
  */
@@ -1010,6 +1010,7 @@ function personaOsPrefs(os: PersonaOs, host: PersonaOs): Record<string, JsonValu
   for (const group of ["ar", "el", "he", "x-cyrillic", "x-unicode", "x-western"]) prefs[`font.size.monospace.${group}`] = linux ? 12 : 13;
   prefs["ui.useOverlayScrollbars"] = 1;
   prefs["mousewheel.system_scroll_override.enabled"] = os !== "macos";
+  prefs["mousewheel.with_shift.action"] = os === "macos" ? 1 : 4;
   const elsewhere = { "javascript.options.use_fdlibm_for_sin_cos_tan": true, "layout.word_select.eat_space_to_next_word": false };
   return { ...prefs, ...builtForPrefs(os), ...os === "windows" ? WINDOWS_BEHAVIOR : host === "windows" ? elsewhere : {} };
 }
