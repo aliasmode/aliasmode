@@ -90,6 +90,39 @@
       "switch_hint": "gpu-family"
     },
     {
+      "id": "overpoweredjs",
+      "vendor": "OverpoweredJS",
+      "url": "https://overpoweredjs.com/",
+      "pace_s": 30,
+      "wait": 20,
+      "max_wait": 60,
+      "ready": "Bot score\\s+\\S+\\s+[0-9.]+",
+      "metrics": {
+        "antidetect": "Anti-detect browser\\s*(flagged|clear)",
+        "automated": "Automated browser\\s*(flagged|clear)",
+        "user_agent": "Fake user agent\\s*(flagged|clear)",
+        "score": "Bot score\\s+\\S+\\s+([0-9.]+)"
+      },
+      "rule": {
+        "antidetect": {
+          "same": true,
+          "good": "clear"
+        },
+        "automated": {
+          "same": true,
+          "good": "clear"
+        },
+        "user_agent": {
+          "same": true,
+          "good": "clear"
+        },
+        "score": {
+          "max": 0.2
+        }
+      },
+      "switch_hint": "gpu-family"
+    },
+    {
       "id": "creepjs",
       "vendor": "CreepJS",
       "url": "https://abrahamjuliot.github.io/creepjs/",

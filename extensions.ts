@@ -8,6 +8,7 @@
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { systemProxyFetch } from "./system-proxy.ts";
 import { extractZipTo, parseArchive, zipEntries } from "./unzip.ts";
 
 export const DEFAULT_EXTENSIONS_ROOT = "extensions";
@@ -16,7 +17,7 @@ const EXTENSION_ID = /^[a-p]{32}$/;
 const WEB_STORE_DOWNLOAD_URL = "https://clients2.google.com/service/update2/crx";
 const WEB_STORE_PRODUCT_VERSION = "9999.0.0.0";
 
-export type ExtensionFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+export type ExtensionFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** True when `id` is a 32-character Chrome Web Store extension ID (`[a-p]{32}`). */
 export function isWebStoreExtensionId(id: string): boolean {
@@ -154,12 +155,7 @@ export async function installExtension(
     await extractZipTo(archive.zip, dest);
     const loadDir = findManifestDir(dest);
     if (!loadDir) throw new Error("no manifest.json found in the uploaded extension");
-    if (archive.manifestKey) {
-      const manifestPath = join(loadDir, "manifest.json");
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
-      manifest.key = archive.manifestKey;
-      writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-    }
+    writeManifestKey(loadDir, archive.manifestKey, bytes);
     return {
       loadDir,
       name: readManifestName(loadDir, fallbackName),
@@ -171,11 +167,31 @@ export async function installExtension(
   }
 }
 
+/**
+ * Chromium makes the id of an extension without a key from its folder, so each computer had an id of its
+ * own, which pages read. A .crx brings its key; an upload without one gets a key made from the file, so the
+ * id is the same for everybody with this file.
+ */
+function writeManifestKey(loadDir: string, crxKey: string | undefined, bytes: Uint8Array): void {
+  const manifestPath = join(loadDir, "manifest.json");
+  let manifest: any;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+  } catch (error) {
+    // Chromium also reads a manifest with comments. Such an upload installs as it is.
+    if (crxKey) throw error;
+    return;
+  }
+  if (!crxKey && manifest.key) return;
+  manifest.key = crxKey ?? createHash("sha256").update(bytes).digest("base64");
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+}
+
 /** Download and install a public Chrome Web Store extension as unpacked files. */
 export async function installWebStoreExtension(
   source: string,
   root = DEFAULT_EXTENSIONS_ROOT,
-  fetcher: ExtensionFetch = fetch,
+  fetcher: ExtensionFetch = systemProxyFetch,
 ): Promise<InstalledExtension & { id: string }> {
   const id = parseWebStoreExtensionId(source);
   const response = await fetcher(webStoreDownloadUrl(id), { redirect: "follow" });
@@ -253,7 +269,7 @@ export async function installFirefoxAddon(
 export async function installAmoAddon(
   source: string,
   root = DEFAULT_EXTENSIONS_ROOT,
-  fetcher: ExtensionFetch = fetch,
+  fetcher: ExtensionFetch = systemProxyFetch,
 ): Promise<InstalledExtension & { id: string }> {
   const slug = parseAmoSlug(source);
   const response = await fetcher(`${AMO_API}${encodeURIComponent(slug)}/`);

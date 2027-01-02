@@ -50,11 +50,12 @@ export function claimedScreenArea(profile: Profile, sample: FingerprintSample | 
 /**
  * On Windows, CDP reports a maximized window with its hidden resize border, which hangs
  * off the monitor: (-8,-8,1936,1048) for a page that reads (0,0,1920,1032). The border is
- * the same on every side and at most 16 px at 150%. Other systems have none.
+ * the same on every side and at most 16 px at 150%. Other systems have none. On a monitor
+ * that is shifted both ways from the main one, (2552,172), no edge shows it: `usual` then.
  */
-function maximizedBorder({ left = 0, top = 0 }: WindowBounds): number {
+function maximizedBorder({ left = 0, top = 0 }: WindowBounds, usual: number): number {
   const insets = [-left, -top].filter((inset) => inset > 0 && inset <= 16);
-  return insets.length ? Math.min(...insets) : 0;
+  return insets.length ? Math.min(...insets) : usual;
 }
 
 /** A window snapped on Windows reaches this far below the taskbar's edge: 974x1047 above a 40 px taskbar on a 1080 px screen. */
@@ -76,12 +77,15 @@ function sizeAtScale(size: number, scale: number): number {
  * reads as 1536x826 at 125% comes back as (-6,-6,1550,839), 2 px too large. A window
  * may cover the profile's whole `screen`, and a normal one may pass it by its resize border.
  */
-export function fitWindow(bounds: WindowBounds, area: ScreenArea, scale = 1, screen: Pick<ScreenArea, "width" | "height"> = area): ScreenArea | null {
+export function fitWindow(
+  bounds: WindowBounds, area: ScreenArea, scale = 1, screen: Pick<ScreenArea, "width" | "height"> = area,
+  hiddenBorder = process.platform === "win32" ? RESIZE_BORDER : 0,
+): ScreenArea | null {
   const { windowState } = bounds;
   if (windowState === "minimized" || windowState === "fullscreen") return null;
   if (bounds.left === undefined || bounds.top === undefined || bounds.width === undefined || bounds.height === undefined) return null;
   const maximized = windowState === "maximized";
-  const border = maximized ? maximizedBorder(bounds) : 0;
+  const border = maximized ? maximizedBorder(bounds, hiddenBorder) : 0;
   const left = bounds.left + border;
   const top = bounds.top + border;
   const width = bounds.width - 2 * border;
@@ -164,7 +168,13 @@ export function watchWindowFit(ws: string, area: ScreenArea, opts: WindowFitOpti
   const fitMaximized = async (windowId: number, track: WindowTrack, fit: ScreenArea) => {
     // Chromium ignores bounds sent with the restore of a maximized window, so restore first.
     await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
-    const restored: WindowBounds | undefined = (await send("Browser.getWindowBounds", { windowId }))?.bounds;
+    // A Linux desktop puts the window back a moment later (20 ms); until then it is about as large as it was.
+    let restored: WindowBounds | undefined;
+    for (let reads = 0; reads < 20; reads++) {
+      restored = (await send("Browser.getWindowBounds", { windowId }))?.bounds;
+      if (!restored || !fitWindow(restored, area, opts.scale, opts.screen)) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     const back = track.maximized && restored && near(restored, track.maximized.window) ? track.maximized.before : undefined;
     const { left, top, width, height } = restored ?? {};
     const before = left === undefined || top === undefined || width === undefined || height === undefined ? undefined : { left, top, width, height };

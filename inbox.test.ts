@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, test, expect } from "bun:test";
+import { afterEach, beforeEach, test, expect, spyOn } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import * as os from "node:os";
 import { tmpdir } from "node:os";
 import { ProfileStore } from "./store.ts";
 import { importBuffers, importInbox, prepareImportBuffers } from "./inbox.ts";
 import { parseExport, serializeAdsTxt, serializeXlsxRows } from "./parse.ts";
 import { buildNewProfile } from "./create.ts";
+import { drawnMachine, machineKey } from "./machine.ts";
 import { writeXlsx } from "./xlsx.ts";
 
 // Imports look up proxy timezones; answer them locally so tests stay offline.
@@ -572,6 +574,28 @@ test.each([
   if (engine === "firefox") {
     expect(ads.ua).toContain("Firefox");
     expect(ads.firefox!.config["navigator.userAgent"]).toBe(ads.ua);
+  }
+  store.close();
+});
+
+test("imported profiles that name no browser get a machine by the rule of new ones", async () => {
+  // A computer with enough threads and memory for many machines, whatever runs the test.
+  const cores = spyOn(os, "availableParallelism").mockReturnValue(16);
+  const memory = spyOn(os, "totalmem").mockReturnValue(32 * 1024 ** 3);
+  const store = new ProfileStore(":memory:");
+  const rows = Array.from({ length: 6 }, (_, i) => REC(`k1same${i}`)).join("\n");
+  try {
+    await onHost("win32", async () => {
+      await importBuffers(store, [{ name: "adspower.txt", bytes: new TextEncoder().encode(rows) }], () => {});
+      const imported = store.listProfiles();
+      expect(imported.map((profile) => profile.chromiumRuntime)).toEqual(Array(6).fill("aliasmode"));
+      // The card was sold with as few threads and as little memory as the profile shows, and no two share a machine.
+      expect(imported.filter((profile) => !drawnMachine(profile).cores || !drawnMachine(profile).memory)).toEqual([]);
+      expect(new Set(imported.map((profile) => machineKey(profile))).size).toBe(6);
+    });
+  } finally {
+    cores.mockRestore();
+    memory.mockRestore();
   }
   store.close();
 });

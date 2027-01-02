@@ -22,6 +22,7 @@ import type {
   CloudBrowserLifecycle,
 } from "./cloud-browser.ts";
 import type { StoreEventType } from "./contracts/cloud-v1.ts";
+import { withOwnMachine } from "./machine.ts";
 import type { McpTunnelLifecycle } from "./mcp-tunnel.ts";
 import { normalizeCloudDiagnostics } from "./cloud-diagnostics.ts";
 import { CloudApiError, CloudRequestError } from "./cloud-client.ts";
@@ -41,13 +42,13 @@ import { ipCheckAfterOpen, openIpCheck, type IpCheckOpener, type OpenedTabs } fr
 import { handleTrashRequest } from "./trash.ts";
 import { importInbox, importBuffers, prepareImportBuffers, ProfileImportError, type ImportOverrides } from "./inbox.ts";
 import { hostChromiumRuntime, supportsChromium155Host } from "./aliasmode-chromium.ts";
-import { buildNewProfile, defaultProfileEngine, type NewProfileInput } from "./create.ts";
+import { buildNewProfile, changeSystem, defaultProfileEngine, type NewProfileInput } from "./create.ts";
 import { waitForHostGpu } from "./host-gpu.ts";
 import { firefoxGraphicsRenderer } from "./firefox-config.ts";
 import { attachTimezones, lookupExitLocation, type ExitLocation, type FetchLike } from "./geoip.ts";
 import { creationFingerprintEdits, normalizePresetName, normalizePresetSettings } from "./fingerprint-presets.ts";
 import { localeAfterProxyExit, localeForCountry, localeForTimezone, normalizeProfileLocale } from "./profile-locale.ts";
-import { parseUpdateFile, rowsToUpdates, serializeCsv, serializeAdsTxt, serializeXlsxRows, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictTimezone, parseStrictCustomNo, parseStrictCores, parseStrictSeed, decodeText, parseCookieText, cookiesForEngine } from "./parse.ts";
+import { parseUpdateFile, rowsToUpdates, serializeCsv, serializeAdsTxt, serializeXlsxRows, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictTimezone, parseStrictCustomNo, parseStrictCores, parseStrictSeed, decodeText, parseCookieText } from "./parse.ts";
 import type { ProfileExport } from "./parse.ts";
 import { writeXlsx, readXlsx } from "./xlsx.ts";
 import { generateTotp } from "./totp.ts";
@@ -78,6 +79,7 @@ import { AgentError, type AgentRunner } from "./agent-runner.ts";
 import type { PythonRuntime } from "./python-runtime.ts";
 import { runtimeDownloads } from "./runtime-download.ts";
 import { loadServices } from "./services-directory.ts";
+import { moveChromiumErrorStatus, moveToAliasmodeChromium } from "./move-chromium.ts";
 import { newIdentityErrorStatus, startNewIdentity } from "./new-identity.ts";
 import { payerDeviceId } from "./payer-device.ts";
 import {
@@ -577,7 +579,7 @@ function applyEdits(p: Profile, set: Record<string, unknown>): boolean {
     if (profileEngine(p) === "firefox" && platformOs !== (p.platformOs ?? "")) {
       throw new Error("Firefox operating system cannot be changed");
     }
-    p.platformOs = platformOs;
+    changeSystem(p, platformOs);
   }
   if ("locale" in set) {
     const locale = normalizeProfileLocale(set.locale);
@@ -1114,6 +1116,16 @@ export async function handleUiRequest(
     if (typeof body.hidden !== "boolean") return noStoreJson({ ok: false, error: "hidden must be true or false" }, 400);
     const config = options.appConfig.write({ ...options.appConfig.read(), servicesHidden: body.hidden });
     return noStoreJson({ ok: true, hidden: config.servicesHidden === true });
+  }
+
+  if (pathname === "/ui/api/no-proxy-reminder" && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    if (!options.appConfig) return noStoreJson({ ok: false, error: "app configuration is unavailable" }, 503);
+    const body = (await req.json().catch(() => ({}))) as { off?: unknown };
+    if (typeof body.off !== "boolean") return noStoreJson({ ok: false, error: "off must be true or false" }, 400);
+    const config = options.appConfig.write({ ...options.appConfig.read(), noProxyReminderOff: body.off });
+    return noStoreJson({ ok: true, off: config.noProxyReminderOff === true });
   }
 
   if (pathname === "/ui/api/ip-check" && req.method === "POST") {
@@ -1770,7 +1782,7 @@ export async function handleUiRequest(
     (pathname === "/ui/api/import/upload" && req.method === "POST") ||
     (pathname === "/ui/api/groups/rename" && req.method === "POST") ||
     (req.method === "POST" &&
-      /^\/ui\/api\/profiles\/[^/]+\/(open|close|clear-cache|raise|cookies|restore-session|check-fingerprint|new-identity)$/.test(pathname)) ||
+      /^\/ui\/api\/profiles\/[^/]+\/(open|close|clear-cache|raise|cookies|restore-session|check-fingerprint|new-identity|move-chromium)$/.test(pathname)) ||
     (pathname === "/ui/api/profiles/cookies" && req.method === "POST");
   const cloudEditorRoute =
     (req.method === "GET" && /^\/ui\/api\/profiles\/[^/]+$/.test(pathname)) ||
@@ -1845,7 +1857,7 @@ export async function handleUiRequest(
         return Response.json({ ok: true, id });
       }
       await waitForHostGpu();
-      const profile = buildNewProfile(input, (id) => !!store.getProfile(id));
+      const profile = withOwnMachine(() => buildNewProfile(input, (id) => !!store.getProfile(id)), store.listProfiles());
       if (!options.cloudBrowser) store.applyGroupExtensionDefaults(profile, null, false);
       // Timezone, language, CPU and save-traffic typed in the form or taken from a fingerprint preset.
       // Validate them before the lookup; they are applied after it, so a typed value wins over the proxy's.
@@ -1976,6 +1988,23 @@ export async function handleUiRequest(
     }
   }
 
+  const moveChromium = pathname.match(/^\/ui\/api\/profiles\/([^/]+)\/move-chromium$/);
+  if (moveChromium && req.method === "POST") {
+    const rejected = rejectUntrustedJsonMutation(req);
+    if (rejected) return rejected;
+    try {
+      const result = await moveToAliasmodeChromium({
+        launcher, store, remote,
+        cloudBrowser: options.cloudBrowser,
+        cloudClient: options.cloudConnection?.client,
+        scriptBusy: (id) => options.scripts?.runner.usesProfile(id) ?? false,
+      }, decodeURIComponent(moveChromium[1]!));
+      return Response.json({ ok: true, ...result });
+    } catch (error) {
+      return Response.json({ ok: false, error: msg(error) }, { status: moveChromiumErrorStatus(error) });
+    }
+  }
+
   if (pathname === "/ui/api/import" && req.method === "POST") {
     // In remote mode the local inbox isn't the source of truth — importing there
     // would write to the local launch-cache, never reaching the hub roster.
@@ -2002,7 +2031,7 @@ export async function handleUiRequest(
       }
       if (uploads.length === 0) return Response.json({ ok: false, error: "no files uploaded" }, { status: 400 });
       if (options.cloudBrowser) {
-        const prepared = await prepareImportBuffers(uploads, console.log, override, undefined, options.timezoneFetch);
+        const prepared = await prepareImportBuffers(uploads, console.log, override, undefined, options.timezoneFetch, undefined, store.listProfiles());
         await options.cloudBrowser.importProfiles(override.group!, prepared.imports.map(({ profile, sessionBundle }) => ({ ...profile, sessionBundle })));
         launcher.prefetchFirefoxFontPacks?.(prepared.imports.map(({ profile }) => profile));
         return Response.json({ ok: true, ...prepared.result });
@@ -2631,9 +2660,8 @@ export async function handleUiRequest(
             errors.push({ id, error: "profile browser is not open", status: 409 });
             continue;
           }
-          const engine = launch.engine === "firefox" || profileEngine(store.getProfile(id)) === "firefox" ? "firefox" : "chromium";
           try {
-            await setCookies(store.getLaunch(id)!.ws, cookiesForEngine(cookies, engine));
+            await setCookies(store.getLaunch(id)!.ws, cookies);
           } catch {
             // The worker error can quote the cookie value.
             errors.push({ id, error: "cookie could not be added", status: 500 });

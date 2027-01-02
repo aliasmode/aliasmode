@@ -8,7 +8,8 @@ import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MAX_BYTES, VERSION, operatePersistentContext } from "./playwright-worker.mjs";
+import { MAX_BYTES, VERSION, operatePersistentContext, pageAnswer } from "./playwright-worker.mjs";
+import { createHand } from "./human-input.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -52,8 +53,7 @@ function validConfig(value) {
 export function observedFirefoxCaptureUrl(value) {
   try {
     const url = new URL(value);
-    if ((url.protocol !== "http:" && url.protocol !== "https:")
-      || url.searchParams.has("__aliasmode_fingerprint__")) return undefined;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
     return url;
   } catch {}
 }
@@ -89,6 +89,7 @@ async function readConfig() {
     bytes += chunk.length;
     if (bytes > MAX_BYTES) throw typed("invalid_request");
     chunks.push(chunk);
+    if (chunk.includes(10)) break;
   }
   let input;
   try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw typed("invalid_request"); }
@@ -101,6 +102,7 @@ async function readConfig() {
     || (input.prefs !== undefined && !validConfig(input.prefs))
     || (input.fontconfigFile !== undefined && (typeof input.fontconfigFile !== "string" || !input.fontconfigFile))
     || (input.timezone !== undefined && (typeof input.timezone !== "string" || !input.timezone))
+    || (input.shaderCache !== undefined && (typeof input.shaderCache !== "string" || !input.shaderCache))
     || !input.owner || !isLoopbackEndpoint(input.owner.endpoint)
     || typeof input.owner.token !== "string" || !input.owner.token
     || typeof input.owner.generation !== "string" || !input.owner.generation
@@ -178,13 +180,18 @@ const NETWORK_DETAIL_OFF = { "juggler.networkDetail": false };
 
 export function firefoxLaunchOptions(input) {
   // A stored graphics identity must show on every computer, also where the browser would turn WebGL off.
-  const graphics = input.config?.["webGl:vendor"] ? { "webgl.force-enabled": true } : {};
+  const everywhere = {
+    ...NETWORK_DETAIL_OFF,
+    ...(input.config?.["webGl:vendor"] ? { "webgl.force-enabled": true } : {}),
+    // A Windows server has its animations off, so every profile there told pages that it wants less motion.
+    "ui.prefersReducedMotion": 0,
+  };
   return {
     executablePath: input.executablePath,
     viewport: null,
-    // Pages see the computer's colour scheme, motion, contrast and forced colours, as in stock
-    // Firefox. Playwright otherwise emulates light, no-preference and none in every page; null
-    // ("no-override") leaves them to the system, as upstream Camoufox's STOCK_MEDIA_DEFAULTS do.
+    // Pages see the computer's colour scheme, contrast and forced colours, as in stock Firefox.
+    // Playwright otherwise emulates light, no-preference and none in every page; null ("no-override")
+    // leaves them to the system, as upstream Camoufox's STOCK_MEDIA_DEFAULTS do.
     colorScheme: null,
     reducedMotion: null,
     forcedColors: null,
@@ -194,7 +201,6 @@ export function firefoxLaunchOptions(input) {
       firefoxUserPrefs: {
         "media.peerconnection.ice.proxy_only": true,
         "media.peerconnection.ice.default_address_only": true,
-        "media.peerconnection.ice.no_host": true,
         // A plain http:// page made Firefox ask this computer's DNS for the site's HTTPS record before
         // the page's proxy was known (HTTPS-First's background check). Behind a proxy Firefox uses no
         // such record, so it asks for none.
@@ -202,12 +208,11 @@ export function firefoxLaunchOptions(input) {
         // When the proxy fails, Firefox's own update, Widevine and OpenH264 requests fail too, instead
         // of going around it. Only Firefox's own requests can go around a proxy; a page's never do.
         "network.proxy.failover_direct": false,
-        ...NETWORK_DETAIL_OFF,
-        ...graphics,
+        ...everywhere,
       },
     } : {
       // No proxy: keep WebRTC on the default route so a system VPN's IP is used, not the real NIC.
-      firefoxUserPrefs: { "media.peerconnection.ice.default_address_only": true, ...NETWORK_DETAIL_OFF, ...graphics },
+      firefoxUserPrefs: { "media.peerconnection.ice.default_address_only": true, ...everywhere },
     }),
     ...(input.headless === undefined ? {} : { headless: input.headless }),
     ...(input.args ? { args: input.args } : {}),
@@ -316,15 +321,26 @@ export async function waitForProfileUnlocked(directory, { platform = process.pla
   }
 }
 
-async function launchOwner(input) {
+async function launchOwner(input, driver) {
   if (await sha256File(input.executablePath) !== input.executableSha256) throw typed("operation_failed");
   camouEnvironment(input.config, input.prefs);
   // Firefox reads its font settings through fontconfig, from this file in every process.
   if (input.fontconfigFile) process.env.FONTCONFIG_FILE = input.fontconfigFile;
   if (input.timezone) process.env.TZ = input.timezone;
+  // macOS then gives every process of this Firefox the folder of that name inside its own three for the user.
+  if (input.shaderCache) process.env.DIRHELPER_USER_DIR_SUFFIX = input.shaderCache;
+  // Fontconfig chooses serif, sans-serif and monospace by the language of the computer: all profiles on a
+  // Japanese Linux had the same Japanese fonts. The profile's own language decides.
+  if (process.platform === "linux") {
+    process.env.FC_LANG = input.prefs?.["intl.locale.requested"] ?? "en-US";
+    // The graphics driver's own cache, as driverCacheEnv in launcher.ts does for Chromium.
+    const driverCache = join(input.userDataDir, "driver-shader-cache");
+    mkdirSync(driverCache, { recursive: true });
+    process.env.MESA_SHADER_CACHE_DIR = process.env.__GL_SHADER_DISK_CACHE_PATH = driverCache;
+  }
   process.env.ALIASMODE_FIREFOX_SESSION_GENERATION = input.sessionGeneration ?? input.owner.generation;
   let runtime;
-  try { runtime = await import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href); } catch { throw typed("runtime_unavailable"); }
+  try { runtime = await driver; } catch { throw typed("runtime_unavailable"); }
   if (!runtime.firefox) throw typed("runtime_unavailable");
   await waitForProfileUnlocked(input.userDataDir);
   try {
@@ -335,10 +351,26 @@ async function launchOwner(input) {
   }
 }
 
+/** A spare worker can wait for hours. It ends with the app, also when another process holds a copy of its input pipe. */
+function endWithApp() {
+  const app = process.ppid;
+  const timer = setInterval(() => {
+    try {
+      if (process.ppid === app) { process.kill(app, 0); return; }
+    } catch (error) { if (error?.code !== "ESRCH") return; }
+    process.exit(0);
+  }, 5_000);
+  return () => clearInterval(timer);
+}
+
 async function run() {
-  const input = await readConfig();
+  // Load the driver before the request is here: this is most of the time that a worker needs.
+  const driver = import(pathToFileURL(join(ROOT, "node_modules", "playwright-core", "index.mjs")).href);
+  driver.catch(() => {});
+  const requested = endWithApp();
+  const input = await readConfig().finally(requested);
   if (!process.argv.includes(`--aliasmode-firefox-owner=${input.owner.generation}`)) throw typed("invalid_request");
-  const context = await launchOwner(input);
+  const context = await launchOwner(input, driver);
   const browser = context.browser?.();
   let browserPid;
   try { browserPid = await browserPidOf(context, input); }
@@ -388,6 +420,14 @@ async function run() {
   // Clients connected to the Playwright server. The Local API hands its URL out on every start,
   // so full network detail follows connected clients, not the server's existence.
   let playwrightClients = 0;
+  // Without a listener the driver answers a page's dialogs (alert, confirm, prompt, "leave page?") at once,
+  // so the user never gets to. A connected script keeps the driver's own behaviour, as in Chromium.
+  const leaveToUser = () => {};
+  const updateDialogs = () => {
+    context.off?.("dialog", leaveToUser);
+    if (!playwrightClients) context.on?.("dialog", leaveToUser);
+  };
+  updateDialogs();
   // An engine before the lean network build does not know the method; it keeps full detail.
   const updateNetworkDetail = () => context?._connection?.toImpl?.(context)?._browser?.session
     ?.send("Browser.setNetworkDetail", { enabled: !!(official || playwrightClients) })
@@ -404,6 +444,7 @@ async function run() {
     playwrightServer = undefined;
     playwrightEndpoint = undefined;
     playwrightClients = 0;
+    updateDialogs();
     try {
       await current?.close();
     } finally {
@@ -429,10 +470,12 @@ async function run() {
       playwrightServer = bridge;
       bridge._wsServer?._wsServer?.on("connection", (ws) => {
         playwrightClients++;
+        updateDialogs();
         void updateNetworkDetail();
         ws.once("close", () => {
           if (playwrightServer !== bridge) return;
           playwrightClients--;
+          updateDialogs();
           void updateNetworkDetail();
         });
       });
@@ -511,7 +554,7 @@ async function run() {
     if (name === "list-tabs") {
       const targets = pageTargets();
       return Promise.all(context.pages().map(async (page, index) => ({
-        ...targets[index], title: await page.title().catch(() => ""),
+        ...targets[index], title: await pageAnswer(page.title()).catch(() => ""),
       })));
     }
     if (name === "bring-to-front") {
@@ -521,10 +564,13 @@ async function run() {
       // Raising a page also selects its tab, so without a target raise the tab already shown.
       let page = payload.targetId ? pageFor(targets.find((item) => item.id === payload.targetId)) : undefined;
       if (!payload.targetId) {
+        // A tab with an open dialog does not answer. When no other says that it is shown, it is the one.
+        let silent;
         for (const candidate of pages) {
-          if (await candidate.evaluate(() => document.visibilityState === "visible").catch(() => false)) { page = candidate; break; }
+          const shown = pageAnswer(candidate.evaluate(() => document.visibilityState === "visible"));
+          if (await shown.catch(() => { silent ??= candidate; return false; })) { page = candidate; break; }
         }
-        page ??= pages[0];
+        page ??= silent ?? pages[0];
       }
       if (!page) throw typed("operation_failed");
       await page.bringToFront();
@@ -538,7 +584,14 @@ async function run() {
       if (typeof payload.name !== "string" || /pdf/i.test(payload.name)) throw typed("invalid_request");
       const bridge = await initializeOfficial();
       if (!bridge.tools.some((tool) => tool.name === payload.name && !/pdf/i.test(tool.name))) throw typed("invalid_request");
-      return bridge.client.callTool({ name: payload.name, arguments: payload.arguments ?? {} });
+      // While a tool runs, mouse moves and clicks are a hand's. Scripts that connect share this context.
+      const own = context._connection?.toImpl?.(context);
+      if (own) own.aliasmodeHand = createHand("firefox");
+      try {
+        return await bridge.client.callTool({ name: payload.name, arguments: payload.arguments ?? {} });
+      } finally {
+        if (own) delete own.aliasmodeHand;
+      }
     }
     if (name === "detach") {
       await closeOfficial();

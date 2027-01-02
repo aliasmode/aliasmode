@@ -11,7 +11,7 @@ test("a maximized window larger than the profile's screen becomes its available 
   expect(fitWindow({ left: 1916, top: -8, width: 1936, height: 1048, windowState: "maximized" }, AREA))
     .toEqual({ left: 1924, top: 0, width: 1440, height: 852 });
   // A Mac reports a zoomed window without a border, below its menu bar.
-  expect(fitWindow({ left: 0, top: 25, width: 1470, height: 931, windowState: "maximized" }, AREA))
+  expect(fitWindow({ left: 0, top: 25, width: 1470, height: 931, windowState: "maximized" }, AREA, 1, AREA, 0))
     .toEqual({ left: 0, top: 25, width: 1440, height: 852 });
   // On a display no larger than the profile's screen, maximized already fits.
   expect(fitWindow({ left: -4, top: -4, width: 1374, height: 736, windowState: "maximized" }, AREA)).toBeNull();
@@ -27,6 +27,17 @@ test("a maximized window stays when this computer's taskbar is smaller than the 
   }
   // A larger display still gives the profile's available screen.
   expect(fitWindow({ left: -8, top: -8, width: 2576, height: 1416, windowState: "maximized" }, area, 1, screen)).toEqual(area);
+});
+
+test("on Windows a window maximized on a monitor shifted both ways from the main one keeps its hidden border", () => {
+  const area = { left: 0, top: 0, width: 1920, height: 1032 };
+  const screen = { width: 1920, height: 1080 };
+  // 1920x1080 monitors at (2560,180) and (-1920,180): no edge of the window is off the desktop's corner.
+  for (const left of [2552, -1928]) {
+    const bounds = { left, top: 172, width: 1936, height: 1048, windowState: "maximized" };
+    expect(fitWindow(bounds, area, 1, screen, 8)).toBeNull();
+    expect(fitWindow({ ...bounds, width: 2576, height: 1408 }, area, 1, screen, 8)).toEqual({ ...area, left: left + 8, top: 180 });
+  }
 });
 
 test("a snapped or tall window stays, as in stock Chrome", () => {
@@ -90,11 +101,14 @@ test("the claimed area is the captured available screen, then the stored capture
 
 /**
  * A browser socket whose windows the test sets; records each setWindowBounds. A window that
- * maximize() maximized is restored to the bounds it had before, as Windows restores it.
+ * maximize() maximized is restored to the bounds it had before, as Windows restores it, or
+ * `restoreMs` later, as a Linux desktop does: until then it is a normal window of nearly the
+ * maximized size.
  */
-function fakeBrowser(windows: Map<number, any>, refuse = false) {
+function fakeBrowser(windows: Map<number, any>, refuse = false, restoreMs = 0) {
   const sets: any[] = [];
   const beforeMaximize = new Map<number, any>();
+  let restoring: ReturnType<typeof setTimeout> | undefined;
   let socket: any;
   class FakeSocket {
     onopen?: () => void;
@@ -119,7 +133,11 @@ function fakeBrowser(windows: Map<number, any>, refuse = false) {
         sets.push(params);
         const current = windows.get(params.windowId);
         const restore = params.bounds.windowState === "normal" && current.windowState === "maximized" && beforeMaximize.get(params.windowId);
-        if (!refuse) windows.set(params.windowId, restore || { windowState: "normal", ...current, ...params.bounds });
+        clearTimeout(restoring);
+        if (restore && restoreMs) {
+          windows.set(params.windowId, { left: 8, top: 10, width: current.width - 16, height: current.height - 34, windowState: "normal" });
+          restoring = setTimeout(() => windows.set(params.windowId, restore), restoreMs);
+        } else if (!refuse) windows.set(params.windowId, restore || { windowState: "normal", ...current, ...params.bounds });
       }
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id, result }) }));
     }
@@ -150,7 +168,7 @@ test("the watcher fixes a maximize at once and a dragged window after it settles
   await ticks(2);
   expect(browser.sets).toEqual([]);
 
-  windows.set(1, { left: -4, top: -4, width: 1928, height: 1040, windowState: "maximized" });
+  browser.maximize(1, { left: -4, top: -4, width: 1928, height: 1040 });
   await ticks(2);
   expect(browser.sets).toEqual([{ windowId: 1, bounds: { windowState: "normal" } }, { windowId: 1, bounds: AREA }]);
 
@@ -168,10 +186,10 @@ test("the watcher fixes a maximize at once and a dragged window after it settles
   expect(browser.socket().closed).toBe(true);
 });
 
-test("on a display larger than the profile's screen, maximize toggles between that screen and the window before", async () => {
+test.each([["at once", 0], ["a moment later", 20]])("on a display larger than the profile's screen, maximize toggles between that screen and the window before, restored %s", async (_, restoreMs) => {
   const before = { left: 100, top: 50, width: 936, height: 810, windowState: "normal" };
   const windows = new Map<number, any>([[1, before]]);
-  const browser = fakeBrowser(windows);
+  const browser = fakeBrowser(windows, false, restoreMs);
   const fit = watchWindowFit("ws://fake", AREA, { intervalMs: 5, WebSocket: browser.Socket });
   await ticks(2);
   browser.maximize(1, MAXIMIZED_1080P);
@@ -207,12 +225,12 @@ test("a fix the window manager refuses is not repeated", async () => {
   const windows = new Map<number, any>([[1, { left: -4, top: -4, width: 1928, height: 1040, windowState: "maximized" }]]);
   const browser = fakeBrowser(windows, true);
   const fit = watchWindowFit("ws://fake", AREA, { intervalMs: 5, WebSocket: browser.Socket });
+  await settle(() => browser.sets.length, 2);
   await ticks(8);
   expect(browser.sets.length).toBe(2);
   // Once the user changes the window, it is tried again.
   windows.set(1, { left: -4, top: -4, width: 1928, height: 1041, windowState: "maximized" });
-  await ticks(2);
-  expect(browser.sets.length).toBe(4);
+  await settle(() => browser.sets.length, 4);
   fit.stop();
 });
 

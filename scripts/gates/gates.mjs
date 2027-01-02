@@ -372,7 +372,9 @@ async function gateA(E) {
     if (!o || !s || !Object.keys(o.results).length || !Object.keys(s.results).length) {
       blockers.push({ run: label, kind: "lab", id: "(no result)", detail: "the lab produced no result or ran no probes", switchHint: "none" }); continue;
     }
-    const noise = new Set(s2 ? differing(s, s2) : []);
+    // A stock browser that updated itself between its two runs would hide real differences as noise.
+    if (s2 && s2.ua !== s.ua) log(`A: ${stockLabel} changed between its two runs (${s.ua} and ${s2.ua}): no line counts as noise`);
+    const noise = new Set(s2 && s2.ua === s.ua ? differing(s, s2) : []);
     let unexplained = 0;
     for (const id of differing(s, o).filter((id) => !noise.has(id))) {
       const e = expected[id], sv = s.results[id]?.value, ov = o.results[id]?.value;
@@ -470,7 +472,7 @@ async function gateB(E) {
       const stable = passes.length < 2 ? null : [...Array(n).keys()].every((i) => value(`${engine}-${i}-1`, key) === value(`${engine}-${i}-2`, key));
       table[key] = { distinct, stable };
     }
-    const rule = linking[engine], drawn = `${value(`${engine}-0-1`, "webgl.unmaskedRenderer")} ${value(`${engine}-0-1`, "webgl")}`;
+    const rule = linking[engine], onMac = MAC ? rule.asStockOnMacs ?? [] : [], drawn = `${value(`${engine}-0-1`, "webgl.unmaskedRenderer")} ${value(`${engine}-0-1`, "webgl")}`;
     const software = /llvmpipe|swiftshader|basic render driver|"none"/i.test(drawn);
     if (software) log(`B: ${engine} draws in software here: its profiles must show stock's values`);
     for (const key of [...rule.mustDiffer, ...rule.asStock]) {
@@ -490,7 +492,7 @@ async function gateB(E) {
         else if (stockValue !== "null" && stockValue !== "<no run>") result.blockers.push({ engine, key, detail: `stock reads a value, ours reads null`, stock: stockValue.slice(0, 60), switchHint: hint });
         else table[key].na = true; // not readable on this host (e.g. no WebGL): cannot link
       } else if (missing.length) result.blockers.push({ engine, key, detail: `no result from ${missing.join(", ")}`, switchHint: "none" });
-      else if (rule.mustDiffer.includes(key) && !software) {
+      else if (rule.mustDiffer.includes(key) && !onMac.includes(key) && !software) {
         if (distinct < n) result.blockers.push({ engine, key, detail: `${distinct} distinct values across ${n} profiles (linkable)`, values: first.map((v) => v.slice(0, 60)), switchHint: hint });
       } else if (!rule.perLaunch.includes(key) && !(software && linking.textDrawn.includes(key)) && first.some((v) => v !== value(stockRun, key))) {
         result.blockers.push({ engine, key, detail: "differs from stock on this computer", stock: value(stockRun, key).slice(0, 60), values: first.map((v) => v.slice(0, 60)), switchHint: hint });

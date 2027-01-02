@@ -1,5 +1,5 @@
 {
-  "_comment": "Common desktop media devices per OS, in the label format Firefox exposes after a getUserMedia grant (Windows: WASAPI friendly names; macOS: CoreAudio/AVFoundation names; Linux: PulseAudio/PipeWire descriptions and v4l2 card names). A 'card' is a sound device whose microphone and outputs share one groupId. Weights are relative draw weights.",
+  "_comment": "Common desktop media devices per OS, in the label format Firefox exposes after a getUserMedia grant (Windows: WASAPI friendly names; macOS: CoreAudio/AVFoundation names; Linux: PulseAudio/PipeWire descriptions and v4l2 card names). A 'card' is a sound device whose microphone and outputs share one groupId. Weights are relative draw weights. Rename an entry that has to go: a draw goes by position, and a stored profile keeps its devices.",
   "win": {
     "cards": [
       {"w": 30, "mics": ["Microphone Array (Realtek(R) Audio)"], "outs": ["Speakers (Realtek(R) Audio)"]},
@@ -44,7 +44,7 @@
       {"w": 5, "cam": "Chicony USB2.0 Camera", "mic": null},
       {"w": 4, "cam": "Lenovo EasyCamera", "mic": null},
       {"w": 4, "cam": "FHD Webcam", "mic": null},
-      {"w": 4, "cam": "Integrated IR Camera", "mic": null},
+      {"w": 4, "cam": "Integrated Camera", "mic": null},
       {"w": 7, "cam": "HD Pro Webcam C920", "mic": "Microphone (HD Pro Webcam C920)"},
       {"w": 5, "cam": "c922 Pro Stream Webcam", "mic": "Microphone (C922 Pro Stream Webcam)"},
       {"w": 5, "cam": "Logitech HD Webcam C270", "mic": "Microphone (Logitech HD Webcam C270)"},

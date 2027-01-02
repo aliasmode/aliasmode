@@ -76,8 +76,8 @@ function readWindowsProxy(): SystemProxy | null | "pac" {
     return null;
   }
   const settings = parseWindowsProxySettings(output);
-  if (settings.pac) return "pac";
-  if (!settings.enabled || !settings.proxy) return null;
+  // A fixed proxy that is switched on is used also when a PAC address is set beside it.
+  if (!settings.enabled || !settings.proxy) return settings.pac ? "pac" : null;
   const proxy = normalizeProxyAddress(settings.proxy);
   return proxy ? { ...proxy, bypass: settings.bypass } : null;
 }
@@ -101,17 +101,25 @@ export function getSystemProxy(): SystemProxy | null {
 export type SystemProxyFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 let cachedSystemProxy: SystemProxy | null = null;
-let lastMissAt = -Infinity;
+let lastReadAt = -Infinity;
+let recheck = false;
 
-/** A found proxy is kept for the session: the setting rarely changes once
- *  present. A miss is looked up again after a few seconds, because proxy
- *  software is often started after the app. The pause matters: on Windows
- *  detection shells out to `reg query`, and the relay asks per connection. */
+/** A found proxy is kept until a request through it fails (recheckSystemProxy):
+ *  proxy software can quit or change its port while the app is open. A miss is
+ *  looked up again after a few seconds, because proxy software is often started
+ *  after the app. The pause matters: on Windows detection shells out to
+ *  `reg query`, and the relay asks per connection. */
 export function detectSystemProxy(read: () => SystemProxy | null = getSystemProxy, now = Date.now()): SystemProxy | null {
-  if (cachedSystemProxy || now - lastMissAt < 5000) return cachedSystemProxy;
+  if ((cachedSystemProxy && !recheck) || now - lastReadAt < 5000) return cachedSystemProxy;
   cachedSystemProxy = read();
-  if (!cachedSystemProxy) lastMissAt = now;
+  lastReadAt = now;
+  recheck = false;
   return cachedSystemProxy;
+}
+
+/** The found proxy did not work: read the setting again at the next detection. */
+export function recheckSystemProxy(): void {
+  recheck = true;
 }
 
 function proxyAppliesTo(url: string, proxy: SystemProxy): boolean {
@@ -162,8 +170,8 @@ async function attemptDirect(
  * proves the direct route works, and a connection failure retries once
  * through the proxy. The winning route is remembered for the rest of the
  * process. A remembered direct origin gets no header timeout, so slow
- * responses such as large uploads are not cut off, and it flips to the proxy
- * only when a request fails at the connection level. When no proxy is detected — or for bypassed and
+ * responses such as large uploads are not cut off. A remembered route flips to
+ * the other one only when a request fails at the connection level. When no proxy is detected — or for bypassed and
  * loopback hosts — requests go direct exactly like plain fetch, and when
  * both routes fail the direct error is the one reported.
  */
@@ -179,7 +187,19 @@ export function createSystemProxyFetch(
     // proxyAppliesTo only returns true for a URL that parses.
     const origin = new URL(url).origin;
     const route = routes.get(origin);
-    if (route === "proxy") return baseFetch(url, proxyInit);
+    if (route === "proxy") {
+      try {
+        return await baseFetch(url, proxyInit);
+      } catch (error) {
+        if (init?.signal?.aborted) throw error;
+        // The proxy software quit or moved to another port: try direct, and read the setting again.
+        recheckSystemProxy();
+        routes.delete(origin);
+        const response = await attemptDirect(baseFetch, url, init).catch(() => { throw error; });
+        routes.set(origin, "direct");
+        return response;
+      }
+    }
     let directError: unknown;
     try {
       const response = route === "direct" ? await baseFetch(url, init) : await attemptDirect(baseFetch, url, init);
@@ -195,6 +215,7 @@ export function createSystemProxyFetch(
       routes.set(origin, "proxy");
       return response;
     } catch {
+      recheckSystemProxy();
       throw directError;
     }
   };

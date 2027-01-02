@@ -69,6 +69,15 @@ export function textBucket(fingerprintSeed: number, hostOs: string): TextBucket 
   return table[table.length - 1];
 }
 
+/**
+ * Linux: the settings that draw a Firefox profile's text as the system it shows does. Windows hints
+ * its letters and gives them coloured edges on an opaque canvas, macOS does neither (stock Firefox 159).
+ */
+export function personaText(personaOs: string): TextBucket | undefined {
+  const id = personaOs === "windows" ? "linux-full-rgb" : personaOs === "macos" ? "linux-none-gray" : undefined;
+  return LINUX.find((bucket) => bucket.id === id);
+}
+
 /** AliasMode Chromium's switches for a Windows bucket: stock Chrome's own text gamma and contrast. */
 export function chromiumTextBucketArgs(bucket: TextBucket | undefined): string[] {
   return bucket?.clearType ? [`--text-gamma=${bucket.clearType.gamma}`, `--text-contrast=${bucket.clearType.contrast}`] : [];

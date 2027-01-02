@@ -135,8 +135,15 @@ export function normalizeCookies(raw: unknown): { cookies: CookieRecord[]; strip
       secure: sameSite === "None" ? true : secureRaw,
     };
     if (sameSite) rec.sameSite = sameSite;
-    if (typeof (c as any).partitionKey === "string") rec.partitionKey = (c as any).partitionKey;
-    if (typeof (c as any)._crHasCrossSiteAncestor === "boolean") rec._crHasCrossSiteAncestor = (c as any)._crHasCrossSiteAncestor;
+    const partitionKey = (c as any).partitionKey;
+    if (typeof partitionKey === "string") {
+      rec.partitionKey = partitionKey;
+      // Many exports leave this flag out. The browsers then expect another site around the cookie's
+      // page, so a site would never get a cookie that it partitioned on its own pages.
+      const ancestor = (c as any)._crHasCrossSiteAncestor;
+      rec._crHasCrossSiteAncestor = typeof ancestor === "boolean" ? ancestor
+        : !`.${domain}`.endsWith(`.${/^\w+:\/\/([^:/]+)/.exec(partitionKey)?.[1]}`);
+    }
     // Session cookies carry no expiry; persisted cookies keep their unix-seconds expiry.
     const isSession = (c as any).session === true;
     const expires = Number((c as any).expires ?? (c as any).expirationDate);
@@ -159,12 +166,6 @@ export function mergeCookies(existing: CookieRecord[], added: CookieRecord[]): C
     merged.set(cookieKey(cookie), cookie);
   }
   return [...merged.values()];
-}
-
-/** Firefox has no Chromium cookie partitions; it gets the cookies without those fields. */
-export function cookiesForEngine(cookies: CookieRecord[], engine: "chromium" | "firefox"): CookieRecord[] {
-  if (engine === "chromium") return cookies;
-  return cookies.map(({ partitionKey: _partitionKey, _crHasCrossSiteAncestor: _ancestor, ...cookie }) => cookie);
 }
 
 /**
@@ -201,13 +202,11 @@ export function parseCookieText(text: string): CookieRecord[] {
       });
     }
   }
-  // Browsers keep a cookie at most 400 days. Chromium shortens a longer one; Firefox drops it without an error.
-  const latest = Math.floor(Date.now() / 1000) + 400 * 86_400;
   const cookies = normalizeCookies(raw).cookies.map((cookie) => {
     if (cookie.expires === undefined) return cookie;
     // An expiry past year 9999 in seconds is in milliseconds; the browser takes seconds.
     const expires = cookie.expires > 253_402_300_799 ? Math.floor(cookie.expires / 1000) : cookie.expires;
-    return { ...cookie, expires: Math.min(expires, latest) };
+    return { ...cookie, expires };
   }).filter((cookie) =>
     !/[\s\x00-\x1f\x7f;=]/.test(cookie.name) && !/[\x00-\x1f\x7f;]/.test(cookie.value) && cookie.path.startsWith("/") &&
     // Chromium refuses the whole batch for a cookie that breaks its name prefix rules.

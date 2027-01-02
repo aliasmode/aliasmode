@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { connectChromiumForTools } from "../playwright-worker.mjs";
+import { createHand } from "../human-input.mjs";
 
 const CAPABILITIES = ["core", "core-tabs", "vision", "pdf", "testing", "tracing"];
 const FILTERED_TOOLS = new Set(["browser_close", "browser_install"]);
@@ -73,6 +74,10 @@ export class PlaywrightToolProxy {
       await browser.close();
       throw new Error("AliasMode browser did not expose a persistent context");
     }
+    // The tools type and click as a person does. A script that connects by itself is left as the library has it.
+    const own = context._connection?.toImpl?.(context);
+    this.hand = createHand("chromium");
+    if (own) own.aliasmodeHand = this.hand;
 
     try {
       const official = await connectOfficial(
@@ -96,6 +101,8 @@ export class PlaywrightToolProxy {
   async callTool(name, args) {
     if (!this.officialClient) throw new Error("select an open AliasMode browser first");
     if (FILTERED_TOOLS.has(name)) throw new Error("AliasMode owns browser lifecycle operations");
+    // A form's fields are typed one after another in one call, which the client gives up after 60 s.
+    if (this.hand) this.hand.typingTime = Math.min(2e4, 4e4 / (args?.fields?.length || 1));
     return await this.officialClient.callTool({ name, arguments: args ?? {} });
   }
 

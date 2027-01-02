@@ -21,6 +21,7 @@ import {
   type Launcher,
 } from "./launcher.ts";
 import type { LifecycleAdmissionController } from "./lifecycle-admission.ts";
+import { withOwnMachine } from "./machine.ts";
 import type { RemoteCoordinator } from "./remote.ts";
 import { ProxyReplacementInputError, runProxyReplacements } from "./proxy-replacements.ts";
 import { NewIdentityError, startNewIdentity } from "./new-identity.ts";
@@ -598,7 +599,8 @@ export class AgentControlSession {
       id = (await this.deps.remote.createProfile(input as NewProfileInput)).id;
     } else {
       await waitForHostGpu();
-      const profile = buildNewProfile(input as NewProfileInput, (candidate) => !!this.deps.store.getProfile(candidate));
+      const { store } = this.deps;
+      const profile = withOwnMachine(() => buildNewProfile(input as NewProfileInput, (candidate) => !!store.getProfile(candidate)), store.listProfiles());
       if (profile.proxy) {
         await attachTimezones([profile], undefined, true).catch(() => {});
         syncFirefoxTimezone(profile);

@@ -31,12 +31,12 @@ on:
         default: ""
         type: string
       os:
-        description: "Runners: windows, macos, macos-intel (comma separated)"
+        description: "Runners: windows, macos, macos-26, macos-27, macos-intel (comma separated)"
         required: false
         default: windows,macos,macos-intel
         type: string
       chrome_channel:
-        description: "Stock Chrome control channel: stable or beta"
+        description: "Stock Chrome control: stable, beta, or one version by its address https://dl.google.com/release2/chrome/<id>_<version>/..., for Windows an ..._chrome_installer_uncompressed.exe, for macOS an update .crx3"
         required: false
         default: stable
         type: string
@@ -97,9 +97,9 @@ jobs:
             chrome_channel=$IN_CHROME_CHANNEL; chrome_major=$IN_CHROME_MAJOR; firefox_version=$IN_FIREFOX_VERSION
           fi
           chrome_channel=${chrome_channel:-stable}; firefox_version=${firefox_version:-159.0.1}
-          case $chrome_channel in stable|beta) ;; *) echo "chrome_channel must be stable or beta" >&2; exit 1;; esac
+          [[ $chrome_channel =~ ^(stable|beta|https://dl\.google\.com/release2/chrome/[A-Za-z0-9_./-]+(_chrome_installer_uncompressed\.exe|\.crx3))$ ]] || { echo "chrome_channel must be stable, beta or, on dl.google.com, a Windows installer or a macOS update (.crx3)" >&2; exit 1; }
           [[ $chrome_major =~ ^[0-9]*$ && $firefox_version =~ ^[0-9]+\.[0-9.]+$ ]] || { echo "bad chrome_major or firefox_version" >&2; exit 1; }
-          matrix=$(jq -cn --arg os "${os:-windows,macos,macos-intel}" '{windows: "windows-latest", macos: "macos-15", "macos-intel": "macos-15-intel"} as $r
+          matrix=$(jq -cn --arg os "${os:-windows,macos,macos-intel}" '{windows: "windows-latest", macos: "macos-15", "macos-26": "macos-26", "macos-27": "xcode-27", "macos-intel": "macos-15-intel"} as $r
             | [$os | split(",")[] | select($r[.]) | {os: ., runner: $r[.]}]')
           case ",$only," in *,c,*) parallel=1;; *) parallel=3;; esac
           echo "engine_build=$engine only=$only switches=$switches sites=$sites parallel=$parallel matrix=$matrix chrome=$chrome_channel/${chrome_major:-any} firefox=$firefox_version"
@@ -136,9 +136,18 @@ jobs:
         shell: pwsh
         run: |
           $beta = $env:CHROME_CHANNEL -eq "beta"
-          $msi = if ($beta) { "beta/googlechromebetastandaloneenterprise64.msi" } else { "googlechromestandaloneenterprise64.msi" }
-          Invoke-WebRequest "https://dl.google.com/dl/chrome/install/$msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
-          Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
+          if ($env:CHROME_CHANNEL -like "https://*") {
+            # One version by its address, for a major that no channel gives now. It installs over the runner's Chrome.
+            $setup = "$env:RUNNER_TEMP\chrome-setup.exe"
+            curl.exe -fsSL -o $setup $env:CHROME_CHANNEL
+            $signature = Get-AuthenticodeSignature $setup
+            if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notlike "*O=Google LLC*") { throw "The Chrome installer has no valid Google signature" }
+            Start-Process $setup -Wait -ArgumentList "--system-level --do-not-launch-chrome"
+          } else {
+            $msi = if ($beta) { "beta/googlechromebetastandaloneenterprise64.msi" } else { "googlechromestandaloneenterprise64.msi" }
+            Invoke-WebRequest "https://dl.google.com/dl/chrome/install/$msi" -OutFile "$env:RUNNER_TEMP\chrome.msi"
+            Start-Process msiexec.exe -Wait -ArgumentList "/i `"$env:RUNNER_TEMP\chrome.msi`" /qn /norestart"
+          }
           $exe = if ($beta) { "C:\Program Files\Google\Chrome Beta\Application\chrome.exe" } else { "C:\Program Files\Google\Chrome\Application\chrome.exe" }
           $version = (Get-Item $exe).VersionInfo.ProductVersion
           "Chrome $env:CHROME_CHANNEL $version"
@@ -147,11 +156,27 @@ jobs:
       - name: Stock Chrome (macOS)
         if: runner.os == 'macOS'
         run: |
-          if [ "$CHROME_CHANNEL" = beta ]; then url=beta/googlechromebeta.dmg app="Google Chrome Beta"; else url=stable/GGRO/googlechrome.dmg app="Google Chrome"; fi
-          curl -fsSL -o "$RUNNER_TEMP/chrome.dmg" "https://dl.google.com/chrome/mac/universal/$url"
+          case "$CHROME_CHANNEL" in
+            beta) url=https://dl.google.com/chrome/mac/universal/beta/googlechromebeta.dmg;;
+            https://*) url=$CHROME_CHANNEL;;
+            *) url=https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg;;
+          esac
+          curl -fsSL --retry 4 --retry-all-errors -o "$RUNNER_TEMP/chrome.dmg" "$url"
+          if [[ $url == *.crx3 ]]; then
+            # One version by its address, for a major that no channel gives now: a zip with the disk image in it.
+            mv "$RUNNER_TEMP/chrome.dmg" "$RUNNER_TEMP/chrome.crx3"
+            python3 -I -c 'import shutil, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n, = [n for n in z.namelist() if n.endswith(".dmg")]; shutil.copyfileobj(z.open(n), open(sys.argv[2], "wb"))' "$RUNNER_TEMP/chrome.crx3" "$RUNNER_TEMP/chrome.dmg"
+          fi
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/chmnt" "$RUNNER_TEMP/chrome.dmg"
+          app=$(basename "$(ls -d "$RUNNER_TEMP"/chmnt/Google\ Chrome*.app | head -1)" .app)
+          codesign --verify "-R=anchor apple generic and certificate leaf[subject.OU] = EQHXZ8M8AV" "$RUNNER_TEMP/chmnt/$app.app"
           mkdir -p "$RUNNER_TEMP/chrome" && cp -R "$RUNNER_TEMP/chmnt/$app.app" "$RUNNER_TEMP/chrome/"
           hdiutil detach "$RUNNER_TEMP/chmnt"
+          # At its first start Chrome installs an updater, which put the next major in this version's place
+          # between the two stock runs. Files where the updater's folders go keep it out.
+          for d in "Application Support/Google/GoogleUpdater" Google/GoogleSoftwareUpdate; do
+            rm -rf "$HOME/Library/$d"; mkdir -p "$(dirname "$HOME/Library/$d")"; touch "$HOME/Library/$d"
+          done
           bin="$RUNNER_TEMP/chrome/$app.app/Contents/MacOS/$app"
           version=$(defaults read "$RUNNER_TEMP/chrome/$app.app/Contents/Info.plist" CFBundleShortVersionString)
           echo "Chrome $CHROME_CHANNEL $version"
@@ -174,6 +199,8 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/ffmnt" "$RUNNER_TEMP/ff.dmg"
           mkdir -p "$RUNNER_TEMP/firefox-$FIREFOX_VERSION" && cp -R "$RUNNER_TEMP/ffmnt/Firefox.app" "$RUNNER_TEMP/firefox-$FIREFOX_VERSION/"
           hdiutil detach "$RUNNER_TEMP/ffmnt"
+          # As on Windows: with its updater, version 159 was 162 in the second stock run.
+          rm -r "$RUNNER_TEMP/firefox-$FIREFOX_VERSION/Firefox.app/Contents/MacOS/updater.app"
           echo "FIREFOX_BIN=$RUNNER_TEMP/firefox-$FIREFOX_VERSION/Firefox.app/Contents/MacOS/firefox" >> "$GITHUB_ENV"
       # Gate A opens our profile with this screen and time zone: with both on the runner, stock shows them too.
       - name: Screen and time zone of the Gate A profile (Windows)
@@ -211,9 +238,13 @@ jobs:
           out="results/gates-${{ matrix.os }}"; mkdir -p "$out"
           # The log names our engines' tells: it goes into the encrypted artifact, only the verdict is printed.
           set +e
-          bun scripts/gates/gates.mjs "$GATES_ENGINE_BUILD" ${{ matrix.os }} --only "$GATES_ONLY" --site site "${proxy[@]}" "${switches[@]}" "${sites[@]}" --out "$out" >"$out/log.txt" 2>&1
-          code=$?
-          tail -n 1 "$out/log.txt" | sed 's#: .*summary.md#: summary.md#'
+          # On a Mac, Bun 1.2.21 sometimes crashes in spawnSync (code 133, with an Intel chip 132): then the run starts again.
+          for try in 1 2 3; do
+            bun scripts/gates/gates.mjs "$GATES_ENGINE_BUILD" ${{ startsWith(matrix.os, 'macos-2') && 'macos' || matrix.os }} --only "$GATES_ONLY" --site site "${proxy[@]}" "${switches[@]}" "${sites[@]}" --out "$out" >"$out/log.txt" 2>&1
+            code=$?; [ $code = 133 ] || [ $code = 132 ] || break
+            echo "Bun crashed, try $try"; mv "$out/log.txt" "$out/log-trap-$try.txt"; pkill -f "$out/work"; sleep 5; rm -rf "$out/work"
+          done
+          [ ! -f "$out/log.txt" ] || tail -n 1 "$out/log.txt" | sed 's#: .*summary.md#: summary.md#'
           exit $code
       - name: Seal results
         if: always() && env.GATES_LAB_KEY != ''

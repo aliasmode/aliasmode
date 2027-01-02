@@ -21,6 +21,7 @@
  */
 
 import type { Launcher } from "./launcher.ts";
+import { withOwnMachine } from "./machine.ts";
 import type { ProfileStore } from "./store.ts";
 import type { RemoteCoordinator } from "./remote.ts";
 import type { Profile, ProxySpec } from "./types.ts";
@@ -380,7 +381,7 @@ export async function handleUserApi(
         return ok({ id });
       }
       await waitForHostGpu();
-      const profile = buildNewProfile(input, (id) => !!store.getProfile(id));
+      const profile = withOwnMachine(() => buildNewProfile(input, (id) => !!store.getProfile(id)), store.listProfiles());
       // Match the browser clock to the proxy's geo, exactly as /ui/api create and
       // AdsPower's automatic_timezone do. Best-effort: never fail create on geoip.
       // Explicit timezone/language overrides win over the proxy lookup.

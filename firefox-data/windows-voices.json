@@ -1,0 +1,322 @@
+{
+ "ar-EG": {
+  "oneCore": [
+   "Microsoft Hoda - Arabic (Egypt)"
+  ]
+ },
+ "ar-SA": {
+  "oneCore": [
+   "Microsoft Naayf - Arabic (Saudi)"
+  ]
+ },
+ "bg-BG": {
+  "oneCore": [
+   "Microsoft Ivan - Bulgarian (Bulgaria)"
+  ]
+ },
+ "ca-ES": {
+  "oneCore": [
+   "Microsoft Herena - Catalan (Catalan)"
+  ]
+ },
+ "cs-CZ": {
+  "oneCore": [
+   "Microsoft Jakub - Czech (Czech Republic)"
+  ]
+ },
+ "da-DK": {
+  "oneCore": [
+   "Microsoft Helle - Danish (Denmark)"
+  ]
+ },
+ "de-AT": {
+  "oneCore": [
+   "Microsoft Michael - German (Austria)"
+  ]
+ },
+ "de-CH": {
+  "oneCore": [
+   "Microsoft Karsten - German (Switzerland)"
+  ]
+ },
+ "de-DE": {
+  "oneCore": [
+   "Microsoft Hedda - German (Germany)",
+   "Microsoft Katja - German (Germany)",
+   "Microsoft Stefan - German (Germany)"
+  ],
+  "desktop": [
+   "Microsoft Hedda Desktop - German"
+  ]
+ },
+ "el-GR": {
+  "oneCore": [
+   "Microsoft Stefanos - Greek (Greece)"
+  ]
+ },
+ "en-AU": {
+  "oneCore": [
+   "Microsoft Catherine - English (Australia)",
+   "Microsoft James - English (Australia)"
+  ]
+ },
+ "en-CA": {
+  "oneCore": [
+   "Microsoft Linda - English (Canada)",
+   "Microsoft Richard - English (Canada)"
+  ]
+ },
+ "en-GB": {
+  "oneCore": [
+   "Microsoft George - English (United Kingdom)",
+   "Microsoft Hazel - English (United Kingdom)",
+   "Microsoft Susan - English (United Kingdom)"
+  ],
+  "desktop": [
+   "Microsoft Hazel Desktop - English (Great Britain)"
+  ]
+ },
+ "en-IE": {
+  "oneCore": [
+   "Microsoft Sean - English (Ireland)"
+  ]
+ },
+ "en-IN": {
+  "oneCore": [
+   "Microsoft Heera - English (India)",
+   "Microsoft Ravi - English (India)"
+  ]
+ },
+ "en-US": {
+  "oneCore": [
+   "Microsoft David - English (United States)",
+   "Microsoft Mark - English (United States)",
+   "Microsoft Zira - English (United States)"
+  ],
+  "desktop": [
+   "Microsoft David Desktop - English (United States)",
+   "Microsoft Zira Desktop - English (United States)"
+  ]
+ },
+ "es-ES": {
+  "oneCore": [
+   "Microsoft Helena - Spanish (Spain)",
+   "Microsoft Laura - Spanish (Spain)",
+   "Microsoft Pablo - Spanish (Spain)"
+  ],
+  "desktop": [
+   "Microsoft Helena Desktop - Spanish (Spain)"
+  ]
+ },
+ "es-MX": {
+  "oneCore": [
+   "Microsoft Raul - Spanish (Mexico)",
+   "Microsoft Sabina - Spanish (Mexico)"
+  ],
+  "desktop": [
+   "Microsoft Sabina Desktop - Spanish (Mexico)"
+  ]
+ },
+ "fi-FI": {
+  "oneCore": [
+   "Microsoft Heidi - Finnish (Finland)"
+  ]
+ },
+ "fr-CA": {
+  "oneCore": [
+   "Microsoft Caroline - French (Canada)",
+   "Microsoft Claude - French (Canada)",
+   "Microsoft Nathalie - French (Canada)"
+  ]
+ },
+ "fr-CH": {
+  "oneCore": [
+   "Microsoft Guillaume - French (Switzerland)"
+  ]
+ },
+ "fr-FR": {
+  "oneCore": [
+   "Microsoft Hortense - French (France)",
+   "Microsoft Julie - French (France)",
+   "Microsoft Paul - French (France)"
+  ],
+  "desktop": [
+   "Microsoft Hortense Desktop - French"
+  ]
+ },
+ "he-IL": {
+  "oneCore": [
+   "Microsoft Asaf - Hebrew (Israel)"
+  ]
+ },
+ "hi-IN": {
+  "oneCore": [
+   "Microsoft Hemant - Hindi (India)",
+   "Microsoft Kalpana - Hindi (India)"
+  ]
+ },
+ "hr-HR": {
+  "oneCore": [
+   "Microsoft Matej - Croatian (Croatia)"
+  ]
+ },
+ "hu-HU": {
+  "oneCore": [
+   "Microsoft Szabolcs - Hungarian (Hungary)"
+  ]
+ },
+ "id-ID": {
+  "oneCore": [
+   "Microsoft Andika - Indonesian (Indonesia)"
+  ]
+ },
+ "it-IT": {
+  "oneCore": [
+   "Microsoft Cosimo - Italian (Italy)",
+   "Microsoft Elsa - Italian (Italy)"
+  ],
+  "desktop": [
+   "Microsoft Elsa Desktop - Italian (Italy)"
+  ]
+ },
+ "ja-JP": {
+  "oneCore": [
+   "Microsoft Ayumi - Japanese (Japan)",
+   "Microsoft Haruka - Japanese (Japan)",
+   "Microsoft Ichiro - Japanese (Japan)",
+   "Microsoft Sayaka - Japanese (Japan)"
+  ],
+  "desktop": [
+   "Microsoft Haruka Desktop - Japanese"
+  ]
+ },
+ "ko-KR": {
+  "oneCore": [
+   "Microsoft Heami - Korean (Korean)"
+  ],
+  "desktop": [
+   "Microsoft Heami Desktop - Korean"
+  ]
+ },
+ "ms-MY": {
+  "oneCore": [
+   "Microsoft Rizwan - Malay (Malaysia)"
+  ]
+ },
+ "nb-NO": {
+  "oneCore": [
+   "Microsoft Jon - Norwegian (Bokmål)"
+  ]
+ },
+ "nl-BE": {
+  "oneCore": [
+   "Microsoft Bart - Dutch (Belgium)"
+  ]
+ },
+ "nl-NL": {
+  "oneCore": [
+   "Microsoft Frank - Dutch (Netherlands)"
+  ]
+ },
+ "pl-PL": {
+  "oneCore": [
+   "Microsoft Adam - Polish (Poland)",
+   "Microsoft Paulina - Polish (Poland)"
+  ],
+  "desktop": [
+   "Microsoft Paulina Desktop - Polish"
+  ]
+ },
+ "pt-BR": {
+  "oneCore": [
+   "Microsoft Daniel - Portuguese (Brazil)",
+   "Microsoft Maria - Portuguese (Brazil)"
+  ],
+  "desktop": [
+   "Microsoft Maria Desktop - Portuguese(Brazil)"
+  ]
+ },
+ "pt-PT": {
+  "oneCore": [
+   "Microsoft Helia - Portuguese (Portugal)"
+  ]
+ },
+ "ro-RO": {
+  "oneCore": [
+   "Microsoft Andrei - Romanian (Romania)"
+  ]
+ },
+ "ru-RU": {
+  "oneCore": [
+   "Microsoft Irina - Russian (Russia)",
+   "Microsoft Pavel - Russian (Russia)"
+  ],
+  "desktop": [
+   "Microsoft Irina Desktop - Russian"
+  ]
+ },
+ "sk-SK": {
+  "oneCore": [
+   "Microsoft Filip - Slovak (Slovakia)"
+  ]
+ },
+ "sl-SI": {
+  "oneCore": [
+   "Microsoft Lado - Slovenian (Slovenia)"
+  ]
+ },
+ "sv-SE": {
+  "oneCore": [
+   "Microsoft Bengt - Swedish"
+  ]
+ },
+ "ta-IN": {
+  "oneCore": [
+   "Microsoft Valluvar - Tamil (India)"
+  ]
+ },
+ "th-TH": {
+  "oneCore": [
+   "Microsoft Pattara - Thai (Thailand)"
+  ]
+ },
+ "tr-TR": {
+  "oneCore": [
+   "Microsoft Tolga - Turkish (Turkey)"
+  ]
+ },
+ "vi-VN": {
+  "oneCore": [
+   "Microsoft An - Vietnamese (Vietnam)"
+  ]
+ },
+ "zh-CN": {
+  "oneCore": [
+   "Microsoft Huihui - Chinese (Simplified, PRC)",
+   "Microsoft Kangkang - Chinese (Simplified, PRC)",
+   "Microsoft Yaoyao - Chinese (Simplified, PRC)"
+  ],
+  "desktop": [
+   "Microsoft Huihui Desktop - Chinese (Simplified)"
+  ]
+ },
+ "zh-HK": {
+  "oneCore": [
+   "Microsoft Danny - Chinese (Traditional, Hong Kong S.A.R.)",
+   "Microsoft Tracy - Chinese (Traditional, Hong Kong S.A.R.)"
+  ],
+  "desktop": [
+   "Microsoft Tracy Desktop - Chinese(Traditional, HongKong SAR)"
+  ]
+ },
+ "zh-TW": {
+  "oneCore": [
+   "Microsoft Hanhan - Chinese (Traditional, Taiwan)",
+   "Microsoft Yating - Chinese (Traditional, Taiwan)",
+   "Microsoft Zhiwei - Chinese (Traditional, Taiwan)"
+  ],
+  "desktop": [
+   "Microsoft Hanhan Desktop - Chinese (Taiwan)"
+  ]
+ }
+}

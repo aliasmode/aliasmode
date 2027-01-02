@@ -268,6 +268,23 @@ test("runs only selected profiles sequentially and closes only job-opened browse
   expect(h.supervisor.status()?.profiles.map((p) => p.status)).toEqual(["succeeded", "succeeded"]);
 });
 
+test("a run opens each profile at its start time, and stopping ends the wait", async () => {
+  const called: Array<[string, number]> = [];
+  const h = harness(async ({ input: data }) => { called.push([data.profile.id, Date.now()]); });
+  const script = await h.library.save(input);
+  const now = Date.now();
+  h.supervisor.start({ scriptId: script.id, profileIds: ["a", "b", "c"], inputs: {}, useCredentials: false, startAt: { a: now + 250, b: now + 100, c: now + 60_000 } });
+  while (called.length < 2) await Bun.sleep(5);
+  expect(called.map(([id]) => id)).toEqual(["b", "a"]);
+  // A timer can ring within the last millisecond before its time.
+  expect(called[0]![1]).toBeGreaterThanOrEqual(now + 99);
+  expect(called[1]![1]).toBeGreaterThanOrEqual(now + 249);
+  expect(h.events).not.toContain("open:c");
+  await h.supervisor.stop();
+  expect(h.events).not.toContain("open:c");
+  expect(h.supervisor.status()?.profiles.map((p) => p.status)).toEqual(["succeeded", "succeeded", "cancelled"]);
+});
+
 async function until(check: () => boolean) {
   const deadline = Date.now() + 1000;
   while (!check() && Date.now() < deadline) await Bun.sleep(1);
@@ -946,11 +963,16 @@ test("agent control supports concurrent runs and reports missing script support"
   const script = await h.library.save(input);
   const session = new AgentControlSession({ scripts: { library: h.library, runner: h.supervisor } } as any);
   const run = (profileIds: string[]) => session.enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.run", params: { scriptId: script.id, profileIds } }));
-  expect((await run(["a"])).ok).toBe(true);
+  const first = await run(["a"]);
+  expect(first.ok).toBe(true);
   expect((await run(["b"])).ok).toBe(true);
   await until(() => gates.has("a") && gates.has("b"));
   expect(h.supervisor.activeRuns()).toHaveLength(2);
+  const { id } = (first.result as any).run;
+  const stopped = session.enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.stop", params: { runId: id } }));
   gates.get("a")!();
+  expect(await stopped).toMatchObject({ ok: true, result: { run: { id, status: "finished" } } });
+  expect(h.supervisor.activeRuns().map((item) => item.profiles[0]!.id)).toEqual(["b"]);
   gates.get("b")!();
   await h.supervisor.settled();
   const bare = await new AgentControlSession({} as any).enqueue(JSON.stringify({ protocol: "aliasmode-agent-v1", id: 1, method: "scripts.list" }));

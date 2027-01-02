@@ -95,6 +95,13 @@ describe("Playwright CDP compatibility patch", () => {
       .toBe("patches/playwright-core@1.58.2.patch");
   });
 
+  test("the page tools run nothing in the page's own world", async () => {
+    const installed = (file: string) => Bun.file(new URL(`./node_modules/${file}`, import.meta.url)).text();
+    expect(await installed("playwright-core/lib/server/dom.js")).toContain('if (this._context.world === "main")\n      return;');
+    expect(await installed("playwright/lib/mcp/browser/tab.js")).not.toContain("page.evaluate(() => new Promise(");
+    expect(await installed("playwright/lib/mcp/browser/tools/evaluate.js")).toContain('world: "utility"');
+  });
+
   test("installs the external ws and hardened transport patch", async () => {
     const patch = await Bun.file(
       new URL("./patches/playwright-core@1.58.2.patch", import.meta.url),
@@ -267,6 +274,50 @@ describe("Playwright CDP compatibility patch", () => {
     }
   });
 
+  test("a service worker of the site does not answer a Firefox storage helper", async () => {
+    const { FFPage } = require(firefoxPagePath);
+    const { FFNetworkManager } = require(firefoxNetworkPath);
+    for (const isStorageStatePage of [true, false]) {
+      const sent: Array<{ method: string; params: unknown }> = [];
+      const _networkManager = Object.create(FFNetworkManager.prototype);
+      _networkManager._session = { async send(method: string, params: unknown) { sent.push({ method, params }); } };
+      await FFPage.prototype.updateRequestInterception.call({
+        _page: { isStorageStatePage, needsRequestInterception: () => true }, _networkManager,
+      });
+      expect(sent[0]).toEqual({
+        method: "Network.setRequestInterception", params: { enabled: true, bypassServiceWorker: isStorageStatePage },
+      });
+    }
+  });
+
+  test("a Firefox cookie keeps the site that embeds it", async () => {
+    const { FFBrowserContext } = require(fileURLToPath(new URL(
+      "./node_modules/playwright-core/lib/server/firefox/ffBrowser.js", import.meta.url,
+    )));
+    const own = { name: "id", value: "own", domain: "site.example", path: "/", expires: -1, httpOnly: false, secure: true, sameSite: "None" };
+    const embedded = { ...own, value: "embedded", partitionKey: { topLevelSite: "https://around.example", hasCrossSiteAncestor: true } };
+    let written: any[] = [];
+    const context = Object.create(FFBrowserContext.prototype);
+    Object.assign(context, {
+      _browser: {
+        session: {
+          async send(method: string, params: any) {
+            if (method === "Browser.getCookies") return { cookies: [own, embedded] };
+            if (method === "Browser.setCookies") written = params.cookies;
+          },
+        },
+      },
+    });
+    const cookies = await context.doGetCookies([]);
+    expect(cookies).toEqual([own, { ...embedded, partitionKey: "https://around.example", _crHasCrossSiteAncestor: true }]);
+    await context.addCookies(cookies);
+    // An engine that does not know partitions refuses the field, so only an embedded cookie has it.
+    expect(written.map(({ value, partitionKey }) => ({ value, partitionKey }))).toEqual([
+      { value: "own", partitionKey: undefined }, { value: "embedded", partitionKey: embedded.partitionKey },
+    ]);
+    expect(written[0]).not.toHaveProperty("partitionKey");
+  });
+
   test("unfiltered cookie clearing skips the unnecessary cookie read", async () => {
     const { BrowserContext } = require(browserContextPath);
     const events: string[] = [];
@@ -345,6 +396,7 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
   const window = { width: 1248, height: 972, windowState: "normal" };
   let emulated: { width: number; height: number } | null = null;
   const sent: Array<[string, any]> = [];
+  const commands: string[] = [];
   const server = Bun.serve({
     port: 0,
     fetch: (request, srv) => srv.upgrade(request) ? undefined : new Response("no", { status: 400 }),
@@ -356,6 +408,7 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
           id: contextId, uniqueId: String(contextId), origin: "", name, auxData: { frameId: "tab", isDefault: !name, type: name ? "isolated" : "default" },
         } });
         if (/^Browser\.setWindowBounds$|DeviceMetricsOverride$/.test(method)) sent.push([method, params?.bounds ?? params ?? {}]);
+        if (method === "Input.dispatchKeyEvent") commands.push(...params.commands ?? []);
         if (method === "Emulation.setDeviceMetricsOverride") emulated = params;
         if (method === "Emulation.clearDeviceMetricsOverride") emulated = null;
         if (method === "Browser.setWindowBounds") {
@@ -363,7 +416,7 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
           window.width = Math.max(window.width, 508);
         }
         const answers: Record<string, () => object> = {
-          "Browser.getVersion": () => ({ product: "Chrome/159.0.0.0", userAgent: "Chrome/159.0.0.0" }),
+          "Browser.getVersion": () => ({ product: "Chrome/159.0.0.0", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/159.0.0.0" }),
           "Page.getFrameTree": () => ({ frameTree: { frame: { id: "tab", loaderId: "load", url: "https://example.com/", securityOrigin: "https://example.com", mimeType: "text/html" } } }),
           "Browser.getWindowForTarget": () => ({ windowId: 1, bounds: { left: 0, top: 0, ...window } }),
           "Runtime.evaluate": () => ({ result: { type: "object", objectId: "utility script" } }),
@@ -406,6 +459,10 @@ test("a resize by a script moves the window's edges, and the page keeps its scre
     window.windowState = "minimized";
     await page.setViewportSize({ width: 1000, height: 650 });
     expect(sent.map(([method]) => method)).toEqual(["Emulation.setDeviceMetricsOverride"]);
+
+    // The browser of a Mac profile edits text by the shortcuts of this computer.
+    await page.keyboard.press("ControlOrMeta+a");
+    expect(commands).toEqual(process.platform === "darwin" ? ["selectAll"] : []);
     await browser.close();
   } finally {
     server.stop(true);

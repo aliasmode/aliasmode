@@ -31,6 +31,7 @@
   },
   "patchedDependencies": {
     "playwright-core@1.58.2": "patches/playwright-core@1.58.2.patch",
+    "playwright@1.58.0-alpha-2026-01-16": "patches/playwright@1.58.0-alpha-2026-01-16.patch",
     "fingerprint-generator@2.1.88": "patches/fingerprint-generator@2.1.88.patch",
     "header-generator@2.1.88": "patches/header-generator@2.1.88.patch",
   },

@@ -4,8 +4,11 @@
  * rule (origin/main 3a5a843). Only a Firefox runtime pin may change it (its version numbers), a
  * launch switch that is no stored value (--aliasmode-closed-loopback-ports,
  * CertificateTransparencyAskBeforeEnabling, the built-in AI features), how a Chromium build keeps text as wide as stock
- * (--fingerprint-noise=2,fonts=0; --text-gamma and --text-contrast), and the size and place of the
- * window: every profile opened the same window until each got its own (launchWindow).
+ * and WebGL as the card draws it (--fingerprint-noise=2,fonts=0,webgl=0; --text-gamma and --text-contrast), the
+ * profile's own scroll bars on a Mac
+ * (OverlayScrollbar), the clock error of the profile (--fingerprint-clock-offset, clock:offset), no wish for less motion (--force-prefers-no-reduced-motion), and the size and place of the
+ * window: every profile opened the same window until each got its own (launchWindow), and the real window of a
+ * Firefox profile of another system leaves out or adds the border that Windows gives a window.
  */
 import { expect, test } from "bun:test";
 import { firefoxLaunchConfig } from "./firefox-config.ts";
@@ -57,7 +60,9 @@ test("old profiles launch with byte-identical arguments", () => {
       const profile = store.getProfile(id)!;
       // macOS profiles do not open on Windows; every other pair can.
       if (hostPlatform === "win32" && profile.platformOs === "macos" && profile.chromiumRuntime) continue;
-      result[`${hostPlatform}-${hostArch} ${id}`] = launcher.buildArgs(profile, 9333, "/data/profile", [], undefined, false, false, "203.0.113.9");
+      // The folder of shared downloads belongs to this computer, not to the profile.
+      result[`${hostPlatform}-${hostArch} ${id}`] = launcher.buildArgs(profile, 9333, "/data/profile", [], undefined, false, false, "203.0.113.9")
+        .filter((arg) => !arg.startsWith("--aliasmode-shared-downloads="));
     }
     store.close();
   }

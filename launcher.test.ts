@@ -1,4 +1,5 @@
-import { test, expect } from "bun:test";
+import { test, expect, setSystemTime } from "bun:test";
+import { HEADLESS_DRAWING_ENV, headlessDrawingArgs } from "./software-host.ts";
 import { chromiumTextBucketArgs, chromiumTextCurveArgs, textBucket, textBucketFontconfig } from "./real-variation.ts";
 import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync, rmSync, statSync, truncateSync, utimesSync } from "node:fs";
 import { join, isAbsolute, resolve } from "node:path";
@@ -9,6 +10,7 @@ import { ProfileStore } from "./store.ts";
 import { AutofillBridge } from "./autofill-bridge.ts";
 import { CloudBrowserCoordinator } from "./cloud-browser.ts";
 import { PendingSyncQueue } from "./pending-sync.ts";
+import { noteServerDate } from "./clock.ts";
 import { profileGeolocation, type ExitLocation } from "./geoip.ts";
 import { autofillExtensionDir } from "./autofill-extension.ts";
 import {
@@ -1307,6 +1309,26 @@ test("a restart retires a proxied survivor launched with the old WebRTC persona 
   store.close();
 });
 
+test("an HTTP proxy without a login uses the relay; a browser opened before that rule keeps its direct proxy", async () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  store.upsertProfile({ ...profile, proxy: { type: "http", host: "proxy.example", port: "8080", user: "", pass: "" } });
+  const f = fleet();
+  const spawnedArgs: string[][] = [];
+  const launcherA = newLauncher(store, f, spawnedArgs);
+  await launcherA.start("k1d0cd11");
+  expect(spawnedArgs[0]!.some((arg) => /^--proxy-server=http:\/\/127\.0\.0\.1:/.test(arg))).toBe(true);
+  (launcherA as any).closeRelay("k1d0cd11");
+  store.recordLaunch({ ...store.getLaunch("k1d0cd11")!, relayPort: undefined });
+
+  const launcherB = newLauncher(store, f, []);
+  await launcherB.start("k1d0cd11");
+  expect((launcherB as any).relays.has("k1d0cd11")).toBe(false);
+  expect(store.getLaunch("k1d0cd11")?.relayPort).toBeUndefined();
+  await launcherB.stop("k1d0cd11");
+  store.close();
+});
+
 test("after a restart, a surviving SOCKS5 browser rebinds its relay before reuse", async () => {
   const store = seeded();
   const profile = store.getProfile("k1d0cd11")!;
@@ -2107,6 +2129,29 @@ test("start imports unexpired cookies for any site without a platform selection"
   }
 });
 
+test("a computer whose clock is five days ahead still imports a cookie that lives two more days", async () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  const right = Date.now() - 5 * 86_400_000;
+  store.upsertProfile({ ...profile, platform: "", cookies: [
+    { name: "SID", value: "session", domain: ".example.com", path: "/", expires: right / 1000 + 2 * 86_400 },
+    { name: "expired", value: "old", domain: ".example.net", path: "/", expires: right / 1000 - 3600 },
+  ] });
+  const injected: string[][] = [];
+  const launcher = newLauncher(store, fleet(), [], undefined, undefined, {
+    ensureCookies: async (_ws, cookies) => { injected.push(cookies.map(({ name }) => name)); return { injected: true }; },
+  });
+  noteServerDate(new Date(right).toUTCString(), Date.now(), Date.now());
+  try {
+    await launcher.start(profile.id);
+    expect(injected).toEqual([["SID"]]);
+  } finally {
+    noteServerDate(new Date().toUTCString(), Date.now(), Date.now());
+    await launcher.stop(profile.id);
+    store.close();
+  }
+});
+
 test("start skips expired imports without marking the profile seeded", async () => {
   const store = seeded();
   const profile = store.getProfile("k1d0cd11")!;
@@ -2213,19 +2258,46 @@ test("buildArgs accepts the fixed Automation runtime flag bundle", () => {
   store.close();
 });
 
+const chromiumDisabledFeatures = "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,FilterInstalledAppsWinMatching,OpenXR,AutofillServerCommunication";
+const windowsDisabledFeatures = `${chromiumDisabledFeatures},AutofillAiWalletPrivatePasses,AutofillAmbientAutofill`;
+
+test("buildArgs disables Autofill checks that trigger event 4625 by Windows host, not profile OS", () => {
+  const store = seeded();
+  const f = fleet();
+  const expected = {
+    win32: windowsDisabledFeatures, linux: chromiumDisabledFeatures, darwin: `${chromiumDisabledFeatures},OverlayScrollbar`,
+  };
+  for (const hostPlatform of ["win32", "linux", "darwin"] as const) {
+    const launcher = new Launcher({ store, hostPlatform, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn });
+    const platformOs = hostPlatform === "win32" ? "linux" : "windows";
+    const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false);
+    const args = launcher.buildArgs(profile, 9333, "/data", []);
+    expect(args.filter((arg) => arg.startsWith("--disable-features=")))
+      .toEqual([expected[hostPlatform]]);
+  }
+  store.close();
+});
+
 test("buildArgs keeps Chromium 155 Google logins off the TPM binding and merges a forwarded --disable-features", () => {
   const store = seeded();
   const f = fleet();
-  const launcher = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn });
+  const launcher = new Launcher({ hostPlatform: "win32", store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn });
   const cloak = store.getProfile("k1d0cd11")!;
   const chromium155 = { ...cloak, chromiumRuntime: "aliasmode" as const };
   const features = (args: string[]) => args.filter((arg) => arg.startsWith("--disable-features="));
 
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", [])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend"]);
+    .toEqual([windowsDisabledFeatures]);
   expect(features(launcher.buildArgs(chromium155, 9333, "/data", ["--disable-features=BackForwardCache"])))
-    .toEqual(["--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,BackForwardCache"]);
+    .toEqual([`${windowsDisabledFeatures},BackForwardCache`]);
   expect(features(launcher.buildArgs(cloak, 9333, "/data", []))).toEqual([]);
+  // A Mac's scroll bars take no room in a page, so a Windows or Linux profile there gets those of Windows and Linux.
+  const mac = new Launcher({ store, binaryPath: "/fake", spawn: f.spawn, fetch: f.fetchFn, hostPlatform: "darwin" });
+  for (const [platformOs, overlay] of [["windows", false], ["linux", false], ["macos", true]] as const) {
+    expect(features(mac.buildArgs({ ...chromium155, platformOs }, 9333, "/data", []))[0]!.endsWith(",OverlayScrollbar")).toBe(!overlay);
+  }
+  // A Windows server has its animations off; its profiles do not tell pages.
+  expect(launcher.buildArgs(chromium155, 9333, "/data", [])).toContain("--force-prefers-no-reduced-motion");
   // Chrome itself refuses a certificate that is in no public log.
   const logged = "--enable-features=CertificateTransparencyAskBeforeEnabling,OnDeviceAiDefaultEnabled,"
     + "OnDeviceModelPerformanceParams:compatible_on_device_performance_classes/none";
@@ -2975,6 +3047,15 @@ test("buildArgs omits --headless when headful, and adds it only when headless", 
   const argsHeadful = headful.buildArgs(profile, 9333, "/data", []);
   expect(argsHeadful.some((a) => a.startsWith("--headless"))).toBe(false); // raw chromium: any --headless = headless ON
   expect(headful.buildArgs(profile, 9333, "/data", [], undefined, true)).toContain("--headless=new");
+  const own = { ...profile, chromiumRuntime: "aliasmode" as const, screenWidth: 1920, screenHeight: 1200 };
+  expect(headful.buildArgs(own, 9333, "/data", [], undefined, true)).toContain("--screen-info={1920x1200}");
+  expect(headful.buildArgs(own, 9333, "/data", []).some((a) => a.startsWith("--screen-info"))).toBe(false);
+  // Headless Chromium on Linux would draw in software, so the profile would show another card than in its window.
+  const drawing = (hostPlatform: NodeJS.Platform, headless: boolean) => new Launcher({ store, binaryPath: "/fake", hostPlatform, spawn: f.spawn, fetch: f.fetchFn })
+    .buildArgs(own, 9333, "/data", [], undefined, headless).filter((a) => a.startsWith("--use-angle="));
+  expect(drawing("linux", true)).toEqual(headlessDrawingArgs("linux"));
+  expect(drawing("linux", false)).toEqual([]);
+  expect(drawing("win32", true)).toEqual([]);
 
   const headless = new Launcher({ store, binaryPath: "/fake", headless: true, spawn: f.spawn, fetch: f.fetchFn, ensureCookies: async () => ({ injected: true }) });
   const argsHeadless = headless.buildArgs(profile, 9333, "/data", []);
@@ -3377,12 +3458,37 @@ test("a browser the user closes during its open ends that open", async () => {
   const starting = launcher.start("k1d0cd11", ["https://example.com/"]);
   starting.catch(() => {});
   await loading;
-  const launch = store.getLaunch("k1d0cd11")!;
-  store.recordLaunch({ ...launch, startedAt: launch.startedAt - 10_000 });
-  f.crash(launch.debugPort);
+  f.crash(store.getLaunch("k1d0cd11")!.debugPort);
+  // A process list can be older than a new browser, so the first seconds prove nothing.
   await launcher.reconcileOrphans();
+  expect(store.getLaunch("k1d0cd11")).not.toBeNull();
+  setSystemTime(Date.now() + 10_000);
+  try { await launcher.reconcileOrphans(); } finally { setSystemTime(); }
   await expect(starting).rejects.toBeInstanceOf(LaunchCancelled);
   expect(store.getLaunch("k1d0cd11")).toBeNull();
+  store.close();
+});
+
+test("the clean-up of a browser closed by hand does not cancel the open that follows it", async () => {
+  const store = seeded();
+  makeDirect(store);
+  const f = fleet();
+  const args: string[][] = [];
+  let cleanUp: Promise<{ cleared: number }> | undefined;
+  let probes = 0;
+  const launcher = newLauncher(store, f, args, [], undefined, {
+    // The clean-up finishes while the new open still looks at the old launch.
+    fetch: async (url) => { if (cleanUp && ++probes === 1) await cleanUp; return f.fetchFn(url); },
+  });
+  await launcher.start("k1d0cd11");
+  const first = store.getLaunch("k1d0cd11")!;
+  store.recordLaunch({ ...first, startedAt: first.startedAt - 60_000 });
+  f.crash(first.debugPort);
+  cleanUp = launcher.reconcileOrphans();
+  const again = await launcher.start("k1d0cd11");
+  expect(await cleanUp).toEqual({ cleared: 1 });
+  expect(args).toHaveLength(2);
+  expect(store.getLaunch("k1d0cd11")!.ws).toBe(again.ws);
   store.close();
 });
 
@@ -4458,10 +4564,10 @@ test("clearCache removes cache dirs, preserves the session, and skips a live bro
   await launcher.stop("k1d0cd11");
   // The post-stop cache delete runs on after stop() returns.
   await (launcher as any).cacheClears.get("k1d0cd11");
-  // Site caches under the cap stay for the next open; Service Worker data goes.
+  // Service workers and site caches under the cap stay for the next open.
   expect(existsSync(cacheDir)).toBe(true);
-  expect(existsSync(scriptCache)).toBe(false);
-  expect(existsSync(cacheStorage)).toBe(false);
+  expect(existsSync(scriptCache)).toBe(true);
+  expect(existsSync(cacheStorage)).toBe(true);
   expect(existsSync(cookies)).toBe(true);
   expect(existsSync(localStorage)).toBe(true);
   rmSync(dataRoot, { recursive: true, force: true });
@@ -4492,6 +4598,77 @@ test("after a stop, site caches stay up to 35 MB, the compiled-script cache goin
   expect(await cycle(10, 20)).toEqual([true, true]);
   expect(await cycle(20, 20)).toEqual([false, true]);
   expect(await cycle(0, 40)).toEqual([true, false]);
+
+  // Over the limit, the Cache Storage of single sites goes first, the largest first.
+  const sites = "Default/Service Worker/CacheStorage";
+  sized(`${sites}/small`, 2);
+  sized(`${sites}/large`, 30);
+  sized("Default/Service Worker/ScriptCache", 1);
+  expect(await cycle(5, 10)).toEqual([true, true]);
+  expect(["small", "large"].map((name) => existsSync(join(base, ...sites.split("/"), name)))).toEqual([true, false]);
+  expect(existsSync(join(base, "Default", "Service Worker", "ScriptCache"))).toBe(true);
+  // The page cache alone is over the limit: it goes, and a small site keeps its caches.
+  expect(await cycle(0, 40)).toEqual([true, false]);
+  expect(existsSync(join(base, ...sites.split("/"), "small"))).toBe(true);
+  store.close();
+});
+
+test("on a Mac, a profile's compiled shaders have a folder of their own, which goes with its cache, its identity and the profile", async () => {
+  const store = seeded();
+  const f = fleet();
+  const root = mkdtempSync(join(tmpdir(), "cloak-mac-shaders-"));
+  const launcher = (hostPlatform: NodeJS.Platform) => new Launcher({
+    store, binaryPath: "/fake", dataRoot: join(root, "profiles"), spawn: f.spawn, fetch: f.fetchFn, findProfileDirHolderPids: async () => [],
+    hostPlatform, macUserDir: () => `${root}/0/`,
+  });
+  const mac = launcher("darwin");
+  const profile = { ...store.getProfile("k1d0cd11")!, chromiumRuntime: "aliasmode" as const };
+  const given = (host: Launcher) => host.buildArgs(profile, 9333, "/data", []).filter((arg) => arg.startsWith("--aliasmode-shader-cache"));
+  expect([given(mac), given(launcher("linux")), given(launcher("win32"))]).toEqual([["--aliasmode-shader-cache=aliasmode-k1d0cd11"], [], []]);
+
+  const folders = (id: string) => ["0", "C", "T"].map((folder) => join(root, folder, `aliasmode-${id}`));
+  const removals = [() => mac.clearCache("k1d0cd11"), () => mac.resetUserData("k1d0cd11"), () => mac.removeUserDataDir("k1d0cd11")];
+  for (const remove of removals) {
+    for (const folder of [...folders("k1d0cd11"), ...folders("another")]) mkdirSync(join(folder, "com.apple.metal"), { recursive: true });
+    await remove();
+    expect([folders("k1d0cd11"), folders("another")].map((all) => all.filter(existsSync).length)).toEqual([0, 3]);
+  }
+  rmSync(root, { recursive: true, force: true });
+  store.close();
+});
+
+test("profiles of AliasMode Chromium share what the browser downloads for itself", () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  for (const hostPlatform of ["win32", "darwin", "linux"] as const) {
+    const launcher = new Launcher({ store, binaryPath: "/fake", dataRoot: "/fake/profiles", hostPlatform, findProfileDirHolderPids: async () => [] });
+    const given = (chromiumRuntime?: "aliasmode") => launcher.buildArgs({ ...profile, chromiumRuntime }, 9333, "/data", [])
+      .filter((arg) => arg.startsWith("--aliasmode-shared-downloads="));
+    expect([given("aliasmode"), given()]).toEqual([[`--aliasmode-shared-downloads=${resolve("/fake/runtimes/component-downloads")}`], []]);
+  }
+  store.close();
+});
+
+test("a CloakBrowser profile answers no sign-in by NTLM or Negotiate", async () => {
+  const store = seeded();
+  const dataRoot = mkdtempSync(join(tmpdir(), "cloak-sign-in-"));
+  const launcher = new Launcher({ store, binaryPath: "/fake", dataRoot, findProfileDirHolderPids: async () => [] });
+  const file = join(dataRoot, "k1d0cd11", "Local State");
+  const open = async (chromiumRuntime?: "aliasmode") => {
+    await launcher["persistSignInSchemes"]({ ...store.getProfile("k1d0cd11")!, chromiumRuntime });
+    return JSON.parse(readFileSync(file, "utf8"));
+  };
+  expect(await open()).toEqual({ auth: { schemes: "basic,digest" } });
+  // The file also holds the key of the cookies.
+  const kept = { os_crypt: { encrypted_key: "RFBBUEk=" }, auth: { delegate: "x" } };
+  writeFileSync(file, JSON.stringify(kept));
+  expect(await open()).toEqual({ ...kept, auth: { ...kept.auth, schemes: "basic,digest" } });
+  // AliasMode Chromium answers by itself, with a name of the profile.
+  expect(await open("aliasmode")).toEqual(kept);
+  writeFileSync(file, "{");
+  await launcher["persistSignInSchemes"](store.getProfile("k1d0cd11")!);
+  expect(readFileSync(file, "utf8")).toBe("{");
+  rmSync(dataRoot, { recursive: true, force: true });
   store.close();
 });
 
@@ -4744,9 +4921,11 @@ test("start() maps an unknown preparation failure to a fixed safe category", asy
 
   expect(failure).toEqual(new BrowserLaunchError("profile_directory"));
   const publicOutput = `${failure}\n${logs.join("\n")}`;
-  for (const secret of [rawFailure, dataRoot, "k1d0cd11"]) {
+  for (const secret of [rawFailure, dataRoot]) {
     expect(publicOutput).not.toContain(secret);
   }
+  expect(String(failure)).not.toContain("k1d0cd11");
+  expect(logs).toContain("start k1d0cd11 rejected: profile_directory");
 
   rmSync(dataRoot, { recursive: true, force: true });
   store.close();
@@ -4995,10 +5174,10 @@ test("a window fits a display smaller than the profile's screen, in the pixels o
     launchWindow({ fingerprintSeed: 7, screenWidth, screenHeight }, os, display);
   expect(place(2560, 1440, "windows", { width: 1366, height: 728 })).toEqual({ left: 0, top: 0, width: 1366, height: 728 });
   // On a Mac it stays below the menu bar and above the Dock, on Linux below GNOME's top bar.
-  expect(place(2560, 1440, "macos", { width: 1440, height: 801 })).toEqual({ left: 0, top: 33, width: 1440, height: 768 });
+  expect(place(2560, 1440, "macos", { width: 1440, height: 801 })).toEqual({ left: 0, top: 44, width: 1440, height: 757 });
   expect(place(2560, 1440, "linux", { width: 1366, height: 736 })).toEqual({ left: 0, top: 32, width: 1366, height: 704 });
   // And off a dock on the left, where the display has the room.
-  for (const [os, left, top] of [["macos", 79, 33], ["linux", 72, 32]] as const) for (let seed = 1; seed <= 200; seed++) {
+  for (const [os, left, top] of [["macos", 79, 44], ["linux", 72, 32]] as const) for (let seed = 1; seed <= 200; seed++) {
     const window = launchWindow({ fingerprintSeed: seed, screenWidth: 1920, screenHeight: 1080 }, os);
     expect(window.left).toBeGreaterThanOrEqual(left);
     expect(window.top).toBeGreaterThanOrEqual(top);
@@ -5079,6 +5258,29 @@ test("a spawner that proves the browser never started fails immediately with a s
     new BrowserLaunchError("process_spawn"),
   );
   expect(spawnedArgs.length).toBe(1);
+  store.close();
+});
+
+test("a browser that ends during its start fails the open with a reason, not after the whole wait", async () => {
+  const store = seeded();
+  const f = fleet();
+  const launcher = new Launcher({
+    store,
+    binaryPath: "/fake/cloak",
+    dataRoot: testDataRoot(store),
+    portProbe: () => true,
+    spawn: () => ({ pid: 4242, kill: () => {}, ended: Promise.resolve(3) }),
+    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    ensureCookies: async () => ({ injected: true }),
+    navigate: async () => {},
+    isPidAlive: f.isPidAlive,
+    findOwnedBrowserPids: async () => [],
+    findProfileDirHolderPids: async () => [],
+    cdpReadyTimeoutMs: 60_000,
+  });
+  const error = await launcher.start("k1d0cd11").catch((failure) => failure);
+  expect(error).toEqual(new BrowserLaunchError("process_spawn", "browser_ended"));
+  expect(error.guidance).toContain("security software");
   store.close();
 });
 
@@ -5499,8 +5701,8 @@ test("Chromium 155 keeps WebGL without a graphics card, sharp pages on scaled Wi
   expect(await launchArgs("darwin", "aliasmode")).not.toContain("--force-device-scale-factor=1");
   expect(await launchArgs("win32", "cloakbrowser")).not.toContain("--force-device-scale-factor=1");
   // Each Chromium 155 profile draws its own canvas image. CloakBrowser varies it by itself.
-  // Text keeps its stock widths where the engine takes an amount per surface; the Mac build does not.
-  const noise = { win32: "2,fonts=0", darwin: "2", linux: "2,fonts=0" };
+  // Text keeps its stock widths, and WebGL its stock pictures. On a Mac the emoji keep their stock drawing too.
+  const noise = { win32: "2,fonts=0,webgl=0", darwin: "2,fonts=0,emoji=0,webgl=0", linux: "2,fonts=0,webgl=0" };
   for (const host of ["win32", "darwin", "linux"] as const) {
     const args = await launchArgs(host, "aliasmode");
     expect(args).toContain(`--fingerprint-noise=${noise[host]}`);
@@ -5569,15 +5771,15 @@ test("on Linux and macOS an AliasMode Chromium starts with its profile's zone as
   expect(browserTimezone(undefined, "linux", () => true)).toBeUndefined();
 });
 
-test("a Chromium 155 profile keeps the display scale of its first open on every Windows computer", async () => {
+test("a Chromium 155 profile keeps the display scale of its first open on every computer", async () => {
   const store = new ProfileStore(":memory:");
-  const profile = buildNewProfile({ chromiumRuntime: "aliasmode", screen: "1920x1080" }, () => false);
+  const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs: "windows", screen: "1920x1080" }, () => false);
   store.upsertProfile(profile);
-  const open = async (hostScale: number) => {
+  const open = async (hostScale: number, hostPlatform: NodeJS.Platform = "win32") => {
     const spawnedArgs: string[][] = [];
     const launcher = newLauncher(store, fleet(), spawnedArgs, undefined, undefined, {
-      hostPlatform: "win32",
-      hostArch: "x64",
+      hostPlatform,
+      hostArch: hostPlatform === "darwin" ? "arm64" : "x64",
       hostScale,
       chromiumRuntimeRoot: "/fake/runtimes",
       ensureAliasmodeChromium: async () => "/fake/runtimes/chromium-155/chrome.exe",
@@ -5586,19 +5788,61 @@ test("a Chromium 155 profile keeps the display scale of its first open on every 
     });
     await launcher.start(profile.id);
     await launcher.stop(profile.id);
-    return spawnedArgs[0]!.filter((arg) => /^--(force-device-scale-factor|fingerprint-screen-(width|height))=/.test(arg));
+    return spawnedArgs[0]!.filter((arg) => /^--(force-device-scale-factor|fingerprint-(pixel-ratio|screen-(width|height)))=/.test(arg));
   };
-  const firstOpen = ["--fingerprint-screen-width=1536", "--fingerprint-screen-height=864", "--force-device-scale-factor=1.25"];
+  const screen = ["--fingerprint-screen-width=1536", "--fingerprint-screen-height=864"];
+  const firstOpen = [...screen, "--force-device-scale-factor=1.25"];
   expect(await open(1.25)).toEqual(firstOpen);
   expect(store.getProfile(profile.id)!.displayScale).toBe(1.25);
   // A computer at 100% or 150% shows the pages the same screen.
   expect(await open(1)).toEqual(firstOpen);
   expect(await open(1.5)).toEqual(firstOpen);
+  // A Mac and a Linux computer draw the window at their own scale; the engine shows pages the profile's.
+  expect(await open(2, "darwin")).toEqual([...screen, "--fingerprint-pixel-ratio=1.25"]);
+  expect(await open(1, "linux")).toEqual([...screen, "--fingerprint-pixel-ratio=1.25"]);
+  // A profile of the computer's own system has the ratio of its display.
+  store.upsertProfile({ ...store.getProfile(profile.id)!, platformOs: "linux" });
+  expect(await open(1, "linux")).toEqual(screen);
   // An edit that omits the scale keeps it.
   const { displayScale: _scale, ...edited } = store.getProfile(profile.id)!;
   store.upsertProfile({ ...edited, name: "renamed" });
   expect(store.getProfile(profile.id)!.displayScale).toBe(1.25);
   store.close();
+});
+
+test("a macOS profile on Windows is drawn at 1 or 2: no Mac has 125% or 150%", () => {
+  const launcher = new Launcher({
+    store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64", hostScale: 1.5, hostAvail: { width: 1280, height: 680 },
+  });
+  const read = (screen: string, displayScale: number | undefined, platformOs = "macos") => {
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", platformOs, screen }, () => false), displayScale };
+    const args = launcher.buildArgs(profile, 9444, "C:\\data\\profile", []);
+    const value = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.split("=")[1];
+    const [width, height] = value("window-size")!.split(",").map(Number);
+    // The window stays inside this display, which has 1920x1020 usable pixels.
+    const scale = Number(value("force-device-scale-factor"));
+    expect(width! * scale <= 1920 && height! * scale <= 1020).toBe(true);
+    return `${value("fingerprint-screen-width")}x${value("fingerprint-screen-height")}@${scale}`;
+  };
+  expect([read("1920x1080", 1.25), read("2560x1440", 1.5), read("1920x1080", undefined)]).toEqual(["1920x1080@1", "2560x1440@1", "1920x1080@1"]);
+  expect([read("3840x2160", 1.5), read("5120x2880", 1.75), read("3840x2160", 2.5)]).toEqual(["1920x1080@2", "2560x1440@2", "1920x1080@2"]);
+  expect(read("1920x1080", 1.25, "windows")).toBe("1536x864@1.25");
+});
+
+test("a scaled screen is as large as in Chrome for profiles made from Chromium 160 on", () => {
+  const launcher = new Launcher({ store: new ProfileStore(":memory:"), binaryPath: "", hostPlatform: "win32", hostArch: "x64" });
+  const screen = (identity: ReturnType<typeof buildNewProfile>["identity"], size: string, displayScale: number) => {
+    const profile = { ...buildNewProfile({ chromiumRuntime: "aliasmode", screen: size }, () => false), identity, displayScale };
+    return launcher.buildArgs(profile, 9444, "C:\\data\\profile", []).filter((arg) => /^--fingerprint-screen-(width|height)=/.test(arg)).map((arg) => Number(arg.split("=")[1]));
+  };
+  const now = { gpuCatalogue: 2 };
+  // As ScaleToEnclosingRect does in Chrome's own ui/display/win/screen_win.cc.
+  expect(screen(now, "1920x1080", 1.75)).toEqual([1098, 618]);
+  expect(screen(now, "1280x720", 1.5)).toEqual([854, 480]);
+  expect(screen(now, "1920x1080", 1.25)).toEqual([1536, 864]);
+  expect(screen(now, "1920x1080", 1.5)).toEqual([1280, 720]);
+  // An older profile does not change.
+  expect(screen({ mediaCatalogue: 2 }, "1920x1080", 1.75)).toEqual([1097, 617]);
 });
 
 test("a Chromium 155 profile keeps the processor count of its first open", async () => {
@@ -5693,8 +5937,8 @@ test("Chromium 155 on a scaled Windows display reports the screen in CSS pixels,
   expect((await launch("win32", "aliasmode", "1920x1080", 1.25, { capture })).areas)
     .toEqual([{ left: 0, top: 0, width: 1536, height: 816 }]);
   // The window never exceeds a screen that the scale made smaller than the window floors.
-  expect((await launch("win32", "aliasmode", "1366x768", 1.75)).args).toEqual([
-    size(781, 439), "--fingerprint-screen-width=781", "--fingerprint-screen-height=439", "--force-device-scale-factor=1.75",
+  expect((await launch("win32", "aliasmode", "1280x720", 1.5)).args).toEqual([
+    size(854, 480), "--fingerprint-screen-width=854", "--fingerprint-screen-height=480", "--force-device-scale-factor=1.5",
   ]);
   // The Mac build and CloakBrowser keep the stored screen and no forced scale.
   expect((await launch("darwin", "aliasmode", "1920x1080", 1.25)).args).toEqual([
@@ -5767,7 +6011,7 @@ test("a Cloud launch of Chromium 155 keeps the browser after its last window; ot
   }
 });
 
-test("a Windows profile of Chromium 155 on Linux gets the Windows font pack through fontconfig; others keep the system fonts", async () => {
+test("a Windows profile of AliasMode Chromium on Linux and on a Mac, and a Mac one on Linux, get the font pack of their system", async () => {
   const launch = async (
     hostPlatform: NodeJS.Platform,
     engine: "aliasmode" | "cloakbrowser",
@@ -5780,6 +6024,7 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
     store.upsertProfile(engine === "aliasmode" ? chromium155 : cloakbrowser);
     const f = fleet();
     const envs: Array<Record<string, string> | undefined> = [];
+    const spawned: string[][] = [];
     const packs: string[] = [];
     const fontsDir = join(testDataRoot(store), "font-pack", "fonts");
     const launcher = newLauncher(store, f, [], undefined, undefined, {
@@ -5797,6 +6042,7 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
       }),
       spawn: (bin, args, env) => {
         envs.push(env);
+        spawned.push(args);
         return f.spawn(bin, args);
       },
     });
@@ -5807,7 +6053,9 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
       store.close();
     }
     const conf = envs[0]?.FONTCONFIG_FILE;
-    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, env: envs[0] };
+    // The folder that the engine reads the fonts of Windows or macOS from itself.
+    const engineFonts = spawned[0]!.filter((arg) => /^--aliasmode-(windows|mac)-fonts=/.test(arg));
+    return { packs, conf, content: conf ? readFileSync(conf, "utf8") : undefined, fontsDir, engineFonts, env: envs[0], userDataDir: launcher.userDataDir(chromium155.id) };
   };
   const linux = await launch("linux", "aliasmode", "windows");
   expect(linux.packs).toEqual(["windows"]);
@@ -5815,19 +6063,32 @@ test("a Windows profile of Chromium 155 on Linux gets the Windows font pack thro
   // The pack is added to the system's fonts, which stay.
   expect(linux.content).toContain(`<dir>${linux.fontsDir}</dir>`);
   expect(linux.content).toContain(`<include ignore_missing="yes">${process.env.FONTCONFIG_FILE || "/etc/fonts/fonts.conf"}</include>`);
-  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no" });
-  // The host's own OS, another host, and CloakBrowser get no pack.
-  for (const [host, engine, os] of [["linux", "aliasmode", "linux"], ["win32", "aliasmode", "windows"], ["linux", "cloakbrowser", "windows"]] as const) {
+  // Its fonts follow the profile's language, not that of this computer.
+  // Its graphics driver keeps its shaders in the profile's own folder.
+  const driverCache = join(linux.userDataDir, "driver-shader-cache");
+  expect(linux.env).toMatchObject({ GOOGLE_API_KEY: "no", FC_LANG: "en-US", MESA_SHADER_CACHE_DIR: driverCache, __GL_SHADER_DISK_CACHE_PATH: driverCache });
+  expect(linux.engineFonts).toEqual([`--aliasmode-windows-fonts=${linux.fontsDir}`]);
+  const macPersona = await launch("linux", "aliasmode", "macos");
+  expect([macPersona.packs, macPersona.engineFonts]).toEqual([["macos"], [`--aliasmode-mac-fonts=${macPersona.fontsDir}`]]);
+  // Windows and macOS have no fontconfig: only the engine reads the folder there.
+  const onMac = await launch("darwin", "aliasmode", "windows");
+  expect([onMac.packs, onMac.conf, onMac.engineFonts, onMac.env?.FC_LANG]).toEqual([["windows"], undefined, [`--aliasmode-windows-fonts=${onMac.fontsDir}`], undefined]);
+  expect(onMac.env).not.toHaveProperty("MESA_SHADER_CACHE_DIR");
+  const onWindows = await launch("win32", "aliasmode", "macos");
+  expect([onWindows.packs, onWindows.conf, onWindows.engineFonts]).toEqual([["macos"], undefined, [`--aliasmode-mac-fonts=${onWindows.fontsDir}`]]);
+  // The host's own OS and CloakBrowser get no pack.
+  for (const [host, engine, os] of [
+    ["linux", "aliasmode", "linux"], ["win32", "aliasmode", "windows"], ["darwin", "aliasmode", "macos"], ["linux", "cloakbrowser", "windows"],
+  ] as const) {
     const other = await launch(host, engine, os);
-    expect(other.packs).toEqual([]);
-    expect(other.conf).toBeUndefined();
+    expect([other.packs, other.conf, other.engineFonts]).toEqual([[], undefined, []]);
   }
   // Without the fonts the profile does not open with this computer's fonts.
   await expect(launch("linux", "aliasmode", "windows", async () => { throw new Error("offline"); }))
     .rejects.toEqual(new BrowserLaunchError("preflight", "firefox_fonts_download"));
 });
 
-test("AliasMode Chromium gets a location near the proxy exit, closed loopback ports and its media table on Windows and Linux; CloakBrowser and the Mac build get none", async () => {
+test("AliasMode Chromium gets a location near the proxy exit, closed loopback ports and its media table on every system; CloakBrowser gets none", async () => {
   const proxy = { type: "http" as const, host: "proxy.example", port: "8080", user: "", pass: "" };
   const launch = async (engine: "aliasmode" | "cloakbrowser", profileProxy: typeof proxy | null, hostPlatform: NodeJS.Platform = "win32") => {
     const store = new ProfileStore(":memory:");
@@ -5859,10 +6120,7 @@ test("AliasMode Chromium gets a location near the proxy exit, closed loopback po
   expect((await launch("aliasmode", null)).args).toEqual(["--fingerprint-media-catalogue=2", "--aliasmode-closed-loopback-ports=50400,9333-9999,3389,5900-5903,5938-5939,7070"]);
   expect((await launch("cloakbrowser", proxy)).args).toEqual([]);
   expect((await launch("aliasmode", proxy, "linux")).args).toHaveLength(3);
-  // The macOS 159 build has none of these switches yet; even a profile with the second table gets none.
-  const mac = await launch("aliasmode", proxy, "darwin");
-  expect(mac.own.identity?.mediaCatalogue).toBe(2);
-  expect(mac.args).toEqual([]);
+  expect((await launch("aliasmode", proxy, "darwin")).args).toHaveLength(3);
 });
 
 test("Chromium 155 shows the proxy exit IP to WebRTC; CloakBrowser does not", async () => {
@@ -5948,6 +6206,7 @@ test("every proxied Chromium launch takes the proxy exit's timezone, and no answ
     const opened = await launcher.start(chromium155.id);
     const stored = store.getProfile(chromium155.id)!.timezone;
     // The launch identity was recorded with the saved timezone, so a restarted app reattaches.
+    (launcher as any).closeRelay(chromium155.id);
     const restarted = newLauncher(store, f, spawnedArgs, undefined, undefined, options);
     expect(await restarted.start(chromium155.id)).toEqual({ ...opened, nativeSessionRestored: false, reattached: true });
     expect(spawnedArgs).toHaveLength(1);
@@ -6390,9 +6649,11 @@ test("Chromium 155 beta is refused on unsupported hosts before any download", as
 });
 
 test("on a computer that draws in software, AliasMode Chromium shows the host's renderer, no noise, and the profile's text bucket", async () => {
-  const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined) => {
+  const launch = async (hostPlatform: NodeJS.Platform, platformOs: string, software: boolean | undefined, ownCard = false, headless = false) => {
     const store = new ProfileStore(":memory:");
-    const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false);
+    // No stored GPU anchor: only the software rendering probe should select the host renderer.
+    const profile = buildNewProfile({ chromiumRuntime: "aliasmode", platformOs }, () => false, undefined, "");
+    if (ownCard) profile.identity = { ...profile.identity, gpu: { vendor: "nvidia", anchor: "host" } };
     store.upsertProfile(profile);
     const f = fleet();
     const spawned: Array<{ args: string[]; env?: Record<string, string> }> = [];
@@ -6411,7 +6672,7 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
       },
     });
     try {
-      await launcher.start(profile.id);
+      await launcher.start(profile.id, [], { headless });
       await launcher.stop(profile.id);
     } finally {
       store.close();
@@ -6425,29 +6686,37 @@ test("on a computer that draws in software, AliasMode Chromium shows the host's 
   expect(linux.args).toContain("--fingerprint-gpu-host");
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-noise"))).toBe(false);
   expect(linux.args.some((arg) => arg.startsWith("--fingerprint-anchor"))).toBe(false);
-  expect(features(linux.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
+  expect(features(linux.args)).toBe(`${chromiumDisabledFeatures},AllowSwiftShaderFallback`);
   const bucket = textBucket(linux.seed, "linux")!;
   expect(linux.env?.FONTCONFIG_FILE).toEndWith(`${bucket.id}.conf`);
   expect(readFileSync(linux.env!.FONTCONFIG_FILE!, "utf8")).toBe(textBucketFontconfig(bucket, process.env.FONTCONFIG_FILE || undefined));
+  expect(linux.env?.WAYLAND_DISPLAY).toBeUndefined();
+  expect((await launch("linux", "linux", false, false, true)).env).toMatchObject(HEADLESS_DRAWING_ENV);
 
   const windows = await launch("win32", "windows", true);
   expect(windows.args).toContain("--fingerprint-gpu-host");
   // As stock Chrome there: WebGL on the Basic Render Driver, with Chrome's blocklist for the rest.
   for (const arg of ["--ignore-gpu-blocklist", "--disable-accelerated-2d-canvas", "--disable-gpu-rasterization"]) expect(windows.args).not.toContain(arg);
-  expect(features(windows.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend,AllowSwiftShaderFallback");
+  expect(features(windows.args)).toBe(`${windowsDisabledFeatures},AllowSwiftShaderFallback`);
   expect(windows.args.filter((arg) => arg.startsWith("--text-"))).toEqual(chromiumTextBucketArgs(textBucket(windows.seed, "windows")));
   expect(windows.env?.FONTCONFIG_FILE).toBeUndefined();
 
   // A GPU, an unknown answer, or a persona of another OS: the launch is as before.
   for (const [host, os, software] of [["win32", "windows", false], ["win32", "windows", undefined], ["linux", "windows", true]] as const) {
     const other = await launch(host, os, software);
-    expect(other.args).toContain("--fingerprint-noise=2,fonts=0");
+    expect(other.args).toContain("--fingerprint-noise=2,fonts=0,webgl=0");
     expect(other.args).not.toContain("--fingerprint-gpu-host");
     expect(other.args.filter((arg) => arg.startsWith("--text-"))).toEqual(host === "win32" ? chromiumTextCurveArgs(other.seed) : []);
-    expect(features(other.args)).toBe("--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials,OnDeviceModelCpuBackend");
+    expect(features(other.args)).toBe(host === "win32" ? windowsDisabledFeatures : chromiumDisabledFeatures);
     if (host === "win32") expect(other.args).toContain("--ignore-gpu-blocklist");
   }
   expect((await launch("linux", "windows", true)).probed).toEqual([]);
+
+  // A profile that shows this computer's own card gets no software stand-in when the card fails, as stock.
+  const own = await launch(process.platform, hostPlatformOs(), false, true);
+  expect(own.args).toContain("--fingerprint-gpu-host");
+  expect(own.args).toContain(`--fingerprint-noise=${process.platform === "darwin" ? "2,fonts=0,emoji=0,webgl=0" : "2,fonts=0,webgl=0"}`);
+  expect(features(own.args)).toBe(`${process.platform === "win32" ? windowsDisabledFeatures : chromiumDisabledFeatures},AllowSwiftShaderFallback`);
 });
 
 test("start() persists extensions.ui.developer_mode for local uploads and userScripts extensions without clobbering existing prefs", async () => {

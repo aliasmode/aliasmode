@@ -13,9 +13,11 @@
  *   --fingerprint-screen-width=N / --fingerprint-screen-height=N
  */
 
-import { availableParallelism } from "node:os";
+import { availableParallelism, release as systemRelease } from "node:os";
 import type { Profile, ProfileEngine, ProfileHardware, ProfileIdentity } from "./types.ts";
 import { proxyUrl } from "./proxy.ts";
+import { ALIASMODE_CHROMIUM_VERSION } from "./aliasmode-chromium.ts";
+import { clockError } from "./clock.ts";
 
 /** FNV-1a 32-bit hash → positive integer. Stable across runs and platforms. */
 export function deterministicSeed(profileId: string): number {
@@ -46,6 +48,17 @@ export function generateProfileHardware(seed: number): ProfileHardware {
   return { cores: CORE_COUNTS[Math.floor(seedFraction(seed ^ 0x9e3779b9) * CORE_COUNTS.length)]! };
 }
 
+/**
+ * How many milliseconds a profile's clock is ahead of this computer's: a small error of the profile's own from its
+ * seed, and the computer's error taken out. Windows sets its clock rarely, macOS and Linux keep it closer.
+ */
+export function profileClockOffset(seed: number, platformOs: string): number {
+  const draw = (key: string) => seedFraction(deterministicSeed(`${seed}:clock:${key}`));
+  const limit = platformOs === "windows" ? 800 : 120;
+  // The sum of two draws: small errors are more common than large ones.
+  return Math.round(limit * (draw("a") + draw("b"))) - limit - clockError();
+}
+
 /** Validate stored hardware. CloakBrowser profiles always carry it; Chromium 155 from its first open; Firefox only when the user sets it. */
 export function normalizeProfileHardware(value: unknown): ProfileHardware | undefined {
   if (value === undefined || value === null || value === "") return undefined;
@@ -68,16 +81,20 @@ export function normalizeProfileIdentity(value: unknown): ProfileIdentity | unde
   const fail = () => { throw new Error("unsupported profile identity"); };
   const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const id = (v: unknown) => typeof v === "string" && IDENTITY_VALUE.test(v);
-  if (!isObject(value) || Object.keys(value).some((key) => key !== "gpu" && key !== "textBucket" && key !== "mediaCatalogue")) fail();
-  const { gpu, textBucket, mediaCatalogue } = value as Record<string, unknown>;
+  if (!isObject(value) || Object.keys(value).some((key) => key !== "gpu" && key !== "textBucket" && key !== "mediaCatalogue" && key !== "gpuCatalogue" && key !== "osRelease")) fail();
+  const { gpu, textBucket, mediaCatalogue, gpuCatalogue, osRelease } = value as Record<string, unknown>;
   if (gpu !== undefined && (!isObject(gpu) || !id(gpu.vendor) || (gpu.anchor !== undefined && !id(gpu.anchor))
     || Object.keys(gpu).some((key) => key !== "vendor" && key !== "anchor"))) fail();
   if (textBucket !== undefined && !id(textBucket)) fail();
   if (mediaCatalogue !== undefined && !(Number.isSafeInteger(mediaCatalogue) && (mediaCatalogue as number) > 0)) fail();
+  if (gpuCatalogue !== undefined && !(Number.isSafeInteger(gpuCatalogue) && (gpuCatalogue as number) > 0)) fail();
+  if (osRelease !== undefined && !(Number.isSafeInteger(osRelease) && (osRelease as number) > 0)) fail();
   const identity: ProfileIdentity = {
     ...(isObject(gpu) ? { gpu: { vendor: gpu.vendor as string, ...(gpu.anchor !== undefined ? { anchor: gpu.anchor as string } : {}) } } : {}),
     ...(textBucket !== undefined ? { textBucket: textBucket as string } : {}),
     ...(mediaCatalogue !== undefined ? { mediaCatalogue: mediaCatalogue as number } : {}),
+    ...(gpuCatalogue !== undefined ? { gpuCatalogue: gpuCatalogue as number } : {}),
+    ...(osRelease !== undefined ? { osRelease: osRelease as number } : {}),
   };
   return Object.keys(identity).length ? identity : undefined;
 }
@@ -114,12 +131,22 @@ export const CHROMIUM_HOST_GPU_ANCHOR = "host";
 export const CHROMIUM_HOST_GPU_ARG = "--fingerprint-gpu-host";
 
 /**
+ * A Linux computer without a graphics card draws every page in software. In a Windows profile strong
+ * checkers take that for tampering beside a strong card, many threads or much memory, but not beside
+ * the Intel graphics, 4 threads and 8 GB of an office computer.
+ */
+export const needsOfficeMachine = (platformOs: string | undefined, hostOs: string | undefined, vendor: string | undefined): boolean =>
+  platformOs === "windows" && hostOs === "linux" && !vendor;
+
+/**
  * The GPU decision of a new AliasMode Chromium profile (GPU-family rule), for a profile with this
  * computer's system only: the engine family of this computer's GPU vendor, or the host-GPU switch
  * where the engine has no family. None for another system, a computer without a known GPU, or a
  * vendor with neither: the engine then draws a GPU from the seed, as for every profile made before.
+ * Only a profile that needs an office computer (needsOfficeMachine) gets the Intel family there.
  * A macOS profile made on an Intel Mac always gets the host-GPU switch, also when the GPU read
- * fails: without it the engine shows an Apple Silicon Mac.
+ * fails: without it the engine shows an Apple Silicon Mac. machine.ts then keeps to the generation of
+ * this computer's GPU, and sets the host-GPU switch where the family has none of it.
  */
 export function newProfileGpuIdentity(
   platformOs: string, hostOs: string, vendor: string | undefined, hostArch: string = process.arch, env: NodeJS.ProcessEnv = process.env,
@@ -127,6 +154,7 @@ export function newProfileGpuIdentity(
   if (platformOs === "macos" && hostOs === "macos" && hostArch === "x64" && !switchOff("gpu-family", env)) {
     return { vendor: vendor || "unknown", anchor: CHROMIUM_HOST_GPU_ANCHOR };
   }
+  if (needsOfficeMachine(platformOs, hostOs, vendor) && !switchOff("gpu-family", env)) return { vendor: "intel", anchor: CHROMIUM_GPU_ANCHORS["windows-intel"]! };
   if (!vendor || platformOs !== hostOs) return undefined;
   const key = `${platformOs}-${vendor}`;
   const anchor = CHROMIUM_GPU_ANCHORS[key] ?? (CHROMIUM_HOST_GPU_FAMILIES.has(key) ? CHROMIUM_HOST_GPU_ANCHOR : undefined);
@@ -138,28 +166,21 @@ export function newProfileGpuIdentity(
  * without a stored anchor get none. A stored family is sent only while the profile has that family's
  * system, and the host switch only on a computer of the profile's system, so a system changed after
  * creation, or a Cloud profile opened on another system, never shows a GPU of another system.
+ * Every Linux profile on Linux shows this computer's GPU: until beta.82 the app took all Linux
+ * computers for software hosts, which do, so also profiles without a stored decision keep it.
  */
 export function chromiumGpuArgs(
   profile: Pick<Profile, "chromiumRuntime" | "identity"> & Partial<Pick<Profile, "platformOs" | "ua">>,
   env: NodeJS.ProcessEnv = process.env,
   hostOs: string = hostPlatformOs(),
 ): string[] {
-  const anchor = profile.chromiumRuntime ? profile.identity?.gpu?.anchor : undefined;
-  if (!anchor || switchOff("gpu-family", env)) return [];
+  if (!profile.chromiumRuntime || switchOff("gpu-family", env)) return [];
   // Without a platform flag the engine shows macOS on a Mac and Windows elsewhere.
   const platform = profile.platformOs || platformFromUA(profile.ua ?? "") || (hostOs === "macos" ? "macos" : "windows");
+  const anchor = platform === "linux" && hostOs === "linux" ? CHROMIUM_HOST_GPU_ANCHOR : profile.identity?.gpu?.anchor;
+  if (!anchor) return [];
   if (anchor === CHROMIUM_HOST_GPU_ANCHOR) return platform === hostOs ? [CHROMIUM_HOST_GPU_ARG] : [];
   return anchor.startsWith(`${platform}-`) ? [`${CHROMIUM_ANCHOR_SWITCH}=${anchor}`] : [];
-}
-
-/**
- * Whether this computer's AliasMode Chromium build knows --fingerprint-geolocation,
- * --aliasmode-closed-loopback-ports and --fingerprint-media-catalogue (engine patches 0175-0177).
- * The macOS 159 build does not have them yet: a Mac launch gets none of these flags, and a profile
- * made on a Mac stores no media table.
- */
-export function chromiumHasExitSwitches(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === "win32" || platform === "linux";
 }
 
 /** Selects the engine's media device table. */
@@ -167,25 +188,64 @@ export const CHROMIUM_MEDIA_CATALOGUE_SWITCH = "--fingerprint-media-catalogue";
 /** The media device table new AliasMode Chromium profiles store (ProfileIdentity.mediaCatalogue). */
 export const NEW_PROFILE_MEDIA_CATALOGUE = 2;
 
+/** Selects the engine's GPU table. */
+export const CHROMIUM_GPU_CATALOGUE_SWITCH = "--fingerprint-gpu-catalogue";
+/** The GPU table new AliasMode Chromium profiles store (ProfileIdentity.gpuCatalogue). */
+export const NEW_PROFILE_GPU_CATALOGUE = 2;
+
+/** Selects the release of the profile's system. */
+export const CHROMIUM_OS_RELEASE_SWITCH = "--fingerprint-os-release";
+
+/** The release of this computer's system, as the engine names it: 10 or 11 for Windows, 13 to 27 for macOS. */
+export function hostOsRelease(platform: NodeJS.Platform = process.platform, release: string = systemRelease()): number | undefined {
+  const [major = 0, , build = 0] = release.split(".").map(Number);
+  if (platform === "win32") return build >= 22000 ? 11 : 10;
+  // Darwin 20 is macOS 11, Darwin 24 is macOS 15, Darwin 25 is macOS 26 and Darwin 27 is macOS 27.
+  if (platform === "darwin" && major >= 20) return major > 25 ? major : major === 25 ? 26 : major - 9;
+  return undefined;
+}
+
 /**
- * The stored identity of a new AliasMode Chromium profile: its GPU decision and, where this
- * computer's engine has it, the second media device table. Nothing when neither applies.
+ * The stored identity of a new AliasMode Chromium profile: its GPU decision, the second media device
+ * table and, from Chromium 160, the second GPU table and the system release of this computer. An
+ * older engine ignores both switches.
  */
-export function newChromiumIdentity(gpu: ProfileIdentity["gpu"], platform: NodeJS.Platform = process.platform): ProfileIdentity | undefined {
-  const mediaCatalogue = chromiumHasExitSwitches(platform) ? NEW_PROFILE_MEDIA_CATALOGUE : undefined;
-  return gpu || mediaCatalogue ? { ...(gpu ? { gpu } : {}), ...(mediaCatalogue ? { mediaCatalogue } : {}) } : undefined;
+export function newChromiumIdentity(gpu: ProfileIdentity["gpu"], osRelease: number | undefined, engineVersion: string = ALIASMODE_CHROMIUM_VERSION): ProfileIdentity {
+  return {
+    ...(gpu ? { gpu } : {}),
+    mediaCatalogue: NEW_PROFILE_MEDIA_CATALOGUE,
+    ...(Number.parseInt(engineVersion, 10) >= 160
+      ? { gpuCatalogue: NEW_PROFILE_GPU_CATALOGUE, ...(osRelease ? { osRelease } : {}) }
+      : {}),
+  };
 }
 
 /**
  * The media device flag of one AliasMode Chromium launch: only for a profile made with the second
- * table, on a computer whose engine has it. Every other profile keeps the devices the engine's first
- * table gave it.
+ * table. Every other profile keeps the devices the engine's first table gave it.
  */
-export function chromiumMediaArgs(
-  profile: Pick<Profile, "chromiumRuntime" | "identity">, platform: NodeJS.Platform = process.platform,
-): string[] {
-  return profile.chromiumRuntime && profile.identity?.mediaCatalogue === 2 && chromiumHasExitSwitches(platform)
-    ? [`${CHROMIUM_MEDIA_CATALOGUE_SWITCH}=2`] : [];
+export function chromiumMediaArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
+  return profile.chromiumRuntime && profile.identity?.mediaCatalogue === 2 ? [`${CHROMIUM_MEDIA_CATALOGUE_SWITCH}=2`] : [];
+}
+
+/**
+ * The GPU table flag of one AliasMode Chromium launch: only for a profile made with the second
+ * table. Every other profile keeps the GPU the engine's first table gave it.
+ */
+export function chromiumGpuCatalogueArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">): string[] {
+  return profile.chromiumRuntime && profile.identity?.gpuCatalogue === 2 ? [`${CHROMIUM_GPU_CATALOGUE_SWITCH}=2`] : [];
+}
+
+/** The releases of Windows and macOS that the app's font packs come from. */
+export const FONT_PACK_RELEASE: Record<string, number | undefined> = { windows: 11, macos: 15 };
+
+/**
+ * The system release flag of one AliasMode Chromium launch: the one that the profile stores, else
+ * `fallback`, else none, and the engine chooses by the seed.
+ */
+export function chromiumOsReleaseArgs(profile: Pick<Profile, "chromiumRuntime" | "identity">, fallback?: number): string[] {
+  const release = profile.identity?.osRelease ?? fallback;
+  return profile.chromiumRuntime && release ? [`${CHROMIUM_OS_RELEASE_SWITCH}=${release}`] : [];
 }
 
 /** The hardware after the user types a processor count, or clears it: CloakBrowser then draws its count from the seed again. */
@@ -199,7 +259,7 @@ export function editedProfileHardware(profile: Profile, cores: number | undefine
  * the menu bar on a Mac, GNOME's dock and top bar on Linux (the engine's own desktops, its
  * furniture.json). No window manager puts a window on them.
  */
-const DESKTOP_BARS: Record<string, { left: number; top: number }> = { macos: { left: 79, top: 33 }, linux: { left: 72, top: 32 } };
+const DESKTOP_BARS: Record<string, { left: number; top: number }> = { macos: { left: 79, top: 44 }, linux: { left: 72, top: 32 } };
 
 /** A window's place on its screen and its size, as pages measure them. */
 export interface WindowPlace {
@@ -366,7 +426,9 @@ export function convertMobilePersonaToDesktop(profile: Profile): MobilePersonaCo
  * kernel version because its APIs, renderer, codecs and network behavior do
  * not change with that cosmetic flag.
  */
-export function deriveFingerprintFlags(profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2"): string[] {
+export function deriveFingerprintFlags(
+  profile: Profile, hostCores = availableParallelism(), softwareHost = false, noise = "2", hostOs: string = hostPlatformOs(),
+): string[] {
   const flags = [
     `--fingerprint=${profile.fingerprintSeed}`,
     `--fingerprint-screen-width=${profile.screenWidth}`,
@@ -385,6 +447,8 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
   // Match the browser clock to the proxy's geolocation (resolved at import).
   if (profile.timezone) flags.push(`--fingerprint-timezone=${profile.timezone}`);
   if (profile.locale) flags.push(`--fingerprint-locale=${profile.locale}`);
+  // Without it all profiles show the error of this computer's clock. An engine without the switch ignores it.
+  if (profile.chromiumRuntime) flags.push(`--fingerprint-clock-offset=${profileClockOffset(profile.fingerprintSeed, platform || hostOs)}`);
   // CloakBrowser's default ~500 MB storage quota is the classic incognito
   // signal, so Google treats the profile as private. Report a real-disk size.
   // The Chromium 155 runtime derives a real-disk quota from its own profile.
@@ -403,11 +467,12 @@ export function deriveFingerprintFlags(profile: Profile, hostCores = availablePa
     flags.push(CHROMIUM_HOST_GPU_ARG);
     return flags;
   }
-  // Without this flag every Chromium 155 profile on one computer draws the same canvas
+  // Without this flag every AliasMode Chromium profile on one computer draws the same canvas
   // and WebGL image, so a site can link them. The noise comes from the profile seed,
-  // so each profile keeps its own image on every launch. `noise` is the build's value (chromiumNoise).
+  // so each profile keeps its own image on every launch. Version 2 (engine 160) keeps grey
+  // pixels grey. `noise` is the build's value (chromiumNoise).
   if (profile.chromiumRuntime) flags.push(`--fingerprint-noise=${noise}`);
-  flags.push(...chromiumGpuArgs(profile));
+  flags.push(...chromiumGpuArgs(profile, process.env, hostOs));
   return flags;
 }
 

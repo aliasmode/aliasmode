@@ -81,7 +81,8 @@ export interface ProfileHardware {
 export interface ProfileIdentity {
   /**
    * The GPU vendor of the computer the profile was made on ("nvidia", "intel", "amd", "apple",
-   * "qualcomm"), and the GPU decision made then (GPU-family rule): `anchor` is the full engine family
+   * "qualcomm"; "intel" also where a profile needs an office computer, see needsOfficeMachine), and
+   * the GPU decision made then (GPU-family rule): `anchor` is the full engine family
    * id sent as --fingerprint-anchor, or "host" for the engine's host-GPU switch. Without an anchor
    * the launch gets no GPU flag. A launch never works out a new flag from the vendor.
    */
@@ -90,6 +91,14 @@ export interface ProfileIdentity {
   textBucket?: string;
   /** The engine's media device catalogue of the profile (--fingerprint-media-catalogue), e.g. 2. */
   mediaCatalogue?: number;
+  /** The engine's GPU catalogue of the profile (--fingerprint-gpu-catalogue), e.g. 2. Chromium 160 and newer. */
+  gpuCatalogue?: number;
+  /**
+   * The release of the profile's system (--fingerprint-os-release): that of the computer it was made
+   * on, else that of the font pack. 10 or 11 for Windows, 13 to 27 for macOS. Emoji and the taskbar
+   * are the computer's or the pack's.
+   */
+  osRelease?: number;
 }
 
 export interface Profile {

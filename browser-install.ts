@@ -2,15 +2,17 @@ import { createHash } from "node:crypto";
 import {
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, win32 } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import { runCurlDirectFirst } from "./system-proxy.ts";
 
 /** A program in Windows' System32 folder by full path, so it starts even when PATH has no System32. */
@@ -53,6 +55,16 @@ export async function sha256File(path: string): Promise<string> {
     stream.on("end", resolveDone);
   });
   return hash.digest("hex");
+}
+
+/**
+ * The real path of a browser program. While Chromium runs on macOS, it keeps a hard link to its program in
+ * a temporary folder, and macOS can give that link as the real path of ours, also after the link is gone.
+ * Folders have no hard links, so only the folder is resolved there.
+ */
+export function realProgramPath(path: string, platform = process.platform): string {
+  if (platform !== "darwin" || lstatSync(path).isSymbolicLink()) return realpathSync(path);
+  return join(realpathSync(dirname(path)), basename(path));
 }
 
 const fileHashes = new Map<string, { identity: string; sha256: string }>();

@@ -20,30 +20,32 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
 // on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
+// TODO-PIN-160: v160.0.8195.93-aliasmode.1 is not published yet. Fill in each target's two SHA-256 values and archive
+// size from the release's SHA256SUMS.txt, checked by download. Until then no 160 archive installs.
 const PINS = {
   windows: {
-    version: "159.0.8154.113",
-    archiveSha256: "dddc9f673a6acae1a00e5880fa202e474288ecaed7069d3ed3080daa28615274",
-    size: 215743913,
-    executableSha256: "14403bc9b5cec3b53c6465f2ba12518bcc4cb2041570b7f3952a96999f96f721",
+    version: "160.0.8195.93",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
   macosArm64: {
-    version: "159.0.8154.34",
-    archiveSha256: "03e4fb374a39159ed83cfc8248cec119ad94cc5669d3f33a3e99aa5f1da2f04c",
-    size: 167691557,
-    executableSha256: "cefb8981ec7f4bb55ba94434251f7986d39e448e80a59a407953843690a5aefa",
+    version: "160.0.8195.93",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
   macosX64: {
-    version: "159.0.8154.34",
-    archiveSha256: "efb777e3dcaf9692bc6c79ff627b39380421ca18a0145631056bb2c65a2b7cd8",
-    size: 177481569,
-    executableSha256: "317d8f62d3cedfc1000a143d2a1f22027c001181fa07134cc3c605e0f76ee097",
+    version: "160.0.8195.93",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
   linux: {
-    version: "159.0.8154.113",
-    archiveSha256: "b9a1c12c79291af87f0292566b69fa5ee208aa37f15a8ce7b509f6960ee25c6e",
-    size: 175288528,
-    executableSha256: "29a037cf23dab06900496b8828fbc3b545366ef97b33f20012f0e2a9d9d8b471",
+    version: "160.0.8195.93",
+    archiveSha256: "TODO-PIN-160",
+    size: 0, // TODO-PIN-160
+    executableSha256: "TODO-PIN-160",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
@@ -60,30 +62,31 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
 const WINDOWS_BUILD = {
   ...pinned(PINS.windows, "windows-x64", "zip"),
   executable: "chrome.exe",
-  // Pages read and draw at --force-device-scale-factor, and
   // --aliasmode-window-label names the window without touching page titles.
-  hostScale: true,
   windowLabel: true,
   // Behind an HTTP proxy, where WebRTC has no UDP, --fingerprint-webrtc-ip still gives a page
   // an mDNS host candidate and a server-reflexive candidate at that address, and sends nothing.
   webRtcIp: true,
   // --aliasmode-keep-alive keeps the browser running after its last window closes.
   keepAlive: true,
-  // Installed fonts keep their stock sizes, so text is as wide as in any other browser on the computer;
-  // only how text is drawn differs per profile (real-variation.ts on Windows, the engine on Linux).
-  noise: "2,fonts=0",
+  // Per profile: how text is drawn (real-variation.ts on Windows, the engine on Linux), and the curves and
+  // gradients of a canvas that the graphics card draws. Installed fonts keep their stock sizes, so text is as
+  // wide as in any other browser on the computer. WebGL and WebGPU draw as the computer's card does: every card
+  // of one kind draws the same picture, so a changed one marks a browser. Fingerprint Pro and OverpoweredJS
+  // name it an anti-detect browser for that alone.
+  noise: "2,fonts=0,webgl=0",
 };
 // The Mac build is ad-hoc signed by the linker only (not notarized). The app downloads it with
 // curl, which sets no quarantine mark, so Gatekeeper does not check it.
 const MACOS_BUILD = {
   ...pinned(PINS.macosArm64, "macos-arm64", "zip"),
   executable: "Chromium.app/Contents/MacOS/Chromium",
-  hostScale: false,
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
-  // This build has no amount per surface and would take any other value as version 1.
-  noise: "2",
+  // As on the other systems, text keeps its stock widths. Emoji keep their stock drawing too: a stock Mac
+  // draws them from pictures, the same on every Mac, so a change would show.
+  noise: "2,fonts=0,emoji=0,webgl=0",
 };
 const MACOS_X64_BUILD = {
   ...MACOS_BUILD,
@@ -92,7 +95,6 @@ const MACOS_X64_BUILD = {
 const LINUX_BUILD = {
   ...pinned(PINS.linux, "linux-x64", "tar.zst"),
   executable: "chrome",
-  hostScale: false,
   windowLabel: true,
   webRtcIp: true,
   keepAlive: true,
@@ -108,15 +110,13 @@ export function chromiumNoise(platform: NodeJS.Platform): string {
   return chromiumBuild(platform, "").noise;
 }
 const BUILD = chromiumBuild(process.platform, process.arch);
-/** This system's pinned AliasMode Chromium version, e.g. "159.0.8154.34". CI reads it. */
+/** This system's pinned AliasMode Chromium version, e.g. "160.0.8195.93". CI reads it. */
 export const ALIASMODE_CHROMIUM_VERSION = BUILD.version;
 /** The folder under the runtimes root that holds this system's pinned build. CI reads it. */
 export const ALIASMODE_CHROMIUM_RUNTIME_DIR = BUILD.dir;
 export const ALIASMODE_CHROMIUM_ARCHIVE_URL = BUILD.url;
 export const ALIASMODE_CHROMIUM_ARCHIVE_SHA256 = BUILD.archiveSha256;
 export const ALIASMODE_CHROMIUM_EXECUTABLE_SHA256 = BUILD.executableSha256;
-/** The pinned Windows build can draw pages at the display's own scale; an earlier build must get scale 1. */
-export const ALIASMODE_CHROMIUM_HOST_SCALE = WINDOWS_BUILD.hostScale;
 /** The pinned builds take --aliasmode-window-label. */
 export const ALIASMODE_CHROMIUM_WINDOW_LABEL = WINDOWS_BUILD.windowLabel;
 /** The pinned builds show --fingerprint-webrtc-ip behind an HTTP proxy, where WebRTC has no UDP. */
@@ -287,9 +287,12 @@ export function hostDisplayAvail(env: NodeJS.ProcessEnv = process.env): { width:
   return avail && { width: Math.floor(avail.width / scale), height: Math.floor(avail.height / scale) };
 }
 
-/** Chromium 155 on Windows draws pages at the display's scale; every other launch at 1. */
-export function chromiumDeviceScale(hostPlatform: NodeJS.Platform, chromiumRuntime: string | undefined, hostScale: number): number {
-  return hostPlatform === "win32" && chromiumRuntime && ALIASMODE_CHROMIUM_HOST_SCALE ? hostScale : 1;
+/**
+ * The pixel ratio of a profile of this system on a Windows display with this scale and number of lines. No
+ * Mac has 1.25 or 1.5: it draws at 1, or at 2 on a display with more than 1440 lines.
+ */
+export function pixelRatioOf(os: string, scale: number, lines: number): number {
+  return os !== "macos" ? scale : scale >= 1.5 && lines > 1440 ? 2 : 1;
 }
 
 export interface AliasmodeChromiumDeps {
@@ -414,6 +417,25 @@ export async function shareChromiumComponents(userDataDir: string, componentsDir
     }
     const sharedVersion = await manifestVersion(shared);
     if (sharedVersion && compareVersions(newest, sharedVersion) <= 0) await rm(own, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The folder where the profiles of this computer share what Chromium downloads for itself, such as Widevine: the
+ * first profile loads a file through its proxy, the others copy it. The browser checks every file before it uses it.
+ */
+export function sharedDownloadsDir(root: string): string {
+  return join(root, "component-downloads");
+}
+
+/** The browser deletes nothing there, and one file of 7 MB has a new version almost every day. */
+export function pruneSharedDownloads(root: string): void {
+  const dir = sharedDownloadsDir(root);
+  let entries: string[];
+  try { entries = readdirSync(dir); } catch { return; }
+  for (const entry of entries) {
+    const path = join(dir, entry);
+    try { if (Date.now() - statSync(path).mtimeMs > 7 * 24 * 60 * 60_000) rmSync(path, { force: true }); } catch {}
   }
 }
 

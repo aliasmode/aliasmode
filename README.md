@@ -201,6 +201,8 @@ AliasMode is free and open source. Supporters pay for the servers and the engine
 
 [![AliasMode partners](https://aliasmode.com/_am/supporters/logos.svg?tier=partner)](https://aliasmode.com/supporters/)
 
+<a href="https://leaflow.net/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://leaflow.net/badges/sponsored-en-dark.svg"><img src="https://leaflow.net/badges/sponsored-en-light.svg" alt="Sponsored by Leaflow" width="207" height="40"></picture></a>
+
 ## Security
 
 For product help, email [support@aliasmode.com](mailto:support@aliasmode.com). Report vulnerabilities privately to [security@aliasmode.com](mailto:security@aliasmode.com) using the process in [SECURITY.md](SECURITY.md). Do not include cookies, passwords, proxy credentials, TOTP seeds, profile exports, or diagnostic archives in public issues.

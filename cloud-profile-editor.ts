@@ -1,5 +1,6 @@
 import { CloudApiError, type CloudClient } from "./cloud-client.ts";
 import type { PortableProfile } from "./contracts/cloud-v1.ts";
+import { changeSystem } from "./create.ts";
 import { convertMobilePersonaToDesktop, editedProfileHardware, isMobileUserAgent } from "./fingerprint.ts";
 import { lookupExitLocation, type FetchLike } from "./geoip.ts";
 import { mergeCookies, parseStrictCores, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictSeed, parseStrictTimezone } from "./parse.ts";
@@ -135,7 +136,7 @@ export function applyProfileEdits(profile: Profile, set: Record<string, unknown>
     if (profile.engine === "firefox" && platformOs !== (profile.platformOs ?? "")) {
       throw new CloudProfileEditorError("Firefox operating system cannot be changed", 400);
     }
-    profile.platformOs = platformOs;
+    changeSystem(profile, platformOs);
   }
   if ("locale" in set) {
     const locale = normalizeProfileLocale(set.locale);
@@ -290,13 +291,15 @@ export class CloudProfileEditor {
   }
 
   /**
-   * "New identity" for a closed Cloud profile: an empty session and the identity `fresh` makes.
+   * "New identity" for a closed Cloud profile: an empty session and the identity `fresh` makes. `fresh` gets
+   * `stored`, which leaves out what this profile's payload cannot hold: the machine it picks must be the one
+   * the engine will show.
    * Every device then opens the empty session, since it differs from the copy each device kept.
    * `prepare` runs just before the save, so a refusal there leaves Cloud unchanged. Returns the saved profile.
    */
   async newIdentity(
     profileId: string,
-    fresh: (profile: Profile) => Profile,
+    fresh: (profile: Profile, stored: (next: Profile) => Profile) => Profile,
     prepare: (next: Profile) => Promise<void> = async () => {},
     token?: string,
   ): Promise<Profile> {
@@ -305,12 +308,17 @@ export class CloudProfileEditor {
     this.assertClosed(profileId, authoritative.profile.activeOpens.length);
     const { profile } = decodePortableProfile(authoritative.payload);
     if (profile.id !== profileId) throw new Error("Cloud returned a mismatched profile payload");
-    let next = fresh(profile);
-    // Cloud never changes a profile's schema version, so a profile stored before V5 gets no stored identity.
-    if (authoritative.payload.schemaVersion < 5) {
-      const { identity: _identity, ...kept } = next;
-      next = kept;
-    }
+    const { schemaVersion } = authoritative.payload;
+    const stored = (made: Profile): Profile => {
+      if (schemaVersion > 5 || !made.identity) return made;
+      const { identity, ...kept } = made;
+      // Cloud never changes a profile's schema version, so a profile stored before V5 gets no stored identity.
+      if (schemaVersion < 5) return kept;
+      // Likewise the GPU catalogue and the system release: they need V6.
+      const { gpuCatalogue: _gpuCatalogue, osRelease: _osRelease, ...rest } = identity;
+      return { ...kept, identity: rest };
+    };
+    const next = stored(fresh(profile, stored));
     await prepare(next);
     try {
       await this.cloud.updateProfile(profileId, {

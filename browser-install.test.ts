@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   CLOAKBROWSER_WINDOWS_X64_EXECUTABLE_SHA256,
   CLOAKBROWSER_WRAPPER_VERSION,
   installCloakBrowser,
+  realProgramPath,
   sha256FileCached,
   windowsSystemTool,
 } from "./browser-install.ts";
@@ -138,3 +139,18 @@ test("a cached file hash is read again only when the file changes", async () => 
   expect(await sha256FileCached(file, hash)).toBe("replaced");
   expect(reads).toBe(5);
 }, 10_000);
+
+test.skipIf(process.platform === "win32")("the program path on macOS stays its own beside a hard link of a running Chromium", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "aliasmode-program-path-")));
+  dirs.push(dir);
+  for (const folder of ["app", "clone"]) mkdirSync(join(dir, folder));
+  const program = join(dir, "app", "Chromium");
+  writeFileSync(program, "program");
+  linkSync(program, join(dir, "clone", "Chromium"));
+  readFileSync(join(dir, "clone", "Chromium"));
+  symlinkSync(join(dir, "app"), join(dir, "linked"));
+  symlinkSync(program, join(dir, "shortcut"));
+  for (const path of [program, join(dir, "linked", "Chromium"), join(dir, "shortcut")]) {
+    expect(realProgramPath(path, "darwin")).toBe(program);
+  }
+});

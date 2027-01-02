@@ -5618,8 +5618,10 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
     const argsA = launchedArgs.get("profileA")!;
     const argsB = launchedArgs.get("profileB")!;
     expect(argsA).toContain("--fingerprint=11111");
-    expect(argsA).toContain("--fingerprint-screen-width=1440");
-    expect(argsA).toContain("--fingerprint-screen-height=900");
+    // Its first open was on a Windows display of 1440x900 pixels at 125%.
+    expect(argsA).toContain("--fingerprint-screen-width=1152");
+    expect(argsA).toContain("--fingerprint-screen-height=720");
+    expect(argsA).toContain("--fingerprint-pixel-ratio=1.25");
     expect(argsA).toContain("--fingerprint-platform=windows");
     expect(argsA).toContain("--fingerprint-timezone=America/New_York");
     expect(argsA).toContain("--fingerprint-locale=en-US");
@@ -5633,9 +5635,9 @@ test("opening profile A then profile B in Cloud mode keeps each profile's saved 
     expect(argsB).toContain("--fingerprint-timezone=Europe/Berlin");
     expect(argsB).toContain("--fingerprint-locale=de-DE");
     expect(argsB).toContain("--fingerprint-hardware-concurrency=4");
-    // A host GPU is shown only on its own system.
-    expect(argsB.includes("--fingerprint-gpu-host")).toBe(process.platform === "linux");
+    expect(argsB).toContain("--fingerprint-gpu-host");
     expect(argsB).not.toContain("--fingerprint=11111");
+    expect(argsB.join(" ")).not.toContain("--fingerprint-pixel-ratio");
     expect(argsB).not.toContain("--fingerprint-anchor=windows-d3d11-nvidia-0947761dfbe9");
   } finally {
     queue.close();

@@ -324,10 +324,10 @@ export async function proxyPreflight(
   const other: ProxyKind | null = type === "http" ? "socks5" : type === "socks5" ? "http" : null;
   // A host that does not resolve fails as any type.
   if (!other || result.reason === "dns_failed") return { ok: false, type, result };
-  const alternative = await check({ ...proxy, type: other }).catch(() => null);
-  return alternative && (alternative.status === "working" || alternative.status === "unstable")
-    ? { ok: false, type, result, alternative: { type: other, result: alternative } }
-    : { ok: false, type, result };
+  const second = await check({ ...proxy, type: other }).catch(() => null);
+  if (second?.status === "working" || second?.status === "unstable") return { ok: false, type, result, alternative: { type: other, result: second } };
+  // Only a server that speaks a type can refuse the login in it, so that answer says more than the first one.
+  return { ok: false, type, result: second?.reason === "authentication_failed" ? second : result };
 }
 
 export const proxyTypeLabel = (type: string) => (type === "socks5" ? "SOCKS5" : type.toUpperCase());

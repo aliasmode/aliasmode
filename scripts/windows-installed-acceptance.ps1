@@ -1226,7 +1226,9 @@ async def run(*, log, **_):
         $firefoxOwnerProcesses = @($processes | Where-Object {
           (Test-PathWithin ([string]$_.ExecutablePath) $firefoxNodeRoot) -and
           [string]$_.CommandLine -like "*--aliasmode-firefox-owner=*" -and
-          [int]$_.ParentProcessId -eq [int]$firefoxDescriptor.sidecarPid
+          [int]$_.ParentProcessId -eq [int]$firefoxDescriptor.sidecarPid -and
+          # The owner started this browser. The worker that waits for the next profile stays after the close.
+          @($firefoxBrowserProcesses | ForEach-Object { [int]$_.ParentProcessId }) -contains [int]$_.ProcessId
         })
         if ($firefoxBrowserProcesses.Count -gt 0 -and $firefoxOwnerProcesses.Count -gt 0) { break }
         Start-Sleep -Milliseconds 500
@@ -1342,6 +1344,14 @@ async def run(*, log, **_):
         ) {
           throw "installed desktop did not remain ready"
         }
+        $waitingFirefoxWorkerIds = @(
+          Get-CimInstance Win32_Process -Filter "ParentProcessId = $sidecarPid" |
+            Where-Object { [string]$_.CommandLine -like "*--aliasmode-firefox-owner=*" } |
+            ForEach-Object { [int]$_.ProcessId }
+        )
+        if ($waitingFirefoxWorkerIds.Count -ne 1) {
+          throw "installed app keeps $($waitingFirefoxWorkerIds.Count) Firefox workers ready instead of one"
+        }
       } finally {
         $app.Refresh()
         if (-not $app.HasExited) {
@@ -1368,6 +1378,8 @@ async def run(*, log, **_):
         }
       }
       if ($shutdownFailure) { throw $shutdownFailure }
+      # An update must not find the app's node.exe in use.
+      Assert-ProcessIdsExited $waitingFirefoxWorkerIds "waiting Firefox worker"
       for ($attempt = 0; $attempt -lt 30; $attempt++) {
         if (-not (Test-Path -LiteralPath $descriptorPath)) { break }
         Start-Sleep -Milliseconds 500

@@ -76,6 +76,42 @@
     "network-server/epoch-clock-vs-server-time": {
       "reason": "Two clocks read one after the other are up to a few milliseconds apart, in stock too.",
       "match": "\"perfClockDriftMs\":-?[0-3],.*\"workerVsMainMs\":-?[0-3],"
+    },
+    "academic/css-system-colors-vs-os": {
+      "reason": "The app starts a profile without the reduced motion that a test computer can have (Windows servers do); a profile is a desktop with effects.",
+      "compare": ["colors", "forcedColors", "prefersDark", "prefersContrast"]
+    },
+    "gecko-webkit/native-theme-colors-and-scrollbar-vs-claimed-os": {
+      "reason": "The app starts a profile without the reduced motion that a test computer can have (Windows servers do); a profile is a desktop with effects.",
+      "compare": ["claimedOs", "colors", "scrollbarPx", "prefersDark", "forcedColors", "prefersContrastMore"]
+    },
+    "academic/device-memory-value-set": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["type", "inPrototype", "secureContext", "gecko", "hardwareConcurrency"]
+    },
+    "academic/temporal-hardware-attribute-drift": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["now.gpu", "now.cores", "changed", "storageWorks"]
+    },
+    "antibot-re/mobile-identity-consistency": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["mobileUa", "uadMobile", "uadPlatform", "maxTouchPoints", "platform", "vendor", "blink", "anyPointerFine", "anyPointerCoarse", "anyHover", "pointerFine", "hover", "ontouchstart", "TouchEvent", "hardwareConcurrency", "screen", "orientation"]
+    },
+    "creepjs/heap-limit-vs-device-memory": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["hc", "validDm", "heapAbove"]
+    },
+    "fpjs-botd-vastel/heap-limit-vs-device-memory": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["hardwareConcurrency", "brave", "bad"]
+    },
+    "os-engine-consistency/heap-limit-vs-device-memory": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["hasMemory", "cores", "mobile"]
+    },
+    "gecko-webkit/safari-hardware-concurrency-clamp": {
+      "reason": "The profile claims its own memory; everything beside it must be the same.",
+      "compare": ["safariUa", "hardwareConcurrency", "vendor", "userAgentData"]
     }
   }
 }

@@ -66,6 +66,7 @@ import { McpTunnelRuntime } from "./mcp-tunnel.ts";
 import { PendingSyncQueue, PendingSyncRuntime } from "./pending-sync.ts";
 import { encodePortableProfile } from "./portable-profile.ts";
 import { createFirefoxProfileConfig } from "./firefox-config.ts";
+import { keepFirefoxWorkerReady } from "./firefox-runtime.ts";
 import type { Profile, ProfileEngine } from "./types.ts";
 import { SupabaseAuthClient } from "./supabase-auth.ts";
 import { systemProxyFetch } from "./system-proxy.ts";
@@ -392,7 +393,7 @@ function makeLauncher(
   remoteMode = false,
   defaultDataRoot = "profiles",
   ensureSearchProvider = ensureDuckDuckGoDefault,
-  // Local and Cloud profiles share one downloaded Chromium 159 runtime.
+  // Local and Cloud profiles share one downloaded Chromium 160 runtime.
   chromiumRuntimeRoot?: string,
 ): Launcher {
   const unsafeCanary = has(rest, "unsafe-disable-identity-gates");
@@ -436,7 +437,9 @@ function makeLauncher(
 /** Download the browser runtimes that saved and newly saved profiles need, so a first open does not wait. */
 function prefetchBrowserRuntimes(launcher: Launcher, store: ProfileStore): void {
   store.onProfileSaved = (profile) => launcher.prefetchBrowserRuntimes([profile]);
-  launcher.prefetchBrowserRuntimes(store.listProfiles());
+  const profiles = store.listProfiles();
+  launcher.prefetchBrowserRuntimes(profiles);
+  keepFirefoxWorkerReady(profiles.some((profile) => profile.engine === "firefox"));
 }
 
 function makeCloudBrowser(

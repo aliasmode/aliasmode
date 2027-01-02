@@ -487,8 +487,7 @@ test("bulk cookie route sets open browsers now and keeps cookies for closed prof
   expect(await response!.json()).toEqual({ ok: true, count: 2, live: 2, nextStart: 1, errors: [] });
   expect(calls.map((call) => call.ws)).toEqual(["ws://chromium", "firefox://live"]);
   expect(calls[0]!.cookies[0]).toMatchObject({ name: "auth_token", sameSite: "None", secure: true, partitionKey: "https://x.com", expires: 1_800_000_000 });
-  // Firefox has no Chromium cookie partitions.
-  expect(calls[1]!.cookies[0].partitionKey).toBeUndefined();
+  expect(calls[1]!.cookies).toEqual(calls[0]!.cookies);
   expect(s.getPendingCookies("k1closed").map((cookie) => cookie.name)).toEqual(["auth_token", "ct0"]);
 
   // cookies.txt replaces a pending cookie with the same name, domain and path.
@@ -2184,6 +2183,20 @@ test("open Local and Cloud profiles save every field; proxy and fingerprint chan
   }
 });
 
+test("a profile that gets another system gets a release of that system", async () => {
+  const s = store();
+  const { chromiumRuntime: _runtime, ...stored } = s.getProfile("k1d0cd11")!;
+  s.upsertProfile({ ...stored, id: "release1", platformOs: "windows", chromiumRuntime: "aliasmode", identity: { gpuCatalogue: 2, osRelease: 11 } });
+  const save = async (platformOs: string) => {
+    const res = await handleUiRequest(new Request("http://x/ui/api/profiles/release1/update", { method: "POST", body: JSON.stringify({ set: { platformOs } }) }), {} as any, s);
+    expect(res!.status).toBe(200);
+    return s.getProfile("release1")!.identity!.osRelease;
+  };
+  expect(await save("windows")).toBe(11);
+  expect(await save("macos")).toBeGreaterThan(12);
+  s.close();
+});
+
 test("closed fingerprint edits persist and preserve the rest of the identity", async () => {
   for (const engine of ["chromium", "firefox"] as const) {
     const s = store();
@@ -3325,6 +3338,23 @@ test("Services API serves the list and remembers when the user hides the page", 
   expect(mode.servicesHidden).toBe(true);
   expect(await (await hide({ hidden: false }))!.json()).toEqual({ ok: true, hidden: false });
   expect(appConfig.read().servicesHidden).toBeUndefined();
+  s.close();
+});
+
+test("the reminder for profiles without a proxy stays off once the user turned it off", async () => {
+  const s = store();
+  const appConfig = new AppConfigStore(join(mkdtempSync(join(tmpdir(), "aliasmode-ui-reminder-")), "config.json"));
+  appConfig.setMode("local");
+  const off = (value: unknown, type = "application/json") => handleUiRequest(new Request("http://x/ui/api/no-proxy-reminder", {
+    method: "POST", headers: { "content-type": type }, body: JSON.stringify({ off: value }),
+  }), {} as any, s, null, { appConfig });
+  expect((await off(true, "text/plain"))!.status).toBe(415);
+  expect((await off("yes"))!.status).toBe(400);
+  expect(await (await off(true))!.json()).toEqual({ ok: true, off: true });
+  const mode = await handleUiRequest(new Request("http://x/ui/api/app-mode"), {} as any, s, null, { appConfig });
+  expect((await mode!.json()).noProxyReminderOff).toBe(true);
+  expect(await (await off(false))!.json()).toEqual({ ok: true, off: false });
+  expect(appConfig.read().noProxyReminderOff).toBeUndefined();
   s.close();
 });
 
