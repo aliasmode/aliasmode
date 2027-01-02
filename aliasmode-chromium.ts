@@ -24,10 +24,10 @@ const OWN_RELEASE = "aliasmode.1";
 // size from the release's SHA256SUMS.txt, checked by download. Until then no 160 archive installs.
 const PINS = {
   windows: {
-    version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    version: "161.0.8219.17",
+    archiveSha256: "97350c8f61eaa6a6f9cd2f02feb9c02e912f43c19d43ea39e9647d6eff595659",
+    size: 222631626,
+    executableSha256: "8b5d767b2cd8200c137da1ad4097a75c194b50f4f01a00aa6f853f82ff5c9eef",
   },
   macosArm64: {
     version: "160.0.8195.83",
