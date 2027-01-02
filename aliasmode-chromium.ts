@@ -20,32 +20,30 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
 // on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
-// TODO-PIN-160: v160.0.8195.83-aliasmode.1 is not published yet. Fill in each target's two SHA-256 values and archive
-// size from the release's SHA256SUMS.txt, checked by download. Until then no 160 archive installs.
 const PINS = {
   windows: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "d56e71653deb12ce1241b4fad49ac0d901a1020753d18c5512e33e0659e9e987",
+    size: 219966406,
+    executableSha256: "3c011e698091b226804422454859b3068695a5c366b120e10d9ee14d811da990",
   },
   macosArm64: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "6599135ccd91cf9c29face89749c843c9dee6ae57697ca71383ac6c5a6fe0845",
+    size: 167641860,
+    executableSha256: "5ba8f34b9c08c6f78a9d46f1003fb08b0ef52bf2433b33fde8a2861b2167ed6e",
   },
   macosX64: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "e9e9f7df7e79b597dfabcf2cdd2fba285cbac637b989c1d07dcf7d7e8b1316c7",
+    size: 178052648,
+    executableSha256: "8d6c21c88dd79906870fac439892e3a879fe9a1f0957fb1e078e8fc607a13302",
   },
   linux: {
     version: "160.0.8195.83",
-    archiveSha256: "TODO-PIN-160",
-    size: 0, // TODO-PIN-160
-    executableSha256: "TODO-PIN-160",
+    archiveSha256: "59421213769a55a325e4428b88b0802bdb323034e0e3af0ea508ed833b849771",
+    size: 183703310,
+    executableSha256: "fa303822a6b463f235491c16fdbb8929cad9966e41a8867895d15774e197ae39",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
@@ -55,7 +53,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/v${release}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-84", "linux-x64": "gates-candidate-chromium-160-linux-30", "macos-arm64": "gates-candidate-chromium-160-mac-54", "macos-x64": "gates-candidate-chromium-160-mac-55"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }

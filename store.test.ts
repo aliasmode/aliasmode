@@ -62,8 +62,8 @@ test("store persists a Firefox identity and rejects in-place engine conversion",
     engine: "firefox",
     firefox: {
       version: 1,
-      runtimeVersion: "159.0-beta.43",
-      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/159.0", nested: { value: true } },
+      runtimeVersion: "163.0b7-beta.43",
+      config: { "navigator.userAgent": "Mozilla/5.0 Firefox/163.0", nested: { value: true } },
     },
   };
 
@@ -83,7 +83,7 @@ test("a Firefox 152 profile moves to the current engine when the store opens or 
   const dir = mkdtempSync(join(tmpdir(), "aliasmode-firefox-current-"));
   const path = join(dir, "profiles.sqlite");
   const ua152 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0";
-  const uaCurrent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0";
+  const uaCurrent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:163.0) Gecko/20100101 Firefox/163.0";
   const legacy = {
     version: 1 as const, runtimeVersion: "152.0.4-beta.30",
     config: { "navigator.userAgent": ua152, "navigator.platform": "Win32", "screen.width": 1920, timezone: "UTC", fonts: ["Arial"] },
@@ -92,7 +92,7 @@ test("a Firefox 152 profile moves to the current engine when the store opens or 
     let store = new ProfileStore(path);
     for (const id of ["closed152", "running152"]) {
       store.upsertProfile({ ...parseExport(SAMPLE).profiles[0]!, id, ua: uaCurrent, engine: "firefox", locale: "de-DE",
-        firefox: { ...legacy, runtimeVersion: "159.0-beta.43", config: { ...legacy.config, "navigator.userAgent": uaCurrent } } });
+        firefox: { ...legacy, runtimeVersion: "163.0b7-beta.43", config: { ...legacy.config, "navigator.userAgent": uaCurrent } } });
     }
     store.recordLaunch({ profileId: "running152", pid: 1, debugPort: 4321, ws: "firefox://x", startedAt: 1, engine: "firefox" } as any);
     store.close();
@@ -104,7 +104,7 @@ test("a Firefox 152 profile moves to the current engine when the store opens or 
     store = new ProfileStore(path);
     const closed = store.getProfile("closed152")!;
     expect(closed.ua).toBe(uaCurrent);
-    expect(closed.firefox!.runtimeVersion).toBe("159.0-beta.43");
+    expect(closed.firefox!.runtimeVersion).toBe("163.0b7-beta.43");
     const { "navigator.userAgent": migratedUa, ...rest } = closed.firefox!.config;
     expect(migratedUa).toBe(uaCurrent);
     // Everything else of the identity stays, apart from the usual locale completion.
