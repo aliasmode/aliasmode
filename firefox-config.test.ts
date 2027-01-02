@@ -647,14 +647,12 @@ test("a Firefox launch shows its own subset of the stock font list, the same on 
       expect(list).toContain(font);
     }
   }
-  // A Linux profile on another computer also shows what fontconfig's metric aliases answer on Linux.
-  const aliased = ["Arial", "Courier New", "Times New Roman"];
+  // A Linux profile on another computer shows the fonts of its pack alone: the engine answers the names that fontconfig knows.
   for (let seed = 1; seed <= 12; seed++) {
     const own = firefoxLaunchConfig(stocked(seed, "Linux x86_64")).fonts as string[];
     const other = firefoxLaunchConfig(stocked(seed, "Linux x86_64"), undefined, "/data/runtimes/firefox-fonts/linux-1/fonts").fonts as string[];
     for (const font of linuxOwn) expect(own).toContain(font);
-    expect(other).toEqual([...own.filter((font) => !linuxOwn.includes(font)), ...aliased]);
-    expect(other.every((font) => linuxStock.includes(font) || aliased.includes(font))).toBe(true);
+    expect(other).toEqual(own.filter((font) => !linuxOwn.includes(font)));
   }
   // Other OSes never name it.
   for (const platform of ["Win32", "MacIntel"]) expect(firefoxLaunchConfig(stocked(1, platform)).fonts).not.toContain("Noto Color Emoji");
