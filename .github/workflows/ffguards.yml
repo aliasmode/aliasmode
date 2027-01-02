@@ -1,0 +1,39 @@
+name: Firefox tests on Macs (test only)
+on: { push: { branches: [tmp/ff-macguards] } }
+permissions: { contents: read, actions: read }
+env: { FX: "e7bfe0bf005fb62328447003d2931190f5836607", BUILD: "53256937929", PACKS: "52983623971" }
+jobs:
+  guards:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ { name: mac26, runner: macos-26, arch: arm64 } ]
+        part: [ 0, 1, 2 ]
+    name: ${{ matrix.os.name }}-${{ matrix.part }}
+    runs-on: ${{ matrix.os.runner }}
+    timeout-minutes: 85
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: bash
+        run: |
+          set -e; T=$RUNNER_TEMP; mkdir "$T/dl" "$T/b" "$T/out" "$T/packs" "$T/pk"
+          gh run download "$BUILD" -R aliasmode/aliasmode-firefox -n AliasModeBuilds-macos-${{ matrix.os.arch }} -D "$T/dl" &
+          gh run download "$PACKS" -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$T/pk" &
+          git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-firefox "$T/fx" && git -C "$T/fx" checkout -q "$FX"; wait
+          ditto -x -k "$(ls "$T"/dl/*.zip | head -1)" "$T/b"; xattr -cr "$T/b"; test -x "$T/b/AliasMode.app/Contents/MacOS/aliasmode"
+          for s in windows linux macos; do mkdir "$T/packs/$s"; unzip -q "$(ls "$T"/pk/aliasmode-fonts-$s-*.zip | head -1)" -d "$T/packs/$s"; done; rm -r "$T/pk" "$T/dl"
+          python3 -m venv "$T/venv"; "$T/venv/bin/pip" install -q -e "$T/fx/python" fonttools pillow numpy psutil tzdata; "$T/venv/bin/python" "$T/fx/python/scripts/pin-fpgen-model.py" 2>&1 | tail -1
+          sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string; df -h / | tail -1
+      - shell: bash
+        run: |
+          cp scripts/osp/allguards.py scripts/osp/nobo.py "$RUNNER_TEMP/"
+          export ALIASMODE_FONT_PACKS="$RUNNER_TEMP/packs" PYTHONPATH="$RUNNER_TEMP/fx/python/src"
+          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/allguards.py" "$RUNNER_TEMP/fx" "$RUNNER_TEMP/b/AliasMode.app/Contents/MacOS/aliasmode" "$RUNNER_TEMP/out" ${{ matrix.part }} 3 native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings,native-line-endings || true
+          bun scripts/gates/lab.mjs seal "$RUNNER_TEMP/out" "$RUNNER_TEMP/guards.enc"
+      - uses: actions/upload-artifact@v4
+        with: { name: "guards-${{ matrix.os.name }}-${{ matrix.part }}", path: "${{ runner.temp }}/guards.enc" }
