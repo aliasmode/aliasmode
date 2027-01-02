@@ -1,0 +1,64 @@
+name: Several profiles per computer (test only)
+# The lab in several profiles of each engine on each kind of computer: values that all profiles of one computer share.
+on:
+  push: { branches: [tmp/many] }
+permissions: { contents: read }
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: win25, runner: windows-latest, claims: "windows" }
+          - { name: win22, runner: windows-2022, claims: "windows" }
+          - { name: macx, runner: macos-15-intel, claims: "macos windows" }
+          - { name: maca, runner: macos-15, claims: "macos windows" }
+          - { name: mac27, runner: xcode-27, claims: "macos windows" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      GOOGLE_API_KEY: "no"
+      GOOGLE_DEFAULT_CLIENT_ID: "no"
+      GOOGLE_DEFAULT_CLIENT_SECRET: "no"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/gates/lab.mjs unpack site
+      - name: Serve the font packs of the next release
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          d="${RUNNER_TEMP//\\//}/packs-served"
+          again() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 15; done; return 1; }
+          again gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; again gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList '-m','http.server','8733','--bind','127.0.0.1','--directory','$d' -WindowStyle Hidden"
+          else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+          for i in $(seq 40); do curl -sfI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip > /dev/null && break; sleep 1; done; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+          echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
+      - name: Screen and time zone of the profile (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Set-TimeZone -Id "Central Standard Time"
+      - name: The lab in several profiles
+        shell: bash
+        run: |
+          set +e; T="${RUNNER_TEMP//\\//}"; mkdir -p "$T/out" "$T/rt"
+          for seed in 1001 1002 1003; do for os in ${{ matrix.claims }}; do
+            AUDIT_SEED=$seed bun scripts/engine-audit/auditx.ts --site site --out "$T/out/$seed-$os" --runtimes "$T/rt" --only aliasmode-chromium-$os --skip-check > "$T/out/$seed-$os.log" 2>&1
+            echo "$seed $os $? $(ls "$T/out/$seed-$os/lab" | tr '\n' ' ')"
+          done; done
+          true
+      - name: Seal results
+        if: always()
+        shell: bash
+        run: bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" "many-${{ matrix.name }}.enc"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "many-${{ matrix.name }}", path: "many-${{ matrix.name }}.enc", if-no-files-found: warn }
