@@ -1,0 +1,90 @@
+name: Requests past the proxy (test only)
+'on':
+  push:
+    branches:
+    - tmp/outside
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: win25
+          runner: windows-2025
+          own: windows
+        - name: win11arm
+          runner: windows-11-arm
+          own: windows
+        - name: mac26
+          runner: macos-26
+          own: macos
+        - name: mac15x
+          runner: macos-15-intel
+          own: macos
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      GATES_LAB_KEY: ${{ secrets.GATES_LAB_KEY }}
+      FORCEGL: 'true'
+      START: '0'
+      GOOGLE_API_KEY: 'no'
+      GOOGLE_DEFAULT_CLIENT_ID: 'no'
+      GOOGLE_DEFAULT_CLIENT_SECRET: 'no'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.2.21
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - run: bun install --frozen-lockfile
+    - name: Serve the font packs of the next release
+      shell: bash
+      run: 'd="${RUNNER_TEMP//\\//}/packs-served"
+
+        again() { for i in 1 2 3 4 5; do "$@" && return 0; sleep 15; done; return 1; }
+
+        again gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; again gh release download aliasmode-runtime-159.0-beta.43-r2 -R aliasmode/aliasmode-firefox -p aliasmode-fonts-linux-2.zip -D "$d" --clobber; ls "$d"
+
+        if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Start-Process python -ArgumentList ''-m'',''http.server'',''8733'',''--bind'',''127.0.0.1'',''--directory'',''$d'' -WindowStyle Hidden"
+
+        else nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 & fi
+
+        for i in $(seq 40); do curl -sfI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip > /dev/null && break; sleep 1; done; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+
+        echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
+
+        '
+    - name: Screen and time zone of the profile (Windows)
+      if: runner.os == 'Windows'
+      shell: powershell
+      run: 'if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+
+        Set-TimeZone -Id "Central Standard Time"
+
+        '
+    - name: Browsers
+      shell: bash
+      run: "set -e; T=\"${RUNNER_TEMP//\\\\//}\"; V=163.0b7; B=https://ftp.mozilla.org/pub/firefox/releases/$V; n=${{ matrix.own == 'windows' && 'win64/chrome-win64' || runner.arch == 'ARM64' && 'mac-arm64/chrome-mac-arm64' || 'mac-x64/chrome-mac-x64' }}\ncurl -fsSL --retry 6 --retry-all-errors -o \"$T/cft.zip\" \"https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.83/$n.zip\"; mkdir -p \"$T/cft\" \"$T/stock\" \"$T/c/x\" \"$T/f/x\"\nif [ \"$RUNNER_OS\" = Windows ]; then ct=gates-candidate-chromium-160-83; cp='*windows-x64.zip'; fp='*win.x86_64*'; elif [ \"$RUNNER_ARCH\" = ARM64 ]; then ct=gates-candidate-chromium-160-mac-52; cp='aliasmode-chromium-*macos-arm64.zip'; fp='*mac.arm64*'; else ct=gates-candidate-chromium-160-mac-53; cp='aliasmode-chromium-*macos-x64.zip'; fp='*mac.x86_64*'; fi\n[ \"$ct\" = - ] || gh release download \"$ct\" -R aliasmode/aliasmode-chromium -p \"$cp\" -D \"$T/c\"; [ \"gates-candidate-firefox-163-34\" = - ] || gh release download \"gates-candidate-firefox-163-34\" -R aliasmode/aliasmode-firefox -p \"$fp\" -D \"$T/f\"; ls \"$T/c\" \"$T/f\"\nif [ \"$RUNNER_OS\" = Windows ]; then 7z x -y \"-o$(cygpath -w \"$T/cft\")\" \"$(cygpath -w \"$T/cft.zip\")\" > /dev/null; chrome=$(ls \"$T\"/cft/*/chrome.exe); (cd \"$T/c/x\"; 7z x -y ../*.zip > /dev/null); (cd \"$T/f/x\"; 7z x -y ../*.zip > /dev/null)\n  curl -fsSL --retry 6 --retry-all-errors -o \"$T/ff.exe\" \"$B/${{ runner.arch == 'ARM64' && 'win64-aarch64' || 'win64' }}/en-US/Firefox%20Setup%20$V.exe\"; 7z x \"$T/ff.exe\" \"-o$T/stock\" -y > /dev/null; rm -f \"$T/stock/core/updater.exe\"; stock=$T/stock/core/firefox.exe\n  ours=$(find \"$T/c/x\" -name chrome.exe | head -1); ff=$(find \"$T/f/x\" -name aliasmode.exe | head -1); for e in \"$chrome\" \"$ours\"; do MSYS_NO_PATHCONV=1 icacls \"$(cygpath -w \"$(dirname \"$e\")\")\" /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T > /dev/null; done\nelse ditto -x -k \"$T/cft.zip\" \"$T/cft\"; chrome=$(ls \"$T\"/cft/*/*.app/Contents/MacOS/* | head -1); ditto -x -k \"$T\"/c/aliasmode-chromium-*.zip \"$T/c/x\"; ditto -x -k \"$T\"/f/*.zip \"$T/f/x\"\n  curl -fsSL --retry 6 --retry-all-errors -o \"$T/ff.dmg\" \"$B/mac/en-US/Firefox%20$V.dmg\"; hdiutil attach -nobrowse -readonly -mountpoint \"$T/ffmnt\" \"$T/ff.dmg\" | tail -1; cp -R \"$T/ffmnt/Firefox.app\" \"$T/stock/\"; hdiutil detach \"$T/ffmnt\"; stock=$T/stock/Firefox.app/Contents/MacOS/firefox\n  ours=$(find \"$T/c/x\" -path '*Contents/MacOS/*' -type f -perm +111 | grep -v 'Framework\\|Helper' | head -1); ff=$(find \"$T/f/x\" -path '*Contents/MacOS/aliasmode' | head -1); fi\nfor f in \"$chrome\" \"$stock\" \"$ours\" \"$ff\"; do test -f \"$f\"; done; { echo \"CHROME=$chrome\"; echo \"FFSTOCK=$stock\"; echo \"OURS=$ours\"; echo \"FFOURS=$ff\"; } >> \"$GITHUB_ENV\"\n"
+      if: runner.os != 'Linux'
+    - name: Look
+      shell: bash
+      run: 'bash scripts/osp/out.sh ${{ matrix.own }} "${RUNNER_TEMP//\\//}/out" > "${RUNNER_TEMP//\\//}/out.log" 2>&1; mv "${RUNNER_TEMP//\\//}/out.log" "${RUNNER_TEMP//\\//}/out/log.txt"; echo done
+
+        '
+    - name: Seal results
+      if: always()
+      shell: bash
+      run: 'bun scripts/gates/lab.mjs seal "${RUNNER_TEMP//\\//}/out" "out-${{ matrix.name }}.enc"
+
+        '
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: out-${{ matrix.name }}
+        path: out-${{ matrix.name }}.enc
+        if-no-files-found: warn
