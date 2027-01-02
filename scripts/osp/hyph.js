@@ -1,0 +1,10 @@
+(async () => {
+  const W = { "en-us": "hyphenation university development information considerable representative photography recommendation project present record associate democracy knowledge temperature yesterday",
+    "en-gb": "hyphenation university development information photography democracy knowledge temperature organisation", "en": "hyphenation photography democracy knowledge", "de": "Donaudampfschifffahrt Silbentrennung Universität Entwicklung Zusammenarbeit Wirtschaftswachstum backen Zucker",
+    "fr": "développement université information malheureusement extraordinaire", "es": "desarrollo universidad información extraordinario ferrocarril", "it": "università informazione straordinario sviluppo", "nl": "ontwikkeling universiteit verantwoordelijkheid",
+    "pt": "desenvolvimento universidade extraordinário", "ru": "университет информация развитие необыкновенный", "pl": "uniwersytet rozwój nadzwyczajny odpowiedzialność", "sv": "universitet utveckling ansvarighet", "da": "universitet udvikling ansvarlighed",
+    "fi": "yliopisto kehittäminen vastuullisuus", "hu": "egyetem fejlesztés felelősség", "tr": "üniversite geliştirme sorumluluk", "cs": "univerzita rozvoj zodpovědnost", "el": "πανεπιστήμιο ανάπτυξη πληροφορία", "uk": "університет розвиток відповідальність", "hi": "विश्वविद्यालय जानकारी", "la": "universitas", "hr": "sveučilište razvoj" };
+  const go = () => { const r = {}; for (const l in W) r[l] = W[l].split(" ").map((w) => { const d = document.createElement("div"); d.lang = l; d.style.cssText = "position:absolute;left:0;top:0;font:20px sans-serif;width:0;hyphens:auto"; d.textContent = w; document.body.append(d);
+    const t = d.firstChild; let o = "", y = null; for (let i = 0; i < w.length; i++) { const g = document.createRange(); g.setStart(t, i); g.setEnd(t, i + 1); const b = g.getClientRects(); const c = b.length ? b[b.length - 1].top : y; if (y !== null && c > y + 5) o += "-"; y = c; o += w[i]; } d.remove(); return o; }).join(" "); return r; };
+  go(); await new Promise((f) => setTimeout(f, 4000)); return go();
+})()
