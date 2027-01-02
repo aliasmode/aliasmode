@@ -617,12 +617,11 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
 };
 
 /**
- * Families that a profile of another OS than this computer's shows beside the stock list. Windows: what the
- * list lacks of the font pack, as on macOS. Linux: fontconfig's standard metric aliases answer Arial, Courier New and Times
- * New Roman with Arimo, Cousine and Tinos (measured in stock Firefox on Linux); on another OS they are that
- * computer's own, with the same metrics.
+ * Families that a profile of another OS than this computer's shows beside the stock list: what that list
+ * lacks of the font pack. A Linux profile has none, because the engine itself answers Arial, Courier New and
+ * Times New Roman with Arimo, Cousine and Tinos, as fontconfig does.
  */
-const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
+const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_FONTS };
 
 /**
  * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
