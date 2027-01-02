@@ -208,11 +208,11 @@ test("Linux x64 installs AliasMode's own 160 build from its zstd tar archive", a
   expect(executable).toBe(join(root, "chromium-160.0.8195.83-aliasmode.1", "chrome"));
   expect(executable).toBe(aliasmodeChromiumExecutable(root, "linux"));
   expect(downloads).toEqual([
-    "https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-linux-28/aliasmode-chromium-160.0.8195.83-linux-x64.tar.zst",
+    "https://github.com/aliasmode/aliasmode-chromium/releases/download/gates-candidate-chromium-160-linux-30/aliasmode-chromium-160.0.8195.83-linux-x64.tar.zst",
   ]);
   expect([linux.archiveSha256, linux.executableSha256]).toEqual([
-    "29b3446c706398014591f3a261b442077ab2cadf116087c12797a58e3c509716",
-    "8bd089357ed3c081c674dbad5f7a7f391b419d6ed9363d6443ee8c0db83f9539",
+    "59421213769a55a325e4428b88b0802bdb323034e0e3af0ea508ed833b849771",
+    "fa303822a6b463f235491c16fdbb8929cad9966e41a8867895d15774e197ae39",
   ]);
   expect(readdirSync(root)).toEqual(["chromium-160.0.8195.83-aliasmode.1"]);
 });

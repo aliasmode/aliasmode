@@ -41,9 +41,9 @@ const PINS = {
   },
   linux: {
     version: "160.0.8195.83",
-    archiveSha256: "29b3446c706398014591f3a261b442077ab2cadf116087c12797a58e3c509716",
-    size: 183657200,
-    executableSha256: "8bd089357ed3c081c674dbad5f7a7f391b419d6ed9363d6443ee8c0db83f9539",
+    archiveSha256: "59421213769a55a325e4428b88b0802bdb323034e0e3af0ea508ed833b849771",
+    size: 183703310,
+    executableSha256: "fa303822a6b463f235491c16fdbb8929cad9966e41a8867895d15774e197ae39",
   },
 };
 /** One target's pin with the names that follow from it: the archive's folder, its URL and the runtime folder. */
@@ -53,7 +53,7 @@ function pinned(pin: (typeof PINS)[keyof typeof PINS], target: string, extension
   return {
     ...pin,
     root,
-    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-84", "macos-arm64": "gates-candidate-chromium-160-mac-52", "macos-x64": "gates-candidate-chromium-160-mac-53", "linux-x64": "gates-candidate-chromium-160-linux-28"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
+    url: `https://github.com/aliasmode/aliasmode-chromium/releases/download/${({"windows-x64": "gates-candidate-chromium-160-84", "macos-arm64": "gates-candidate-chromium-160-mac-52", "macos-x64": "gates-candidate-chromium-160-mac-53", "linux-x64": "gates-candidate-chromium-160-linux-30"} as Record<string, string>)[target] ?? `v${release}`}/${root}.${extension}`,
     dir: `chromium-${release}`,
   };
 }
