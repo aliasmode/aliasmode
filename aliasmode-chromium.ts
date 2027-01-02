@@ -420,6 +420,25 @@ export async function shareChromiumComponents(userDataDir: string, componentsDir
   }
 }
 
+/**
+ * The folder where the profiles of this computer share what Chromium downloads for itself, such as Widevine: the
+ * first profile loads a file through its proxy, the others copy it. The browser checks every file before it uses it.
+ */
+export function sharedDownloadsDir(root: string): string {
+  return join(root, "component-downloads");
+}
+
+/** The browser deletes nothing there, and one file of 7 MB has a new version almost every day. */
+export function pruneSharedDownloads(root: string): void {
+  const dir = sharedDownloadsDir(root);
+  let entries: string[];
+  try { entries = readdirSync(dir); } catch { return; }
+  for (const entry of entries) {
+    const path = join(dir, entry);
+    try { if (Date.now() - statSync(path).mtimeMs > 7 * 24 * 60 * 60_000) rmSync(path, { force: true }); } catch {}
+  }
+}
+
 /** The pinned archive of one system and processor. */
 export function aliasmodeChromiumArchive(platform: NodeJS.Platform, arch: string = process.arch): { url: string; archiveSha256: string; executableSha256: string } {
   const { url, archiveSha256, executableSha256 } = chromiumBuild(platform, arch);

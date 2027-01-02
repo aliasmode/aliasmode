@@ -60,7 +60,9 @@ test("old profiles launch with byte-identical arguments", () => {
       const profile = store.getProfile(id)!;
       // macOS profiles do not open on Windows; every other pair can.
       if (hostPlatform === "win32" && profile.platformOs === "macos" && profile.chromiumRuntime) continue;
-      result[`${hostPlatform}-${hostArch} ${id}`] = launcher.buildArgs(profile, 9333, "/data/profile", [], undefined, false, false, "203.0.113.9");
+      // The folder of shared downloads belongs to this computer, not to the profile.
+      result[`${hostPlatform}-${hostArch} ${id}`] = launcher.buildArgs(profile, 9333, "/data/profile", [], undefined, false, false, "203.0.113.9")
+        .filter((arg) => !arg.startsWith("--aliasmode-shared-downloads="));
     }
     store.close();
   }

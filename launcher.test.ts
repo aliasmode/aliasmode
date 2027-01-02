@@ -4637,6 +4637,18 @@ test("on a Mac, a profile's compiled shaders have a folder of their own, which g
   store.close();
 });
 
+test("profiles of AliasMode Chromium share what the browser downloads for itself", () => {
+  const store = seeded();
+  const profile = store.getProfile("k1d0cd11")!;
+  for (const hostPlatform of ["win32", "darwin", "linux"] as const) {
+    const launcher = new Launcher({ store, binaryPath: "/fake", dataRoot: "/fake/profiles", hostPlatform, findProfileDirHolderPids: async () => [] });
+    const given = (chromiumRuntime?: "aliasmode") => launcher.buildArgs({ ...profile, chromiumRuntime }, 9333, "/data", [])
+      .filter((arg) => arg.startsWith("--aliasmode-shared-downloads="));
+    expect([given("aliasmode"), given()]).toEqual([[`--aliasmode-shared-downloads=${join("/fake", "runtimes", "component-downloads")}`], []]);
+  }
+  store.close();
+});
+
 test("clearCache refuses ids that escape the data root (path-traversal safety)", async () => {
   const store = seeded(); // only knows k1d0cd11
   const f = fleet();
