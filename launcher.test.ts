@@ -4644,7 +4644,7 @@ test("profiles of AliasMode Chromium share what the browser downloads for itself
     const launcher = new Launcher({ store, binaryPath: "/fake", dataRoot: "/fake/profiles", hostPlatform, findProfileDirHolderPids: async () => [] });
     const given = (chromiumRuntime?: "aliasmode") => launcher.buildArgs({ ...profile, chromiumRuntime }, 9333, "/data", [])
       .filter((arg) => arg.startsWith("--aliasmode-shared-downloads="));
-    expect([given("aliasmode"), given()]).toEqual([[`--aliasmode-shared-downloads=${join("/fake", "runtimes", "component-downloads")}`], []]);
+    expect([given("aliasmode"), given()]).toEqual([[`--aliasmode-shared-downloads=${resolve("/fake/runtimes/component-downloads")}`], []]);
   }
   store.close();
 });
