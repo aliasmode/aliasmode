@@ -780,14 +780,16 @@ const macScript = (serif: string, sans = serif) => [serif, sans, `Menlo, ${sans}
  * language group, and for emoji, on Windows and macOS (font.name-list.* in modules/libpref/init/
  * all.js of FIREFOX_159_0_RELEASE; font.name.* are empty). A group or a family that is missing here
  * has no font on a stock computer: Firefox draws it in the default font of the OS (Arial, Helvetica;
- * measured), and so does the engine. Linux: its stock emoji list, LINUX_LATIN for every group, and
- * for Chinese, Japanese and Korean the pack's Noto Sans face of the language, as fontconfig picks.
+ * measured), and so does the engine. Linux: its stock emoji list, LINUX_LATIN for every group, the
+ * pack's math font of Firefox's list first for formulas, and for Chinese, Japanese and Korean the
+ * pack's Noto Sans face of the language, as fontconfig picks.
  */
 const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, string[]> }> = {
   linux: {
     emoji: "Noto Color Emoji, Twemoji Mozilla",
     groups: {
       ...Object.fromEntries(LANGUAGE_GROUPS.map((group) => [group, LINUX_LATIN])),
+      "x-math": [`STIX Two Math, ${LINUX_LATIN[0]}`, ...LINUX_LATIN.slice(1)],
       ja: Array(4).fill("Noto Sans JP"), ko: Array(4).fill("Noto Sans KR"), "zh-CN": Array(4).fill("Noto Sans SC"),
       "zh-TW": Array(4).fill("Noto Sans TC"), "zh-HK": Array(4).fill("Noto Sans TC"),
     },
