@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { windowsSystemTool } from "./browser-install.ts";
@@ -20,7 +20,9 @@ import {
   LINUX_CHROMIUM_APPARMOR_PROFILE,
   linuxChromiumSandboxBlocked,
   pruneBrowserRuntimes,
+  pruneSharedDownloads,
   shareChromiumComponents,
+  sharedDownloadsDir,
   supportsChromium155Host,
   type AliasmodeChromiumDeps,
 } from "./aliasmode-chromium.ts";
@@ -519,6 +521,22 @@ test("removes runtimes and parts that are no longer pinned, but not one a live b
   pruneBrowserRuntimes(root, [live, "D:\\elsewhere\\chrome.exe"], "win32", "x64");
   expect(readdirSync(root).sort()).toEqual(kept.sort());
   pruneBrowserRuntimes(join(root, "missing"), [], "win32", "x64");
+});
+
+test("shared downloads older than a week go", () => {
+  const root = mkdtempSync(join(tmpdir(), "aliasmode-downloads-"));
+  pruneSharedDownloads(root);
+  const dir = sharedDownloadsDir(root);
+  mkdirSync(dir);
+  const days = (name: string, age: number) => {
+    writeFileSync(join(dir, name), "x");
+    const at = Date.now() / 1000 - age * 24 * 60 * 60;
+    utimesSync(join(dir, name), at, at);
+  };
+  days("new", 6);
+  days("old", 8);
+  pruneSharedDownloads(root);
+  expect(readdirSync(dir)).toEqual(["new"]);
 });
 
 test("Linux blocks the Chrome sandbox only when AppArmor restricts user namespaces and our profile is missing", () => {

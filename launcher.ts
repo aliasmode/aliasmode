@@ -88,7 +88,9 @@ import {
   hostDisplaySize,
   pixelRatioOf,
   pruneBrowserRuntimes,
+  pruneSharedDownloads,
   shareChromiumComponents,
+  sharedDownloadsDir,
   supportsChromium155Host,
 } from "./aliasmode-chromium.ts";
 
@@ -1257,6 +1259,7 @@ export class Launcher {
       this.runtimesPruned = true;
       const inUse = this.store.listLaunches().flatMap((launch) => launch.binaryPath ? [launch.binaryPath] : []);
       pruneBrowserRuntimes(this.chromiumRuntimeRoot, inUse, this.hostPlatform, this.hostArch);
+      pruneSharedDownloads(this.chromiumRuntimeRoot);
     }
     const chromium = profiles.filter((profile) => (profile.engine ?? "chromium") === "chromium");
     if (chromium.some((profile) => !profile.chromiumRuntime) && this.downloadsCloakBrowser()) {
@@ -1648,6 +1651,7 @@ export class Launcher {
     // Pages find the app's own local services and remote-desktop servers on this computer closed.
     if (profile.chromiumRuntime) args.push(`--aliasmode-closed-loopback-ports=${this.closedLoopbackPorts(relayPort)}`);
     if (profile.chromiumRuntime && this.hostPlatform === "darwin") args.push(`--aliasmode-shader-cache=${macShaderCacheName(profile.id)}`);
+    if (profile.chromiumRuntime) args.push(`--aliasmode-shared-downloads=${sharedDownloadsDir(this.chromiumRuntimeRoot)}`);
     // We launch the raw stealth chromium binary, which behaves like stock
     // Chromium: the PRESENCE of --headless (any value, even "false") turns
     // headless ON. So headful = omit the flag entirely; headless = pass it.
