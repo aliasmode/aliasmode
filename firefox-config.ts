@@ -598,12 +598,11 @@ const MISSING_STOCK_FONTS: Partial<Record<PersonaOs, string[]>> = {
 };
 
 /**
- * Families that a profile of another OS than this computer's shows beside the stock list. Windows: what the
- * list lacks of the font pack, as on macOS. Linux: fontconfig's standard metric aliases answer Arial, Courier New and Times
- * New Roman with Arimo, Cousine and Tinos (measured in stock Firefox on Linux); on another OS they are that
- * computer's own, with the same metrics.
+ * Families that a profile of another OS than this computer's shows beside the stock list: what that list
+ * lacks of the font pack. A Linux profile has none, because the engine itself answers Arial, Courier New and
+ * Times New Roman with Arimo, Cousine and Tinos, as fontconfig does.
  */
-const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_FONTS, linux: ["Arial", "Courier New", "Times New Roman"] };
+const PACK_FONTS: Partial<Record<PersonaOs, string[]>> = { windows: WINDOWS_11_FONTS, macos: MACOS_FONTS };
 
 /**
  * Families of a Linux computer that the engine's stock list lacks. The engine shows a family only
@@ -781,14 +780,16 @@ const macScript = (serif: string, sans = serif) => [serif, sans, `Menlo, ${sans}
  * language group, and for emoji, on Windows and macOS (font.name-list.* in modules/libpref/init/
  * all.js of FIREFOX_159_0_RELEASE; font.name.* are empty). A group or a family that is missing here
  * has no font on a stock computer: Firefox draws it in the default font of the OS (Arial, Helvetica;
- * measured), and so does the engine. Linux: its stock emoji list, LINUX_LATIN for every group, and
- * for Chinese, Japanese and Korean the pack's Noto Sans face of the language, as fontconfig picks.
+ * measured), and so does the engine. Linux: its stock emoji list, LINUX_LATIN for every group, the
+ * pack's math font of Firefox's list first for formulas, and for Chinese, Japanese and Korean the
+ * pack's Noto Sans face of the language, as fontconfig picks.
  */
 const PERSONA_FONTS: Record<PersonaOs, { emoji: string; groups: Record<string, string[]> }> = {
   linux: {
     emoji: "Noto Color Emoji, Twemoji Mozilla",
     groups: {
       ...Object.fromEntries(LANGUAGE_GROUPS.map((group) => [group, LINUX_LATIN])),
+      "x-math": [`STIX Two Math, ${LINUX_LATIN[0]}`, ...LINUX_LATIN.slice(1)],
       ja: Array(4).fill("Noto Sans JP"), ko: Array(4).fill("Noto Sans KR"), "zh-CN": Array(4).fill("Noto Sans SC"),
       "zh-TW": Array(4).fill("Noto Sans TC"), "zh-HK": Array(4).fill("Noto Sans TC"),
     },

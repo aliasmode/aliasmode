@@ -644,7 +644,8 @@ test("the time limit is for the SOCKS5 proxy, not for the host behind it", async
   const silent = await stalledUpstream();
   const open = (port: number) => openSocks5Tunnel({ type: "socks5", host: "127.0.0.1", port: String(port), user: "", pass: "" }, "slow.test", 443, 100);
   (await open(up.port)).destroy();
-  await expect(open(silent.port)).rejects.toThrow("timed out");
+  // Not `.rejects`: it waits in an event loop of its own, and on Windows a socket that closes there damages Bun's memory.
+  expect(await open(silent.port).then(() => "opened", (error: Error) => error.message)).toContain("timed out");
   up.close();
   silent.close();
 });
