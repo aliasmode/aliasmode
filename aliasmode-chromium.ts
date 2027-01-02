@@ -20,29 +20,29 @@ import { runCurlDirectFirst } from "./system-proxy.ts";
 // A new build changes a target's version, its two SHA-256 values and its archive size. A system can stay
 // on an earlier build. Every pin is in this block; names, runtime folders and download URLs derive from it.
 const OWN_RELEASE = "aliasmode.1";
-// TODO-PIN-160: v160.0.8195.83-aliasmode.1 is not published yet. Fill in each target's two SHA-256 values and archive
+// TODO-PIN-160: v160.0.8195.93-aliasmode.1 is not published yet. Fill in each target's two SHA-256 values and archive
 // size from the release's SHA256SUMS.txt, checked by download. Until then no 160 archive installs.
 const PINS = {
   windows: {
-    version: "160.0.8195.83",
+    version: "160.0.8195.93",
     archiveSha256: "TODO-PIN-160",
     size: 0, // TODO-PIN-160
     executableSha256: "TODO-PIN-160",
   },
   macosArm64: {
-    version: "160.0.8195.83",
+    version: "160.0.8195.93",
     archiveSha256: "TODO-PIN-160",
     size: 0, // TODO-PIN-160
     executableSha256: "TODO-PIN-160",
   },
   macosX64: {
-    version: "160.0.8195.83",
+    version: "160.0.8195.93",
     archiveSha256: "TODO-PIN-160",
     size: 0, // TODO-PIN-160
     executableSha256: "TODO-PIN-160",
   },
   linux: {
-    version: "160.0.8195.83",
+    version: "160.0.8195.93",
     archiveSha256: "TODO-PIN-160",
     size: 0, // TODO-PIN-160
     executableSha256: "TODO-PIN-160",
@@ -110,7 +110,7 @@ export function chromiumNoise(platform: NodeJS.Platform): string {
   return chromiumBuild(platform, "").noise;
 }
 const BUILD = chromiumBuild(process.platform, process.arch);
-/** This system's pinned AliasMode Chromium version, e.g. "160.0.8195.83". CI reads it. */
+/** This system's pinned AliasMode Chromium version, e.g. "160.0.8195.93". CI reads it. */
 export const ALIASMODE_CHROMIUM_VERSION = BUILD.version;
 /** The folder under the runtimes root that holds this system's pinned build. CI reads it. */
 export const ALIASMODE_CHROMIUM_RUNTIME_DIR = BUILD.dir;
