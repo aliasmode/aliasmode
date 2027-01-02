@@ -1,5 +1,6 @@
 import { CloudApiError, type CloudClient } from "./cloud-client.ts";
 import type { PortableProfile } from "./contracts/cloud-v1.ts";
+import { automaticScreen } from "./create.ts";
 import { convertMobilePersonaToDesktop, editedProfileHardware, isMobileUserAgent } from "./fingerprint.ts";
 import { lookupExitLocation, type FetchLike } from "./geoip.ts";
 import { mergeCookies, parseStrictCores, parseStrictProxy, parseStrictResolution, parseStrictPlatformOs, parseStrictSeed, parseStrictTimezone } from "./parse.ts";
@@ -109,7 +110,16 @@ function editView(profile: Profile, expectedVersion: number): CloudProfileEditVi
   };
 }
 
-export function applyProfileEdits(profile: Profile, set: Record<string, unknown>): boolean {
+/**
+ * How a blank screen in `set` is read. Only the edit dialog passes "automatic", because its cleared
+ * Screen field asks for the automatic screen; every other caller keeps the invalid-resolution error,
+ * so an update file or an API call cannot silently reset a saved screen.
+ */
+export interface ProfileEditOptions {
+  blankResolution?: "automatic" | "reject";
+}
+
+export function applyProfileEdits(profile: Profile, set: Record<string, unknown>, options: ProfileEditOptions = {}): boolean {
   if ("engine" in set && set.engine !== (profile.engine ?? "chromium")) {
     throw new CloudProfileEditorError("profile engine cannot be changed", 400);
   }
@@ -123,7 +133,9 @@ export function applyProfileEdits(profile: Profile, set: Record<string, unknown>
   if ("emailPassword" in set) profile.emailPassword = String(set.emailPassword ?? "");
   if ("twofa" in set) profile.twofa = String(set.twofa ?? "");
   if ("resolution" in set) {
-    const resolution = parseStrictResolution(set.resolution);
+    // Only the edit dialog's blank screen goes back to the automatic choice of a new profile.
+    const blank = options.blankResolution === "automatic" && !String(set.resolution ?? "").trim();
+    const resolution = blank ? automaticScreen(profile.engine ?? "chromium", profile.chromiumRuntime) : parseStrictResolution(set.resolution);
     if (profile.engine === "firefox" && (resolution.width !== profile.screenWidth || resolution.height !== profile.screenHeight)) {
       setFirefoxScreen(profile, resolution.width, resolution.height);
     }
@@ -214,6 +226,7 @@ export class CloudProfileEditor {
     profileId: string,
     expectedVersion: number,
     set: Record<string, unknown>,
+    options: ProfileEditOptions = {},
   ): Promise<void> {
     assertSafeProfileId(profileId);
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
@@ -232,7 +245,7 @@ export class CloudProfileEditor {
     let updateVersion = expectedVersion;
     if (destination !== profile.group) {
       // Validate all supplied fields before the move commits independently.
-      applyProfileEdits({ ...profile }, set);
+      applyProfileEdits({ ...profile }, set, options);
       const moved = await this.cloud.moveProfile(profileId, { destination, expectedVersion });
       updateVersion = moved.profile.version;
       authoritative = await this.cloud.getProfile(profileId);
@@ -243,7 +256,7 @@ export class CloudProfileEditor {
       profile = decodePortableProfile(authoritative.payload).profile;
       if (profile.id !== profileId) throw new Error("Cloud returned a mismatched profile payload");
     }
-    const proxyChanged = applyProfileEdits(profile, set);
+    const proxyChanged = applyProfileEdits(profile, set, options);
     if (proxyChanged && profile.proxy && !("timezone" in set) && !profile.timezoneManual) {
       const exit = await lookupExitLocation(profile.proxy, this.timezoneFetch).catch(() => null);
       if (exit) { profile.locale = localeAfterProxyExit(profile, exit); profile.timezone = exit.timezone; }
