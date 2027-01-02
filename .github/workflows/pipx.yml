@@ -1,0 +1,39 @@
+name: Small windows in a loop (test only)
+on: { push: { branches: [tmp/pipx] } }
+permissions: { contents: read, actions: read }
+env: { FX: "e7bfe0bf005fb62328447003d2931190f5836607", BUILD: "53256937929", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }
+jobs:
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ { name: m, os: macos, mode: video, n: 24, cdb: "", head: "" }, { name: w, os: windows, mode: video, n: 24, cdb: "", head: "" }, { name: l, os: linux, mode: video, n: 24, cdb: "", head: "" }, { name: a, os: "windows,macos,linux", mode: all, n: 6, cdb: "", head: "" } ]
+    name: ${{ matrix.part.name }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env: { GATES_LAB_KEY: "${{ secrets.GATES_LAB_KEY }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: bash
+        run: |
+          set -e; T="${RUNNER_TEMP//\\//}"; mkdir "$T/dl" "$T/b" "$T/out" "$T/dumps"
+          gh run download "$BUILD" -R aliasmode/aliasmode-firefox -n AliasModeBuilds-windows-x86_64 -D "$T/dl" &
+          git clone -q --filter=blob:none https://github.com/aliasmode/aliasmode-firefox "$T/fx" && git -C "$T/fx" checkout -q "$FX"; wait
+          7z x -y "-o$(cygpath -w "$T/b")" "$(cygpath -w "$(ls "$T"/dl/*.zip | head -1)")" > /dev/null; test -f "$T/b/aliasmode.exe"
+          pip install -q -e "$T/fx/python" fonttools pillow numpy psutil tzdata; python "$T/fx/python/scripts/pin-fpgen-model.py" 2>&1 | tail -1
+          powershell -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
+      - shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\aliasmode.exe'
+          New-Item -Force -Path $k | Out-Null
+          New-ItemProperty -Force -Path $k -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\dumps" | Out-Null
+          New-ItemProperty -Force -Path $k -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+          New-ItemProperty -Force -Path $k -Name DumpCount -PropertyType DWord -Value 20 | Out-Null
+      - shell: bash
+        run: USECDB="${{ matrix.part.cdb }}" bash scripts/osp/pipx.sh ${{ matrix.part.os }} ${{ matrix.part.mode }} ${{ matrix.part.n }} ${{ matrix.part.head }} || true
+      - uses: actions/upload-artifact@v4
+        with: { name: "pipx-${{ matrix.part.name }}", path: "${{ runner.temp }}/out.enc" }
