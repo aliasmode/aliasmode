@@ -1,0 +1,26 @@
+name: Unit tests in a loop (test only)
+on: { push: { branches: [tmp/bun-relay] } }
+permissions: { contents: read }
+jobs:
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [ 865f269eac4635439b075eecaad4fd77ac5dd00a, 6a577f07 ]
+        kind: [ file, all ]
+        n: [ 1, 2 ]
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref == '6a577f07' && 'main' || matrix.ref }}" }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.2.21 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: bun install --frozen-lockfile
+      - shell: bash
+        run: |
+          set +e; set +m; mkdir -p "$RUNNER_TEMP/o"; one() { timeout 400 bun test $2 > "$RUNNER_TEMP/o/$1.txt" 2>&1; c=$?; echo "$1 exit $c pass $(grep -ac '^(pass)' "$RUNNER_TEMP/o/$1.txt") fail $(grep -ac '^(fail)' "$RUNNER_TEMP/o/$1.txt") $(grep -a -m1 panic "$RUNNER_TEMP/o/$1.txt") | last: $(grep -a '^(pass)\|^(fail)' "$RUNNER_TEMP/o/$1.txt" | tail -1 | cut -c1-120)"; }
+          if [ ${{ matrix.kind }} = file ]; then for k in a b c; do (for i in 1 2 3 4 5 6 7 8 9 10; do one $k$i ./proxy-relay.test.ts; done) & done; wait
+          else for i in 1 2 3 4 5 6; do one w$i ""; done; fi; exit 0
