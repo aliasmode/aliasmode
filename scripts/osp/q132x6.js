@@ -1,0 +1,4 @@
+(async () => { const src = `const now = () => performance.now(), spin = (t) => { const e = now() + t; while (now() < e); }, T = [1, 2, 4, 5, 8, 10, 16, 20, 25, 30, 31, 32, 33, 35, 40, 45, 50, 64];
+  const go = async () => { const o = {}; for (const n of T) { const a = []; for (let i = 0; i < 10; i++) { spin(((i * 7 + n * 3) % 16) * 0.97); const s = now(); await new Promise((f) => setTimeout(f, n)); const e = now(); a.push(+(e - s - n).toFixed(1)); } o[n] = a.sort((x, y) => x - y); } return o; };`;
+  const w = new Worker(URL.createObjectURL(new Blob([src + "go().then((r) => postMessage(r));"]))); const worker = await new Promise((f) => { w.onmessage = (e) => f(e.data); w.onerror = (e) => f("error " + e.message); });
+  const page = await (0, eval)("(async () => {" + src + "return await go(); })()"); return { worker, page }; })()
