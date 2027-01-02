@@ -156,6 +156,15 @@ jobs:
           if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" == 1 ]]; then
             sudo grep -q "^aliasmode-chromium " /sys/kernel/security/apparmor/profiles
           fi
+      - name: Serve the font packs of the next release (test only)
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -e; d="${RUNNER_TEMP//\\//}/packs-served"; gh run download 52983623971 -R aliasmode/aliasmode-firefox -n AliasModeFontPacks -D "$d"; ls "$d"
+          nohup python3 -m http.server 8733 --bind 127.0.0.1 --directory "$d" > /dev/null 2>&1 &
+          sleep 3; curl -sI http://127.0.0.1:8733/aliasmode-fonts-windows-3.zip | head -1
+          echo "ALIASMODE_TEST_FONT_PACKS=http://127.0.0.1:8733" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then launchctl setenv ALIASMODE_TEST_FONT_PACKS http://127.0.0.1:8733; fi
       - name: Start the app, open the engines and close it
         shell: bash
         run: |
