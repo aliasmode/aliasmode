@@ -4649,6 +4649,29 @@ test("profiles of AliasMode Chromium share what the browser downloads for itself
   store.close();
 });
 
+test("a CloakBrowser profile answers no sign-in by NTLM or Negotiate", async () => {
+  const store = seeded();
+  const dataRoot = mkdtempSync(join(tmpdir(), "cloak-sign-in-"));
+  const launcher = new Launcher({ store, binaryPath: "/fake", dataRoot, findProfileDirHolderPids: async () => [] });
+  const file = join(dataRoot, "k1d0cd11", "Local State");
+  const open = async (chromiumRuntime?: "aliasmode") => {
+    await launcher["persistSignInSchemes"]({ ...store.getProfile("k1d0cd11")!, chromiumRuntime });
+    return JSON.parse(readFileSync(file, "utf8"));
+  };
+  expect(await open()).toEqual({ auth: { schemes: "basic,digest" } });
+  // The file also holds the key of the cookies.
+  const kept = { os_crypt: { encrypted_key: "RFBBUEk=" }, auth: { delegate: "x" } };
+  writeFileSync(file, JSON.stringify(kept));
+  expect(await open()).toEqual({ ...kept, auth: { ...kept.auth, schemes: "basic,digest" } });
+  // AliasMode Chromium answers by itself, with a name of the profile.
+  expect(await open("aliasmode")).toEqual(kept);
+  writeFileSync(file, "{");
+  await launcher["persistSignInSchemes"](store.getProfile("k1d0cd11")!);
+  expect(readFileSync(file, "utf8")).toBe("{");
+  rmSync(dataRoot, { recursive: true, force: true });
+  store.close();
+});
+
 test("clearCache refuses ids that escape the data root (path-traversal safety)", async () => {
   const store = seeded(); // only knows k1d0cd11
   const f = fleet();

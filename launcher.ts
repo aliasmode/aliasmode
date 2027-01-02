@@ -2428,6 +2428,7 @@ export class Launcher {
     const restoreLastSession = nativeSessionAvailable;
 
     if (profile.proxy) await this.persistWebRtcPolicyPreference(profileId);
+    await this.persistSignInSchemes(profile);
     await this.persistImagesPreference(profileId, !!profile.blockMedia);
     await this.persistExtensionsDeveloperModePreference(profileId, this.profileNeedsExtensionsDeveloperMode(profile));
 
@@ -4773,6 +4774,25 @@ export class Launcher {
         `cannot persist extensions developer mode for ${profileId}: ${error instanceof Error ? error.message : error}`,
       );
     }
+  }
+
+  /**
+   * A site can ask Chromium for a sign-in by NTLM or Negotiate, which are made for company networks. AliasMode Chromium
+   * answers with a name of the profile. CloakBrowser cannot, so its profiles answer none.
+   */
+  private async persistSignInSchemes(profile: Profile): Promise<void> {
+    const base = this.containedUserDataDir(profile.id, "persistSignInSchemes");
+    if (!base) throw new Error(`cannot persist sign-in schemes for unsafe profile id ${JSON.stringify(profile.id)}`);
+    const file = join(base, "Local State");
+    let state: any = {};
+    // Chromium itself replaces an unreadable file, and the key of the cookies is in it.
+    try { if (existsSync(file)) state = JSON.parse(readFileSync(file, "utf8")); } catch { return; }
+    if (!state || typeof state !== "object" || Array.isArray(state)) return;
+    const schemes = profile.chromiumRuntime ? undefined : "basic,digest";
+    if (state.auth?.schemes === schemes) return;
+    state.auth = { ...state.auth, schemes };
+    mkdirSync(base, { recursive: true });
+    await writeFileAtomic(file, JSON.stringify(state));
   }
 
   /** Persist the WebRTC routing floor as profile state as well as argv state. */
